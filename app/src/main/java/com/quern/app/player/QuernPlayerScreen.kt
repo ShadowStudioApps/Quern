@@ -285,12 +285,12 @@ fun QuernPlayerScreen(
     val activeHeadersRef = remember(request.sessionId) { AtomicReference(request.stream.headers) }
 
     // Respect user's Player Engine preference: External Player (incl. installed mpv/VLC/MX/Just) vs Media3 ExoPlayer
-    LaunchedEffect(request.sessionId, settings.playerEngine, settings.preferExternalPlayer, settings.preferredExternalPlayerPackage) {
+    LaunchedEffect(request.sessionId, settings.playerEngine, settings.preferredExternalPlayerPackage) {
         val url = activeStream.url
         if (url.isNullOrBlank()) return@LaunchedEffect
         val prefSubIso = settings.subtitleLanguage.isoCode.takeIf { it.isNotBlank() }
 
-        if (settings.playerEngine == PlayerEngine.EXTERNAL || settings.preferExternalPlayer) {
+        if (settings.playerEngine == PlayerEngine.EXTERNAL) {
             when (
                 val res = ExternalPlayerHelper.launchExternalPlayer(
                     context = context,
@@ -2005,47 +2005,6 @@ private fun PlayerMinimalIconButton(
                 tint = Color.White,
                 modifier = Modifier.size(22.dp)
             )
-        }
-    }
-}
-
-@Composable
-private fun PlayerHudActionPill(
-    icon: ImageVector,
-    label: String,
-    highlighted: Boolean = false,
-    onClick: () -> Unit
-) {
-    val palette = LocalQuernPalette.current
-    var focused by remember { mutableStateOf(false) }
-    val bg = when {
-        focused -> palette.accent
-        highlighted -> palette.accent.copy(alpha = 0.35f)
-        else -> Color.White.copy(alpha = 0.14f)
-    }
-    val fg = if (focused) palette.onAccent else Color.White
-
-    Surface(
-        color = bg,
-        shape = RoundedCornerShape(999.dp),
-        border = BorderStroke(
-            width = if (focused) 2.5.dp else 1.dp,
-            color = if (focused) palette.focusRing else if (highlighted) palette.focusRing else Color.White.copy(alpha = 0.22f)
-        ),
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .tvClickable(
-                onFocusChangedState = { focused = it },
-                onClick = onClick
-            )
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Icon(icon, contentDescription = label, tint = fg, modifier = Modifier.size(16.dp))
-            Text(label, color = fg, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
     }
 }

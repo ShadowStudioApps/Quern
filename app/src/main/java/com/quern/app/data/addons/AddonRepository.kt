@@ -312,17 +312,6 @@ class AddonRepository(
             .filterNotNull()
     }
 
-    suspend fun fetchHomeCatalogRows(hiddenCatalogKeys: Set<String> = emptySet()): List<CatalogRow> {
-        val specs = planHomeCatalogSpecs(hiddenCatalogKeys)
-        if (specs.isEmpty()) return emptyList()
-        val results = ArrayList<CatalogRow>(specs.size)
-        results += fetchCatalogBatch(specs.take(INITIAL_HOME_BATCH_SIZE))
-        for (chunk in specs.drop(INITIAL_HOME_BATCH_SIZE).chunked(BACKGROUND_HOME_BATCH_SIZE)) {
-            results += fetchCatalogBatch(chunk)
-        }
-        return results
-    }
-
     private fun formatCatalogTitle(
         rawName: String,
         type: String,

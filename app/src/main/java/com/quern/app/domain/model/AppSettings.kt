@@ -350,13 +350,6 @@ enum class CardCornerPreset(val radiusDp: Int, val labelEn: String, val labelAr:
     EXTRA_ROUNDED(24, "Soft Curve", "حواف ناعمة جداً")
 }
 
-enum class RowOrderPreset(val labelEn: String, val labelAr: String) {
-    DEFAULT("Default Order", "الترتيب الافتراضي"),
-    MOVIES_FIRST("Movies First", "الأفلام أولاً"),
-    SERIES_FIRST("Series First", "المسلسلات أولاً"),
-    SERVERS_FIRST("Media Servers First", "الخوادم الشخصية أولاً")
-}
-
 enum class ContinueWatchingSort(val labelEn: String, val labelAr: String) {
     RECENT("Recently Watched", "الأحدث مشاهدة"),
     PROGRESS_DESC("Most Completed", "الأقرب للانتهاء"),
@@ -415,7 +408,6 @@ data class AppSettings(
     val autoPlayNext: Boolean = true,
     val nextEpisodeCountdownSec: Int = 10,
     val playerEngine: PlayerEngine = PlayerEngine.MEDIA3_EXOPLAYER,
-    val preferExternalPlayer: Boolean = false,
     val preferredExternalPlayerPackage: String = "",
     val audioVolumeBoostEnabled: Boolean = false,
     val defaultPlaybackSpeed: Float = 1.0f,
@@ -424,7 +416,6 @@ data class AppSettings(
     val showHeroBanner: Boolean = true,
     val showPosterLabels: Boolean = true,
     val hideUnreleasedContent: Boolean = false,
-    val rowOrder: RowOrderPreset = RowOrderPreset.DEFAULT,
     val showContinueWatching: Boolean = true,
     val continueWatchingSort: ContinueWatchingSort = ContinueWatchingSort.RECENT,
     val continueWatchingAction: ContinueWatchingAction = ContinueWatchingAction.OPEN_DETAILS,
@@ -437,7 +428,6 @@ data class AppSettings(
     val hiddenCatalogKeys: Set<String> = emptySet(),
     val updateChannel: UpdateChannel = UpdateChannel.STABLE,
     val showWhatsNewAfterUpdate: Boolean = true,
-    val crashReportingOptIn: Boolean = false,
     val activeProfileId: String = "main",
     // A fresh install starts with one profile; users add more from the picker's "+" or Settings.
     // Existing installs keep their saved profiles (SettingsStore only falls back to this when none are stored).

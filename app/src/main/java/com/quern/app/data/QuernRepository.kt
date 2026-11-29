@@ -237,12 +237,6 @@ class QuernRepository(
         favoriteDao.deleteAllForProfile(profileId)
     }
 
-    suspend fun loadHomeCatalogs(hiddenCatalogKeys: Set<String> = emptySet()): List<CatalogRow> {
-        var latest = emptyList<CatalogRow>()
-        loadHomeCatalogsProgressive(hiddenCatalogKeys) { rows, _ -> latest = rows }
-        return latest
-    }
-
     /**
      * Fetches the first ~8 addon catalogs (plus servers and TMDB) first so Home appears quickly,
      * then streams the remaining addon catalogs in background batches in exact user order

@@ -171,10 +171,6 @@ class AppUpdateManager(
         _state.value = _state.value.copy(dismissedVersion = version)
     }
 
-    fun clearManualResult() {
-        _state.value = _state.value.copy(manualCheckResult = null)
-    }
-
     /**
      * Records the running version on every launch and detects an upgrade over a previously
      * recorded version (never triggering on a fresh install). Reuses notes saved prior to

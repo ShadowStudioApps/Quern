@@ -6,12 +6,10 @@
     <string name="first_run_subtitle">Quern is a client-only player and includes no bundled sources or catalogs. Add your own Stremio-compatible addon by URL or scan the QR code from your phone.</string>
     <string name="first_run_add_addon">Add Addon (URL / QR)</string>
     <string name="first_run_open_settings">Open Settings</string>
-    <string name="first_run_scan_qr_hint">Scan with phone on the same Wi-Fi:</string>
 
     <!-- Settings Shell & Quern Additions -->
     <string name="settings_title">Settings</string>
     <string name="settings_search_placeholder">Search settings…</string>
-    <string name="settings_search_tv_hint">Press OK to search any setting</string>
     <string name="settings_search_no_results">No matching settings found.</string>
     <string name="settings_changed_badge">Modified</string>
     <string name="settings_reset_section">Reset Section</string>
@@ -30,11 +28,9 @@
     <string name="settings_export_import_help">Export or restore all Quern preferences as a portable code. Tokens and API keys are never included.</string>
     <string name="settings_export_btn">Show Export Code</string>
     <string name="settings_import_btn">Import Settings Code</string>
-    <string name="common_back">Back</string>
     <string name="common_cancel">Cancel</string>
     <string name="common_save">Save</string>
     <string name="common_close">Close</string>
-    <string name="common_done">Done</string>
     <string name="common_ok">OK</string>
 
     <!-- 7 Top-Level Settings Groups -->
@@ -43,15 +39,13 @@
     <string name="group_appearance">Appearance</string>
     <string name="group_appearance_desc">Theme, AMOLED black, accent color, navigation, font, language, and app icon</string>
     <string name="group_home">Home &amp; Layout</string>
-    <string name="group_home_desc">Hero spotlight, poster cards, labels, row order, and Continue Watching</string>
+    <string name="group_home_desc">Hero spotlight, poster cards, labels, and Continue Watching</string>
     <string name="group_playback">Playback</string>
     <string name="group_playback_desc">Player engine, languages, subtitles, speed, aspect, skip markers, and buffer</string>
     <string name="group_services">Services</string>
-    <string name="group_services_desc">Optional Debrid services and personal Media Servers (no defaults bundled)</string>
     <string name="group_accounts">Accounts &amp; Sync</string>
-    <string name="group_accounts_desc">TMDB, Trakt, Cloud Sync, portable sync code, and user profiles</string>
     <string name="group_system">System</string>
-    <string name="group_system_desc">Storage &amp; cache, diagnostics, updates, licenses, crash reporting, and About</string>
+    <string name="group_system_desc">Storage &amp; cache, diagnostics, updates, licenses, and About</string>
 
     <!-- Section 1: Addons -->
     <string name="addons_install_btn">Add Addon URL</string>
@@ -74,8 +68,6 @@
     <string name="addons_move_up">Move Up</string>
     <string name="addons_move_down">Move Down</string>
     <string name="addons_remove">Remove</string>
-    <string name="addons_qr_title">Scan QR to Add Addons</string>
-    <string name="addons_qr_desc">Open this page on your phone or PC (same Wi-Fi) to paste addon URLs directly to your TV.</string>
 
     <!-- Section 2: Appearance -->
     <string name="appearance_theme_title">Theme Atmosphere</string>
@@ -91,9 +83,6 @@
     <string name="appearance_lang_help">Follows device language by default; supports full Arabic RTL.</string>
     <string name="appearance_icon_title">App Icon &amp; TV Banner</string>
     <string name="appearance_icon_help">The new icon will apply when you leave Quern. The launcher may take a few seconds to refresh.</string>
-    <string name="icon_confirm_title">Change App Icon?</string>
-    <string name="icon_confirm_body">Switching the launcher icon or TV banner updates the app alias and may briefly close or restart Quern while your home screen refreshes.</string>
-    <string name="icon_confirm_apply">Change Icon</string>
 
     <!-- Section 3: Home & Layout -->
     <string name="home_hero_label">Show Hero Spotlight</string>
@@ -103,8 +92,6 @@
     <string name="home_hide_unreleased_label">Hide Unreleased Content</string>
     <string name="home_hide_unreleased_help">Filters titles using full YYYY-MM-DD release dates when provided by TMDB/addons; falls back to year-only otherwise.</string>
     <string name="home_card_style_title">Poster Card Style</string>
-    <string name="home_row_order_title">Catalog Row Order</string>
-    <string name="home_row_order_help">Choose how movie, series, and server rows are ordered on Home.</string>
     <string name="home_cw_title">Continue Watching</string>
     <string name="home_cw_show">Show Continue Watching Row</string>
     <string name="home_cw_sort">Sort Order</string>
@@ -127,7 +114,6 @@
     <string name="playback_skip_outro_help">Shows the Up Next prompt only when real outro/credits chapter or stream markers exist; hidden otherwise.</string>
     <string name="playback_autoplay_label">Auto-Play Next Episode</string>
     <string name="playback_countdown_label">Auto-Play Countdown</string>
-    <string name="playback_external_label">Always Prefer External Player</string>
     <string name="playback_external_app_title">Installed External Player</string>
     <string name="playback_external_app_help">Only players detected on this device are shown. Passes URL, title, subtitles, and resume position.</string>
     <string name="playback_external_chooser">System Chooser (Ask)</string>
@@ -144,10 +130,8 @@
 
     <!-- Section 6: Accounts & Sync -->
     <string name="accounts_tracking_title">Metadata &amp; Tracking (TMDB &amp; Trakt)</string>
-    <string name="accounts_tracking_desc">Optional TV-friendly sign-in; tokens stored in Keystore</string>
     <string name="accounts_cloud_title">Cloud Sync &amp; Portable Code</string>
     <string name="accounts_profiles_title">User Profiles &amp; PIN Lock</string>
-    <string name="accounts_external_import_title">Import from Backup or Stremio Account</string>
 
     <!-- Section 7: System -->
     <string name="system_storage_title">Storage &amp; Cache</string>
@@ -155,10 +139,6 @@
     <string name="system_clear_cache">Clear Image &amp; Temp Cache</string>
     <string name="system_diagnostics_title">Diagnostics</string>
     <string name="system_diagnostics_help">Device, OS, Media3/FFmpeg decoder, and local companion server details.</string>
-    <string name="system_update_channel_title">Update Channel</string>
-    <string name="system_update_channel_help">Choose which release track to check when checking for updates.</string>
-    <string name="system_crash_reporting_label">Opt-in Crash Reporting</string>
-    <string name="system_crash_reporting_help">Disabled by default. Never includes tokens, keys, or viewing history.</string>
     <string name="system_about_title">About &amp; Open-Source Licenses</string>
     <string name="system_licenses_btn">View Open-Source Licenses</string>
     <string name="system_debug_title">Developer Debug (Debug Build Only)</string>
@@ -275,8 +255,6 @@
     <string name="profile_bg_custom_url_placeholder">https://example.com/backdrop.jpg</string>
     <string name="profile_pin_optional">4-Digit Lock PIN (Optional)</string>
     <string name="profile_create_btn">Create</string>
-    <string name="profile_lock_btn">Lock</string>
-    <string name="profile_unlock_btn">Unlock</string>
     <string name="profile_pin_wrong">Incorrect PIN, try again</string>
     <string name="profile_pin_locked_out">Too many wrong PINs — wait %1$ds</string>
 
@@ -310,7 +288,6 @@
     <string name="detail_watch_trailer">Trailer</string>
     <string name="detail_play">Play</string>
     <string name="detail_play_count">Play (%1$d)</string>
-    <string name="detail_resume">Resume</string>
     <string name="detail_resume_time">Resume • %1$s</string>
     <string name="addons_phone_qr_btn">Phone QR Setup</string>
     <string name="detail_movie_origin">Movie • %1$s</string>
@@ -344,7 +321,6 @@
     <string name="qa_title">Quern Account</string>
     <string name="qa_desc_signed_out">One free account for all your TVs. Sign in on each TV and your addons, settings and watch history stay in sync.</string>
     <string name="qa_privacy_note">Your password never leaves your devices, and private data is encrypted before it\'s uploaded.</string>
-    <string name="qa_phone_hint">Easier typing: open Phone QR Setup below and sign in from your phone.</string>
     <string name="qa_email">Email</string>
     <string name="qa_password">Password (%1$d+ characters)</string>
     <string name="qa_sign_in">Sign In</string>
@@ -421,8 +397,6 @@
     <string name="qr_link_locked">Locked after 5 wrong codes</string>
     <string name="qr_link_expired">Code expired</string>
     <string name="qr_link_refresh">Refresh QR</string>
-    <string name="qr_link_use_email">Sign in with email &amp; password instead</string>
-    <string name="qr_link_hide_email">Hide email sign-in</string>
     <string name="qr_link_approve_title">Sign in TV \"%1$s\"?</string>
     <string name="qr_link_approve_account">Account: %1$s</string>
     <string name="qr_link_approve_code_hint">Enter the 6-digit code shown on the TV to confirm it is yours.</string>

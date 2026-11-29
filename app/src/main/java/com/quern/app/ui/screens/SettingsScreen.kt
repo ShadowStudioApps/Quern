@@ -159,7 +159,6 @@ import com.quern.app.domain.model.MediaServerConfig
 import com.quern.app.domain.model.NavigationStyle
 import com.quern.app.domain.model.PlayerEngine
 import com.quern.app.domain.model.QuernDevicePreset
-import com.quern.app.domain.model.RowOrderPreset
 import com.quern.app.domain.model.SubtitleLanguage
 import com.quern.app.domain.model.SubtitleSize
 import com.quern.app.domain.model.TmdbConfig
@@ -174,7 +173,6 @@ import com.quern.app.ui.components.LocalTvRailInset
 import com.quern.app.ui.components.ProfileAvatarCircle
 import com.quern.app.ui.components.ProfileAvatarGrid
 import com.quern.app.ui.components.QrCodeCard
-import com.quern.app.ui.components.QuernCompanionSignInCard
 import com.quern.app.ui.components.QuernLayoutClass
 import com.quern.app.ui.components.WhatsNewDialog
 import com.quern.app.ui.components.buildReleaseNotesPreview
@@ -241,7 +239,6 @@ private fun isGroupModified(group: SettingsGroup, settings: AppSettings): Boolea
         SettingsGroup.HOME_LAYOUT -> settings.showHeroBanner != d.showHeroBanner ||
             settings.showPosterLabels != d.showPosterLabels ||
             settings.hideUnreleasedContent != d.hideUnreleasedContent ||
-            settings.rowOrder != d.rowOrder ||
             settings.showContinueWatching != d.showContinueWatching ||
             settings.continueWatchingSort != d.continueWatchingSort ||
             settings.continueWatchingAction != d.continueWatchingAction ||
@@ -262,7 +259,6 @@ private fun isGroupModified(group: SettingsGroup, settings: AppSettings): Boolea
             settings.skipOutroEnabled != d.skipOutroEnabled ||
             settings.autoPlayNext != d.autoPlayNext ||
             settings.nextEpisodeCountdownSec != d.nextEpisodeCountdownSec ||
-            settings.preferExternalPlayer != d.preferExternalPlayer ||
             settings.preferredExternalPlayerPackage != d.preferredExternalPlayerPackage
         SettingsGroup.SERVICES -> false
         SettingsGroup.ACCOUNTS_SYNC -> false
@@ -423,7 +419,7 @@ fun SettingsScreen(
         add(SettingsSearchEntry(qString(R.string.appearance_screen_size_title), "interface screen size scale 75 80 85 90 95 100 حجم الواجهة", SettingsGroup.APPEARANCE))
         add(SettingsSearchEntry(qString(R.string.appearance_lang_title), "language arabic english rtl اللغة عربي", SettingsGroup.APPEARANCE))
         add(SettingsSearchEntry(qString(R.string.appearance_icon_title), "icon banner launcher ايقونة", SettingsGroup.APPEARANCE))
-        add(SettingsSearchEntry(qString(R.string.group_home), "hero poster card size labels unreleased row order continue watching الرئيسية بطاقات", SettingsGroup.HOME_LAYOUT))
+        add(SettingsSearchEntry(qString(R.string.group_home), "hero poster card size labels unreleased continue watching الرئيسية بطاقات", SettingsGroup.HOME_LAYOUT))
         add(SettingsSearchEntry(qString(R.string.home_cw_title), "continue watching sort resume history متابعة المشاهدة", SettingsGroup.HOME_LAYOUT))
         add(SettingsSearchEntry(qString(R.string.group_playback), "player exoplayer mpv external subtitle audio speed aspect buffer skip intro التشغيل ترجمة صوت", SettingsGroup.PLAYBACK))
         add(SettingsSearchEntry(qString(R.string.playback_match_frame_rate), "frame rate refresh fps معدل الإطارات تحديث الشاشة", SettingsGroup.PLAYBACK))
@@ -534,7 +530,6 @@ fun SettingsScreen(
                                 showHeroBanner = d.showHeroBanner,
                                 showPosterLabels = d.showPosterLabels,
                                 hideUnreleasedContent = d.hideUnreleasedContent,
-                                rowOrder = d.rowOrder,
                                 showContinueWatching = d.showContinueWatching,
                                 continueWatchingSort = d.continueWatchingSort,
                                 continueWatchingAction = d.continueWatchingAction,
@@ -573,7 +568,6 @@ fun SettingsScreen(
                                 skipOutroEnabled = d.skipOutroEnabled,
                                 autoPlayNext = d.autoPlayNext,
                                 nextEpisodeCountdownSec = d.nextEpisodeCountdownSec,
-                                preferExternalPlayer = d.preferExternalPlayer,
                                 preferredExternalPlayerPackage = d.preferredExternalPlayerPackage
                             )
                         }
@@ -609,7 +603,6 @@ fun SettingsScreen(
                             it.copy(
                                 updateChannel = d.updateChannel,
                                 showWhatsNewAfterUpdate = d.showWhatsNewAfterUpdate,
-                                crashReportingOptIn = d.crashReportingOptIn
                             )
                         }
                         onShowToast(resetToast)
@@ -640,10 +633,6 @@ fun SettingsScreen(
                     pinMigrationState = pinMigrationState,
                     onRetryPinMigration = onRetryPinMigration,
                     companionUrl = companionUrl,
-                    companionSession = companionSession,
-                    onRefreshCompanionSession = onRefreshCompanionSession,
-                    onBindCompanionServer = onBindCompanionServer,
-                    onUnbindCompanionServer = onUnbindCompanionServer,
                     account = account,
                     onBack = { activeSubPage = SettingsSubPage.NONE },
                     onUpdateSettings = onUpdateSettings,
@@ -1482,25 +1471,6 @@ private fun HomeLayoutSectionPane(
             }
         }
 
-        // 3. Row Order
-        item(key = "row_order") {
-            SettingSectionCard(title = qString(R.string.home_row_order_title)) {
-                HelpTextLine(qString(R.string.home_row_order_help))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    RowOrderPreset.entries.forEach { preset ->
-                        SelectablePillOption(
-                            label = if (isAr) preset.labelAr else preset.labelEn,
-                            selected = settings.rowOrder == preset,
-                            onClick = { onUpdateSettings { it.copy(rowOrder = preset) } }
-                        )
-                    }
-                }
-            }
-        }
-
         // 4. Continue Watching (Show/Hide, Sort, Action on Select)
         item(key = "continue_watching") {
             SettingSectionCard(title = qString(R.string.home_cw_title)) {
@@ -1672,6 +1642,42 @@ private fun PlaybackSectionPane(
                         }
                     }
                 }
+                if (settings.playerEngine == PlayerEngine.EXTERNAL) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = qString(R.string.playback_external_app_title),
+                        color = LumaTextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    HelpTextLine(qString(R.string.playback_external_app_help))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SelectablePillOption(
+                            label = qString(R.string.playback_external_chooser),
+                            selected = settings.preferredExternalPlayerPackage.isBlank() ||
+                                installedExternalPlayers.none { it.packageName == settings.preferredExternalPlayerPackage },
+                            onClick = { onUpdateSettings { it.copy(preferredExternalPlayerPackage = "") } }
+                        )
+                        installedExternalPlayers.forEach { player ->
+                            SelectablePillOption(
+                                label = player.displayName,
+                                selected = settings.preferredExternalPlayerPackage == player.packageName,
+                                onClick = { onUpdateSettings { it.copy(preferredExternalPlayerPackage = player.packageName) } }
+                            )
+                        }
+                    }
+                    if (installedExternalPlayers.isEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = qString(R.string.playback_external_none_installed),
+                            color = LumaTextSecondary,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                }
             }
         }
 
@@ -1837,7 +1843,7 @@ private fun PlaybackSectionPane(
             }
         }
 
-        // 6. Collapsed Advanced Options (Buffer Profile + Always External)
+        // 6. Collapsed Advanced Options (Buffer Profile)
         item(key = "playback_advanced") {
             CollapsibleAdvancedCard {
                 Text(
@@ -1858,46 +1864,6 @@ private fun PlaybackSectionPane(
                             onClick = { onUpdateSettings { it.copy(bufferProfile = bp) } }
                         )
                     }
-                }
-                Spacer(Modifier.height(12.dp))
-                SettingToggleRow(
-                    label = qString(R.string.playback_external_label),
-                    checked = settings.preferExternalPlayer,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(preferExternalPlayer = v) } }
-                )
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = qString(R.string.playback_external_app_title),
-                    color = LumaTextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                HelpTextLine(qString(R.string.playback_external_app_help))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SelectablePillOption(
-                        label = qString(R.string.playback_external_chooser),
-                        selected = settings.preferredExternalPlayerPackage.isBlank() ||
-                            installedExternalPlayers.none { it.packageName == settings.preferredExternalPlayerPackage },
-                        onClick = { onUpdateSettings { it.copy(preferredExternalPlayerPackage = "") } }
-                    )
-                    installedExternalPlayers.forEach { player ->
-                        SelectablePillOption(
-                            label = player.displayName,
-                            selected = settings.preferredExternalPlayerPackage == player.packageName,
-                            onClick = { onUpdateSettings { it.copy(preferredExternalPlayerPackage = player.packageName) } }
-                        )
-                    }
-                }
-                if (installedExternalPlayers.isEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = qString(R.string.playback_external_none_installed),
-                        color = LumaTextSecondary,
-                        fontSize = 11.5.sp
-                    )
                 }
             }
         }
@@ -2473,7 +2439,7 @@ private fun SystemSectionPane(
             }
         }
 
-        // Update Channel & Crash Reporting intentionally hidden until backed by real runtime behavior
+        // Update Channel intentionally hidden until backed by real runtime behavior
 
         // 4. About & Open-Source Licenses
         item(key = "about_licenses") {
@@ -2987,10 +2953,6 @@ private fun SettingsSubPageContent(
     pinMigrationState: PinMigrationState = PinMigrationState.DONE,
     onRetryPinMigration: () -> Unit = {},
     companionUrl: String,
-    companionSession: CompanionSessionState,
-    onRefreshCompanionSession: () -> Unit,
-    onBindCompanionServer: () -> Unit = {},
-    onUnbindCompanionServer: () -> Unit = {},
     account: AccountUi,
     onBack: () -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
@@ -3138,18 +3100,6 @@ private fun SettingsSubPageContent(
                             }
                         )
                     }
-                }
-
-                if (isTvDevice && account.state.isSignedIn) item(key = "qr_phone_setup") {
-                    QuernCompanionSignInCard(
-                        url = companionUrl,
-                        session = companionSession,
-                        onRefreshSession = onRefreshCompanionSession,
-                        onBindServer = onBindCompanionServer,
-                        onUnbindServer = onUnbindCompanionServer,
-                        compactVertical = false,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
 
                 // Stremio & Nuvio Direct Sync Card

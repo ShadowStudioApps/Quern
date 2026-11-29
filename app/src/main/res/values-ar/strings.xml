@@ -6,12 +6,10 @@
     <string name="first_run_subtitle">تطبيق Quern هو مشغل عميل فقط ولا يحتوي على أي مصادر أو كتالوجات مدمجة. أضف إضافتك المتوافقة مع Stremio عبر الرابط أو امسح رمز QR من هاتفك.</string>
     <string name="first_run_add_addon">إضافة Addon (رابط / QR)</string>
     <string name="first_run_open_settings">فتح الإعدادات</string>
-    <string name="first_run_scan_qr_hint">امسح الرمز بهاتفك على نفس شبكة الواي فاي:</string>
 
     <!-- Settings Shell & Quern Additions -->
     <string name="settings_title">الإعدادات</string>
     <string name="settings_search_placeholder">ابحث في الإعدادات…</string>
-    <string name="settings_search_tv_hint">اضغط OK للبحث عن أي إعداد</string>
     <string name="settings_search_no_results">لا توجد إعدادات مطابقة.</string>
     <string name="settings_changed_badge">معدّل</string>
     <string name="settings_reset_section">إعادة ضبط القسم</string>
@@ -30,11 +28,9 @@
     <string name="settings_export_import_help">تصدير أو استيراد جميع تفضيلات Quern ككود محمول. لا يشمل أي مفاتيح أو رموز سرية إطلاقاً.</string>
     <string name="settings_export_btn">عرض كود التصدير</string>
     <string name="settings_import_btn">استيراد كود الإعدادات</string>
-    <string name="common_back">رجوع</string>
     <string name="common_cancel">إلغاء</string>
     <string name="common_save">حفظ</string>
     <string name="common_close">إغلاق</string>
-    <string name="common_done">تم</string>
     <string name="common_ok">حسناً</string>
 
     <!-- 7 Top-Level Settings Groups -->
@@ -43,15 +39,13 @@
     <string name="group_appearance">المظهر</string>
     <string name="group_appearance_desc">الثيم، AMOLED الأسود، اللون المميز، شريط التنقل، الخط، اللغة، والأيقونة</string>
     <string name="group_home">الرئيسية والتخطيط</string>
-    <string name="group_home_desc">البانر العلوي، بطاقات البوسترات، التسميات، ترتيب الصفوف، ومتابعة المشاهدة</string>
+    <string name="group_home_desc">البانر العلوي، بطاقات البوسترات، التسميات، ومتابعة المشاهدة</string>
     <string name="group_playback">التشغيل</string>
     <string name="group_playback_desc">محرك المشغل، اللغات، الترجمة، السرعة، الأبعاد، تخطي العلامات، والتخزين المؤقت</string>
     <string name="group_services">الخدمات</string>
-    <string name="group_services_desc">خدمات Debrid وسيرفرات الميديا الخاصة (بدون روابط أو مفاتيح افتراضية)</string>
     <string name="group_accounts">الحسابات والمزامنة</string>
-    <string name="group_accounts_desc">TMDB، Trakt، المزامنة السحابية، كود المزامنة، وملفات المستخدمين</string>
     <string name="group_system">النظام</string>
-    <string name="group_system_desc">التخزين والكاش، التشخيص، قناة التحديث، التراخيص، تقارير الأعطال، وحول التطبيق</string>
+    <string name="group_system_desc">التخزين والكاش، التشخيص، قناة التحديث، التراخيص، وحول التطبيق</string>
 
     <!-- Section 1: Addons -->
     <string name="addons_install_btn">إضافة رابط Addon</string>
@@ -74,8 +68,6 @@
     <string name="addons_move_up">للأعلى</string>
     <string name="addons_move_down">للأسفل</string>
     <string name="addons_remove">حذف</string>
-    <string name="addons_qr_title">امسح QR لإضافة الإضافات</string>
-    <string name="addons_qr_desc">افتح هذه الصفحة من هاتفك أو حاسبتك (نفس الواي فاي) للصق روابط الإضافات مباشرة للشاشة.</string>
 
     <!-- Section 2: Appearance -->
     <string name="appearance_theme_title">جو الثيم</string>
@@ -91,9 +83,6 @@
     <string name="appearance_lang_help">تتبع لغة الجهاز تلقائياً مع دعم كامل للغة العربية (RTL).</string>
     <string name="appearance_icon_title">أيقونة التطبيق وبانر التلفاز</string>
     <string name="appearance_icon_help">تتطبّق الأيقونة الجديدة عند مغادرة Quern. قد تستغرق الشاشة الرئيسية بضع ثوانٍ لعرض التغيير.</string>
-    <string name="icon_confirm_title">تغيير أيقونة التطبيق؟</string>
-    <string name="icon_confirm_body">تغيير الأيقونة أو بانر التلفاز يحدّث اختصار التطبيق وقد يؤدي إلى إغلاق Quern أو إعادة تشغيل الشاشة الرئيسية لحظياً.</string>
-    <string name="icon_confirm_apply">تغيير الأيقونة</string>
 
     <!-- Section 3: Home & Layout -->
     <string name="home_hero_label">إظهار البانر المميز (Hero)</string>
@@ -103,8 +92,6 @@
     <string name="home_hide_unreleased_label">إخفاء المحتوى غير الصادر بعد</string>
     <string name="home_hide_unreleased_help">يخفي الأعمال باستخدام تاريخ الإصدار الكامل (YYYY-MM-DD) عند توفره من TMDB أو الإضافات، ويعود للسنة فقط عند عدم توفر التاريخ الكامل.</string>
     <string name="home_card_style_title">شكل وحجم بطاقات البوسترات</string>
-    <string name="home_row_order_title">ترتيب صفوف الكتالوج</string>
-    <string name="home_row_order_help">اختر طريقة ترتيب صفوف الأفلام والمسلسلات في الرئيسية.</string>
     <string name="home_cw_title">متابعة المشاهدة</string>
     <string name="home_cw_show">إظهار صف متابعة المشاهدة</string>
     <string name="home_cw_sort">ترتيب العناصر</string>
@@ -127,7 +114,6 @@
     <string name="playback_skip_outro_help">يظهر فقط عند توفر علامات خاتمة أو شارة نهاية حقيقية من الفصول أو البث، ويختفي عند عدم توفرها.</string>
     <string name="playback_autoplay_label">تشغيل الحلقة التالية تلقائياً</string>
     <string name="playback_countdown_label">عداد التشغيل التلقائي</string>
-    <string name="playback_external_label">تفضيل المشغل الخارجي دائماً</string>
     <string name="playback_external_app_title">المشغل الخارجي المثبت</string>
     <string name="playback_external_app_help">تظهر المشغلات المثبتة على جهازك فقط، مع تمرير الرابط والعنوان والترجمة وموضع الاستئناف.</string>
     <string name="playback_external_chooser">اختيار النظام (سؤال دائماً)</string>
@@ -144,10 +130,8 @@
 
     <!-- Section 6: Accounts & Sync -->
     <string name="accounts_tracking_title">البيانات والتتبع (TMDB و Trakt)</string>
-    <string name="accounts_tracking_desc">ربط اختياري مناسب للريموت مع حفظ الرموز في Keystore</string>
     <string name="accounts_cloud_title">المزامنة السحابية والكود المحمول</string>
     <string name="accounts_profiles_title">ملفات المستخدمين وقفل PIN</string>
-    <string name="accounts_external_import_title">الاستيراد من نسخة احتياطية أو حساب Stremio</string>
 
     <!-- Section 7: System -->
     <string name="system_storage_title">التخزين والكاش</string>
@@ -155,10 +139,6 @@
     <string name="system_clear_cache">مسح كاش الصور والملفات المؤقتة</string>
     <string name="system_diagnostics_title">التشخيص ومعلومات الجهاز</string>
     <string name="system_diagnostics_help">معلومات الجهاز والنظام ومفكك FFmpeg وعنوان خادم الويب المحلي.</string>
-    <string name="system_update_channel_title">قناة التحديثات</string>
-    <string name="system_update_channel_help">اختر مسار الإصدارات المفضل عند التحقق من التحديثات.</string>
-    <string name="system_crash_reporting_label">إرسال تقارير الأعطال (اختياري)</string>
-    <string name="system_crash_reporting_help">معطّل افتراضياً ولا يجمع أبداً أي مفاتيح أو رموز أو سجل مشاهدة.</string>
     <string name="system_about_title">حول التطبيق والتراخيص مفتوحة المصدر</string>
     <string name="system_licenses_btn">عرض التراخيص مفتوحة المصدر</string>
     <string name="system_debug_title">أدوات المطور (نسخة Debug فقط)</string>
@@ -275,8 +255,6 @@
     <string name="profile_bg_custom_url_placeholder">https://example.com/backdrop.jpg</string>
     <string name="profile_pin_optional">رمز قفل 4 أرقام (اختياري)</string>
     <string name="profile_create_btn">إنشاء</string>
-    <string name="profile_lock_btn">قفل</string>
-    <string name="profile_unlock_btn">فك</string>
     <string name="profile_pin_wrong">الرمز غير صحيح، حاول مجدداً</string>
     <string name="profile_pin_locked_out">محاولات كثيرة خاطئة — انتظر %1$d ثانية</string>
 
@@ -310,7 +288,6 @@
     <string name="detail_watch_trailer">الإعلان التشويقي</string>
     <string name="detail_play">تشغيل</string>
     <string name="detail_play_count">تشغيل (%1$d)</string>
-    <string name="detail_resume">استمرار</string>
     <string name="detail_resume_time">استمرار • %1$s</string>
     <string name="addons_phone_qr_btn">إعداد عبر QR الهاتف</string>
     <string name="detail_movie_origin">فيلم • %1$s</string>
@@ -344,7 +321,6 @@
     <string name="qa_title">حساب Quern</string>
     <string name="qa_desc_signed_out">حساب واحد مجاني لكل تلفزيوناتك. سجّل دخول على كل تلفزيون وتبقى إضافاتك وإعداداتك وسجل مشاهدتك متزامنة.</string>
     <string name="qa_privacy_note">كلمة السر ما تطلع من أجهزتك، والبيانات الخاصة تتشفّر قبل ما ترتفع.</string>
-    <string name="qa_phone_hint">أسهل بالكتابة: افتح إعداد الجوال بالـ QR تحت وسجّل من جوالك.</string>
     <string name="qa_email">الإيميل</string>
     <string name="qa_password">كلمة السر (%1$d أحرف أو أكثر)</string>
     <string name="qa_sign_in">تسجيل الدخول</string>
@@ -421,8 +397,6 @@
     <string name="qr_link_locked">تم القفل بعد 5 رموز خاطئة</string>
     <string name="qr_link_expired">انتهت صلاحية الرمز</string>
     <string name="qr_link_refresh">تحديث رمز QR</string>
-    <string name="qr_link_use_email">تسجيل الدخول بالإيميل وكلمة السر بدلاً من ذلك</string>
-    <string name="qr_link_hide_email">إخفاء تسجيل الدخول بالإيميل</string>
     <string name="qr_link_approve_title">تسجيل الدخول على تلفاز \"%1$s\"؟</string>
     <string name="qr_link_approve_account">الحساب: %1$s</string>
     <string name="qr_link_approve_code_hint">أدخل الرمز المكوّن من 6 أرقام الظاهر على التلفاز للتأكد أنه جهازك.</string>

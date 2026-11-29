@@ -462,7 +462,6 @@ fun QuernApp(
                                 showHeroBanner = settings.showHeroBanner,
                                 showPosterLabels = settings.showPosterLabels,
                                 hideUnreleasedContent = settings.hideUnreleasedContent,
-                                rowOrder = settings.rowOrder,
                                 showContinueWatching = settings.showContinueWatching,
                                 continueWatchingSort = settings.continueWatchingSort,
                                 cardSize = settings.cardSize,

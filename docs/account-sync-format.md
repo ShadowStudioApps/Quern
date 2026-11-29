@@ -32,7 +32,7 @@ One row per `(user_id, section)`. `payload` is JSON (or an encrypted payload whe
 | `addons` | yes | Installed addons, order, enabled flag, hidden catalogs. Manifest URLs often contain personal tokens. |
 | `secrets` | yes | Debrid API keys, media servers (with passwords and tokens), TMDB key, Trakt tokens, profile PIN hashes. |
 | `settings` | no | Shared entries of `AppSettings` across all devices (excludes `profiles`, `activeProfileId`, `hiddenCatalogKeys`, and the per-device-class keys in `settings_tv` / `settings_phone`). `hiddenCatalogKeys` travels in `addons`. |
-| `settings_tv` | no | Per-device-class settings shared across Android TV devices only (`navigationStyle`, `cardSize`, `fontScale`, `bufferProfile`, `playerEngine`, `preferExternalPlayer`, `preferredExternalPlayerPackage`, `appIcon`, `uiModeOverride`, `screenScalePercent`, `matchFrameRate`). Read and written only by TV hardware. |
+| `settings_tv` | no | Per-device-class settings shared across Android TV devices only (`navigationStyle`, `cardSize`, `fontScale`, `bufferProfile`, `playerEngine`, `preferredExternalPlayerPackage`, `appIcon`, `uiModeOverride`, `screenScalePercent`, `matchFrameRate`). Read and written only by TV hardware. |
 | `settings_phone` | no | Same keys and schema as `settings_tv`, shared across phones/tablets only. Read and written only by non-TV hardware so a phone never overwrites a TV's layout. |
 | `profiles` | no | Profile ids, names, avatar colours (no PINs). `activeProfileId` stays local per device. |
 | `favorites` | no | Library/favorites list, with deletions kept as tombstones. |
@@ -81,7 +81,6 @@ Enum values use their Kotlin `name`. Unknown keys are ignored and unknown enum v
     "fontScale": "STANDARD",
     "bufferProfile": "BALANCED",
     "playerEngine": "MEDIA3_EXOPLAYER",
-    "preferExternalPlayer": false,
     "preferredExternalPlayerPackage": "",
     "appIcon": "SLATE_BLUE",
     "uiModeOverride": "AUTO",

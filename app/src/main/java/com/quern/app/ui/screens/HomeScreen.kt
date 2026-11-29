@@ -113,7 +113,6 @@ import com.quern.app.domain.model.CatalogRow
 import com.quern.app.domain.model.ContinueWatchingSort
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaType
-import com.quern.app.domain.model.RowOrderPreset
 import com.quern.app.domain.model.SourceOrigin
 import com.quern.app.domain.model.WatchProgress
 import java.util.Calendar
@@ -159,7 +158,6 @@ fun HomeScreen(
     showHeroBanner: Boolean = true,
     showPosterLabels: Boolean = true,
     hideUnreleasedContent: Boolean = false,
-    rowOrder: RowOrderPreset = RowOrderPreset.DEFAULT,
     showContinueWatching: Boolean = true,
     continueWatchingSort: ContinueWatchingSort = ContinueWatchingSort.RECENT,
     cardSize: CardSizePreset = CardSizePreset.STANDARD,
@@ -254,7 +252,7 @@ fun HomeScreen(
         }
     }
 
-    val filteredRows = remember(rows, selectedCategory, hideUnreleasedContent, rowOrder, currentYear) {
+    val filteredRows = remember(rows, selectedCategory, hideUnreleasedContent, currentYear) {
         val base = when (selectedCategory) {
             "Movies" -> rows.mapNotNull { r ->
                 val items = r.items.filter { it.type == MediaType.MOVIE }
@@ -270,7 +268,7 @@ fun HomeScreen(
             else -> rows
         }
 
-        val released = if (!hideUnreleasedContent) base else base.mapNotNull { r ->
+        if (!hideUnreleasedContent) base else base.mapNotNull { r ->
             val kept = r.items.filter { item ->
                 val fullDateMatch = Regex("""(\d{4})-(\d{2})-(\d{2})""")
                     .find(item.releaseDate ?: item.year.orEmpty())
@@ -287,20 +285,6 @@ fun HomeScreen(
                 }
             }
             if (kept.isEmpty()) null else r.copy(items = kept)
-        }
-
-        when (rowOrder) {
-            RowOrderPreset.DEFAULT -> released
-            RowOrderPreset.MOVIES_FIRST -> released.sortedBy { r ->
-                if (r.items.firstOrNull()?.type == MediaType.MOVIE) 0 else 1
-            }
-            RowOrderPreset.SERIES_FIRST -> released.sortedBy { r ->
-                if (r.items.firstOrNull()?.type == MediaType.SERIES) 0 else 1
-            }
-            RowOrderPreset.SERVERS_FIRST -> released.sortedBy { r ->
-                val isServer = r.origin in setOf(SourceOrigin.JELLYFIN, SourceOrigin.EMBY, SourceOrigin.PLEX, SourceOrigin.WEBDAV)
-                if (isServer) 0 else 1
-            }
         }
     }
 

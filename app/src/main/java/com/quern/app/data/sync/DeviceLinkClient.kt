@@ -156,7 +156,7 @@ object DeviceLinkClient {
                 val text = resp.body?.string().orEmpty()
                 val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
                 val active = resp.isSuccessful && obj?.get("active")?.jsonPrimitive?.booleanOrNull == true
-                if (!active || obj == null) {
+                if (!active) {
                     return@use Result.failure(IllegalStateException("inactive"))
                 }
                 val pk = obj["pk"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()

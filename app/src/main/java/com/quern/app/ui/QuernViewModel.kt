@@ -130,10 +130,6 @@ class QuernViewModel(
     private val _accountMessage = MutableStateFlow<AccountUiMessage?>(null)
     val accountMessage: StateFlow<AccountUiMessage?> = _accountMessage.asStateFlow()
 
-    fun clearAccountMessage() {
-        _accountMessage.value = null
-    }
-
     private fun runAccountAction(onSuccess: AccountUiMessage, action: suspend () -> Result<Unit>) {
         if (_accountBusy.value) return
         viewModelScope.launch {

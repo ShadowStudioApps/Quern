@@ -21,7 +21,6 @@ import com.quern.app.domain.model.FontScalePreset
 import com.quern.app.domain.model.NavigationStyle
 import com.quern.app.domain.model.PlayerEngine
 import com.quern.app.domain.model.QuernDevicePreset
-import com.quern.app.domain.model.RowOrderPreset
 import com.quern.app.domain.model.SubtitleLanguage
 import com.quern.app.domain.model.SubtitleSize
 import com.quern.app.domain.model.UiModeOverride
@@ -67,7 +66,6 @@ private data class NonSecretSettingsSnapshot(
     val showHeroBanner: Boolean = true,
     val showPosterLabels: Boolean = true,
     val hideUnreleasedContent: Boolean = false,
-    val rowOrder: String = RowOrderPreset.DEFAULT.name,
     val showContinueWatching: Boolean = true,
     val continueWatchingSort: String = ContinueWatchingSort.RECENT.name,
     val continueWatchingAction: String = ContinueWatchingAction.OPEN_DETAILS.name,
@@ -75,7 +73,6 @@ private data class NonSecretSettingsSnapshot(
     val cardShape: String = CardShapePreset.PORTRAIT.name,
     val cardCorner: String = CardCornerPreset.ROUNDED.name,
     val playerEngine: String = PlayerEngine.MEDIA3_EXOPLAYER.name,
-    val preferExternalPlayer: Boolean = false,
     val preferredExternalPlayerPackage: String = "",
     val audioVolumeBoostEnabled: Boolean = false,
     val defaultPlaybackSpeed: Float = 1.0f,
@@ -92,7 +89,6 @@ private data class NonSecretSettingsSnapshot(
     val hiddenCatalogKeys: List<String> = emptyList(),
     val updateChannel: String = UpdateChannel.STABLE.name,
     val showWhatsNewAfterUpdate: Boolean = true,
-    val crashReportingOptIn: Boolean = false
 )
 
 enum class PinMigrationState {
@@ -273,7 +269,6 @@ class SettingsStore(context: Context) {
             put("fontScale", s.fontScale.name)
             put("bufferProfile", s.bufferProfile.name)
             put("playerEngine", s.playerEngine.name)
-            put("preferExternalPlayer", s.preferExternalPlayer)
             put("preferredExternalPlayerPackage", s.preferredExternalPlayerPackage)
             put("appIcon", s.appIcon.name)
             put("uiModeOverride", s.uiModeOverride.name)
@@ -291,6 +286,7 @@ class SettingsStore(context: Context) {
         val rawEngine = str("playerEngine")
         update { curr ->
             val nextEngine = when {
+                values["preferExternalPlayer"]?.jsonPrimitive?.booleanOrNull == true -> PlayerEngine.EXTERNAL
                 rawEngine == null -> curr.playerEngine
                 rawEngine == "MPV" -> PlayerEngine.EXTERNAL
                 else -> runCatching { PlayerEngine.valueOf(rawEngine) }.getOrDefault(curr.playerEngine)
@@ -315,8 +311,6 @@ class SettingsStore(context: Context) {
                     ?.let { runCatching { BufferProfile.valueOf(it) }.getOrNull() }
                     ?: curr.bufferProfile,
                 playerEngine = nextEngine,
-                preferExternalPlayer = values["preferExternalPlayer"]?.jsonPrimitive?.booleanOrNull
-                    ?: curr.preferExternalPlayer,
                 preferredExternalPlayerPackage = nextPkg,
                 appIcon = str("appIcon")
                     ?.let { runCatching { AppIconOption.valueOf(it) }.getOrNull() }
@@ -352,7 +346,6 @@ class SettingsStore(context: Context) {
             showHeroBanner = s.showHeroBanner,
             showPosterLabels = s.showPosterLabels,
             hideUnreleasedContent = s.hideUnreleasedContent,
-            rowOrder = s.rowOrder.name,
             showContinueWatching = s.showContinueWatching,
             continueWatchingSort = s.continueWatchingSort.name,
             continueWatchingAction = s.continueWatchingAction.name,
@@ -360,7 +353,6 @@ class SettingsStore(context: Context) {
             cardShape = s.cardShape.name,
             cardCorner = s.cardCorner.name,
             playerEngine = s.playerEngine.name,
-            preferExternalPlayer = s.preferExternalPlayer,
             preferredExternalPlayerPackage = s.preferredExternalPlayerPackage,
             audioVolumeBoostEnabled = s.audioVolumeBoostEnabled,
             defaultPlaybackSpeed = s.defaultPlaybackSpeed,
@@ -377,7 +369,6 @@ class SettingsStore(context: Context) {
             hiddenCatalogKeys = s.hiddenCatalogKeys.toList(),
             updateChannel = s.updateChannel.name,
             showWhatsNewAfterUpdate = s.showWhatsNewAfterUpdate,
-            crashReportingOptIn = s.crashReportingOptIn
         )
     }
 
@@ -391,12 +382,13 @@ class SettingsStore(context: Context) {
             cleaned.startsWith("{") -> cleaned
             else -> error("Invalid settings code format (expected QUERN-CFG-1:...)")
         }
-        val snap = json.decodeFromString<NonSecretSettingsSnapshot>(payload)
-        applySnapshot(snap)
+        val values = json.parseToJsonElement(payload).jsonObject
+        val snap = json.decodeFromJsonElement<NonSecretSettingsSnapshot>(values)
+        applySnapshot(snap, legacyExternal = values["preferExternalPlayer"]?.jsonPrimitive?.booleanOrNull == true)
         "Settings imported successfully (secrets untouched)."
     }
 
-    private fun applySnapshot(snap: NonSecretSettingsSnapshot) {
+    private fun applySnapshot(snap: NonSecretSettingsSnapshot, legacyExternal: Boolean = false) {
         update { curr ->
             curr.copy(
                 language = runCatching { AppLanguage.valueOf(snap.language) }.getOrDefault(curr.language),
@@ -409,16 +401,14 @@ class SettingsStore(context: Context) {
                 showHeroBanner = snap.showHeroBanner,
                 showPosterLabels = snap.showPosterLabels,
                 hideUnreleasedContent = snap.hideUnreleasedContent,
-                rowOrder = runCatching { RowOrderPreset.valueOf(snap.rowOrder) }.getOrDefault(curr.rowOrder),
                 showContinueWatching = snap.showContinueWatching,
                 continueWatchingSort = runCatching { ContinueWatchingSort.valueOf(snap.continueWatchingSort) }.getOrDefault(curr.continueWatchingSort),
                 continueWatchingAction = runCatching { ContinueWatchingAction.valueOf(snap.continueWatchingAction) }.getOrDefault(curr.continueWatchingAction),
                 cardSize = runCatching { CardSizePreset.valueOf(snap.cardSize) }.getOrDefault(curr.cardSize),
                 cardShape = runCatching { CardShapePreset.valueOf(snap.cardShape) }.getOrDefault(curr.cardShape),
                 cardCorner = runCatching { CardCornerPreset.valueOf(snap.cardCorner) }.getOrDefault(curr.cardCorner),
-                playerEngine = if (snap.playerEngine == "MPV") PlayerEngine.EXTERNAL
+                playerEngine = if (legacyExternal || snap.playerEngine == "MPV") PlayerEngine.EXTERNAL
                     else runCatching { PlayerEngine.valueOf(snap.playerEngine) }.getOrDefault(curr.playerEngine),
-                preferExternalPlayer = snap.preferExternalPlayer,
                 preferredExternalPlayerPackage = if (snap.playerEngine == "MPV" && snap.preferredExternalPlayerPackage.isBlank()) {
                     "is.xyz.mpv"
                 } else {
@@ -439,7 +429,6 @@ class SettingsStore(context: Context) {
                 hiddenCatalogKeys = snap.hiddenCatalogKeys.toSet(),
                 updateChannel = runCatching { UpdateChannel.valueOf(snap.updateChannel) }.getOrDefault(curr.updateChannel),
                 showWhatsNewAfterUpdate = snap.showWhatsNewAfterUpdate,
-                crashReportingOptIn = snap.crashReportingOptIn
             )
         }
     }
@@ -478,14 +467,17 @@ class SettingsStore(context: Context) {
         val autoPlayNext = prefs.getBoolean("auto_next", defaults.autoPlayNext)
         val countdown = prefs.getInt("next_countdown", defaults.nextEpisodeCountdownSec)
         val rawEngine = prefs.getString("player_engine", defaults.playerEngine.name)
-        val playerEngine = if (rawEngine == "MPV") {
+        val playerEngine = if (rawEngine == "MPV" || prefs.getBoolean("ext_player", false)) {
             PlayerEngine.EXTERNAL
         } else {
             rawEngine?.let { runCatching { PlayerEngine.valueOf(it) }.getOrNull() } ?: defaults.playerEngine
         }
-        val externalPlayer = prefs.getBoolean("ext_player", defaults.preferExternalPlayer)
         val rawExternalPkg = prefs.getString("ext_player_pkg", defaults.preferredExternalPlayerPackage) ?: defaults.preferredExternalPlayerPackage
         val externalPkg = if (rawEngine == "MPV" && rawExternalPkg.isBlank()) "is.xyz.mpv" else rawExternalPkg
+        if (prefs.contains("ext_player")) {
+            prefs.edit().putString("player_engine", playerEngine.name)
+                .putString("ext_player_pkg", externalPkg).remove("ext_player").apply()
+        }
         val audioBoost = prefs.getBoolean("audio_vol_boost", defaults.audioVolumeBoostEnabled)
         val defaultSpeed = prefs.getFloat("default_speed", defaults.defaultPlaybackSpeed)
         val defaultAspect = prefs.getString("default_aspect", defaults.defaultAspectMode.name)
@@ -495,8 +487,6 @@ class SettingsStore(context: Context) {
         val showHero = prefs.getBoolean("show_hero", defaults.showHeroBanner)
         val showPosterLabels = prefs.getBoolean("show_poster_labels", defaults.showPosterLabels)
         val hideUnreleased = prefs.getBoolean("hide_unreleased", defaults.hideUnreleasedContent)
-        val rowOrder = prefs.getString("row_order", defaults.rowOrder.name)
-            ?.let { runCatching { RowOrderPreset.valueOf(it) }.getOrNull() } ?: defaults.rowOrder
         val showCw = prefs.getBoolean("show_cw", defaults.showContinueWatching)
         val cwSort = prefs.getString("cw_sort", defaults.continueWatchingSort.name)
             ?.let { runCatching { ContinueWatchingSort.valueOf(it) }.getOrNull() } ?: defaults.continueWatchingSort
@@ -515,7 +505,6 @@ class SettingsStore(context: Context) {
         val updateChannel = prefs.getString("update_channel", defaults.updateChannel.name)
             ?.let { runCatching { UpdateChannel.valueOf(it) }.getOrNull() } ?: defaults.updateChannel
         val showWhatsNewAfter = prefs.getBoolean("show_whats_new_after_update", defaults.showWhatsNewAfterUpdate)
-        val crashOptIn = prefs.getBoolean("crash_reporting_opt_in", defaults.crashReportingOptIn)
         val profileId = prefs.getString("profile_id", defaults.activeProfileId) ?: defaults.activeProfileId
         val profiles = prefs.getString("profiles_json", null)
             ?.let { runCatching { json.decodeFromString<List<UserProfile>>(it) }.getOrNull() }
@@ -540,7 +529,6 @@ class SettingsStore(context: Context) {
             autoPlayNext = autoPlayNext,
             nextEpisodeCountdownSec = countdown,
             playerEngine = playerEngine,
-            preferExternalPlayer = externalPlayer,
             preferredExternalPlayerPackage = externalPkg,
             audioVolumeBoostEnabled = audioBoost,
             defaultPlaybackSpeed = defaultSpeed,
@@ -549,7 +537,6 @@ class SettingsStore(context: Context) {
             showHeroBanner = showHero,
             showPosterLabels = showPosterLabels,
             hideUnreleasedContent = hideUnreleased,
-            rowOrder = rowOrder,
             showContinueWatching = showCw,
             continueWatchingSort = cwSort,
             continueWatchingAction = cwAction,
@@ -562,7 +549,6 @@ class SettingsStore(context: Context) {
             hiddenCatalogKeys = hiddenCatalogs,
             updateChannel = updateChannel,
             showWhatsNewAfterUpdate = showWhatsNewAfter,
-            crashReportingOptIn = crashOptIn,
             activeProfileId = profileId,
             profiles = profiles
         )
@@ -588,7 +574,6 @@ class SettingsStore(context: Context) {
             .putBoolean("auto_next", s.autoPlayNext)
             .putInt("next_countdown", s.nextEpisodeCountdownSec)
             .putString("player_engine", s.playerEngine.name)
-            .putBoolean("ext_player", s.preferExternalPlayer)
             .putString("ext_player_pkg", s.preferredExternalPlayerPackage)
             .putBoolean("audio_vol_boost", s.audioVolumeBoostEnabled)
             .putFloat("default_speed", s.defaultPlaybackSpeed)
@@ -597,7 +582,6 @@ class SettingsStore(context: Context) {
             .putBoolean("show_hero", s.showHeroBanner)
             .putBoolean("show_poster_labels", s.showPosterLabels)
             .putBoolean("hide_unreleased", s.hideUnreleasedContent)
-            .putString("row_order", s.rowOrder.name)
             .putBoolean("show_cw", s.showContinueWatching)
             .putString("cw_sort", s.continueWatchingSort.name)
             .putString("cw_action", s.continueWatchingAction.name)
@@ -610,7 +594,6 @@ class SettingsStore(context: Context) {
             .putStringSet("hidden_catalog_keys", s.hiddenCatalogKeys)
             .putString("update_channel", s.updateChannel.name)
             .putBoolean("show_whats_new_after_update", s.showWhatsNewAfterUpdate)
-            .putBoolean("crash_reporting_opt_in", s.crashReportingOptIn)
             .putString("profile_id", s.activeProfileId)
             .putString("profiles_json", profilesJson)
             .apply()
@@ -626,7 +609,6 @@ class SettingsStore(context: Context) {
             "fontScale",
             "bufferProfile",
             "playerEngine",
-            "preferExternalPlayer",
             "preferredExternalPlayerPackage",
             "appIcon",
             "uiModeOverride",
