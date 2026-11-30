@@ -20,8 +20,8 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -87,9 +87,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawOutline
@@ -103,6 +101,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.painterResource
+import com.quern.app.domain.model.AppIconOption
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -450,39 +450,23 @@ fun QuernAlertDialog(
     }
 }
 
+internal val LocalAppIconOption = staticCompositionLocalOf { AppIconOption.AMOLED }
+
 @Composable
 fun QuernBrandMark(
     size: Dp = 28.dp,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalQuernPalette.current
-    Canvas(modifier = modifier.size(size)) {
-        val stroke = this.size.minDimension * 0.16f
-        val radius = (this.size.minDimension - stroke) * 0.44f
-        val center = Offset(this.size.width / 2f, this.size.height / 2f)
-
-        drawCircle(
-            color = palette.accent,
-            radius = radius,
-            center = center,
-            style = Stroke(width = stroke)
-        )
-        drawLine(
-            color = palette.focusRing,
-            start = Offset(center.x + radius * 0.38f, center.y + radius * 0.38f),
-            end = Offset(center.x + radius * 0.96f, center.y + radius * 0.96f),
-            strokeWidth = stroke * 0.95f,
-            cap = StrokeCap.Round
-        )
-        val tri = Path().apply {
-            val r = radius * 0.42f
-            moveTo(center.x - r * 0.45f, center.y - r * 0.65f)
-            lineTo(center.x + r * 0.78f, center.y)
-            lineTo(center.x - r * 0.45f, center.y + r * 0.65f)
-            close()
+    val foreground = appIconArtwork(LocalAppIconOption.current).foreground
+    Image(
+        painter = painterResource(foreground),
+        contentDescription = null,
+        // The launcher foreground includes adaptive-mask padding. Fill the existing logo slot.
+        modifier = modifier.size(size).graphicsLayer {
+            scaleX = 2.4f
+            scaleY = 2.4f
         }
-        drawPath(tri, color = Color.White)
-    }
+    )
 }
 
 @Composable

@@ -123,7 +123,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
@@ -805,6 +804,7 @@ fun SettingsScreen(
         val towardGroups = if (towardContent == FocusDirection.Right) FocusDirection.Left else FocusDirection.Right
         val enterKey = if (towardContent == FocusDirection.Right) Key.DirectionRight else Key.DirectionLeft
         val entryFocus = remember(selectedGroup) { FocusRequester() }
+        val paneFocusManager = LocalFocusManager.current
         val focusScope = rememberCoroutineScope()
         var paneFocused by remember { mutableStateOf(false) }
         var groupsFocused by remember { mutableStateOf(false) }
@@ -891,13 +891,19 @@ fun SettingsScreen(
                         isModified = isGroupModified(grp, settings, isTvDevice, showsSidebar),
                         modifier = Modifier.focusRequester(groupFocusRequesters.getValue(grp))
                             .onPreviewKeyEvent { event ->
-                                if (event.key != enterKey) return@onPreviewKeyEvent false
-                                if (event.type == KeyEventType.KeyDown) {
-                                    if (runCatching { entryFocus.requestFocus() }.isFailure) {
+                                val direction = event.key == enterKey
+                                val confirm = event.key == Key.DirectionCenter ||
+                                    event.key == Key.Enter || event.key == Key.NumPadEnter
+                                if (!direction && !confirm) return@onPreviewKeyEvent false
+                                val trigger = if (direction) KeyEventType.KeyDown else KeyEventType.KeyUp
+                                if (event.type == trigger) {
+                                    runCatching { entryFocus.requestFocus() }
+                                    if (!paneFocused) {
                                         focusScope.launch {
                                             screenMemory?.settingsListState(grp)?.scrollToItem(0)
                                             withFrameNanos { }
                                             runCatching { entryFocus.requestFocus() }
+                                            if (!paneFocused) paneFocusManager.moveFocus(towardContent)
                                         }
                                     }
                                 }
@@ -2282,6 +2288,7 @@ private fun SystemSectionPane(
                         label = if (updateState.checking) qString(R.string.update_action_checking)
                             else qString(R.string.update_action_check),
                         selected = true,
+                        modifier = Modifier.settingsPaneEntry(),
                         onClick = { if (!updateState.checking) onCheckForUpdates() }
                     )
                 }

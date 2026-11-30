@@ -304,7 +304,7 @@ internal fun QuernAccountCard(account: AccountUi) {
                     label = { Text(qString(R.string.qa_email)) },
                     singleLine = true,
                     colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().settingsPaneEntry()
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(

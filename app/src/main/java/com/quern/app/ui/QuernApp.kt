@@ -102,6 +102,7 @@ import com.quern.app.ui.components.ContentFocusMemory
 import com.quern.app.ui.components.DeviceLinkApproveDialog
 import com.quern.app.ui.components.LocalContentFocusMemory
 import com.quern.app.ui.components.QuernAlertDialog
+import com.quern.app.ui.components.LocalAppIconOption
 import com.quern.app.ui.components.QuernBrandMark
 import com.quern.app.ui.components.WhatsNewDialog
 import com.quern.app.ui.components.currentQuernLayout
@@ -176,7 +177,7 @@ fun QuernApp(
     }
 
     val layoutClass = currentQuernLayout(settings.uiModeOverride)
-    CompositionLocalProvider(LocalDensity provides scaledRootDensity, LocalQuernLayout provides layoutClass, LocalShowRatingBadges provides settings.showRatingBadges) {
+    CompositionLocalProvider(LocalDensity provides scaledRootDensity, LocalQuernLayout provides layoutClass, LocalShowRatingBadges provides settings.showRatingBadges, LocalAppIconOption provides settings.appIcon) {
         QuernTheme(
             themePreset = settings.theme,
             amoledPureBlack = settings.amoledPureBlack,

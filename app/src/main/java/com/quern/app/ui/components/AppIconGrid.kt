@@ -78,14 +78,7 @@ private fun AppIconTile(
     onClick: () -> Unit
 ) {
     val palette = LocalQuernPalette.current
-    val artwork = when (option) {
-        AppIconOption.SLATE_BLUE -> IconArtwork(R.mipmap.prism_icon_slate_foreground, R.mipmap.prism_icon_slate_background, R.drawable.prism_tv_banner_slate)
-        AppIconOption.LIGHT_GRAY -> IconArtwork(R.mipmap.prism_icon_platinum_foreground, R.mipmap.prism_icon_platinum_background, R.drawable.prism_tv_banner_platinum)
-        AppIconOption.AMOLED -> IconArtwork(R.mipmap.prism_icon_glossy_foreground, R.mipmap.prism_icon_glossy_background, R.drawable.prism_tv_banner_glossy)
-        AppIconOption.OCEAN_BLUE -> IconArtwork(R.mipmap.prism_icon_ocean_foreground, R.mipmap.prism_icon_ocean_background, R.drawable.prism_tv_banner_ocean)
-        AppIconOption.AURORA_GRADIENT -> IconArtwork(R.mipmap.prism_icon_aurora_foreground, R.mipmap.prism_icon_aurora_background, R.drawable.prism_tv_banner_aurora)
-        AppIconOption.SUNSET_GRADIENT -> IconArtwork(R.mipmap.prism_icon_sunset_foreground, R.mipmap.prism_icon_sunset_background, R.drawable.prism_tv_banner_sunset)
-    }
+    val artwork = appIconArtwork(option)
     var focused by remember { mutableStateOf(false) }
     val color = if (focused) palette.onAccent else LumaTextPrimary
     Surface(
@@ -133,4 +126,13 @@ private fun AppIconTile(
     }
 }
 
-private data class IconArtwork(val foreground: Int, val background: Int, val banner: Int)
+internal fun appIconArtwork(option: AppIconOption): IconArtwork = when (option) {
+    AppIconOption.SLATE_BLUE -> IconArtwork(R.mipmap.prism_icon_slate_foreground, R.mipmap.prism_icon_slate_background, R.drawable.prism_tv_banner_slate)
+    AppIconOption.LIGHT_GRAY -> IconArtwork(R.mipmap.prism_icon_platinum_foreground, R.mipmap.prism_icon_platinum_background, R.drawable.prism_tv_banner_platinum)
+    AppIconOption.AMOLED -> IconArtwork(R.mipmap.prism_icon_glossy_foreground, R.mipmap.prism_icon_glossy_background, R.drawable.prism_tv_banner_glossy)
+    AppIconOption.OCEAN_BLUE -> IconArtwork(R.mipmap.prism_icon_ocean_foreground, R.mipmap.prism_icon_ocean_background, R.drawable.prism_tv_banner_ocean)
+    AppIconOption.AURORA_GRADIENT -> IconArtwork(R.mipmap.prism_icon_aurora_foreground, R.mipmap.prism_icon_aurora_background, R.drawable.prism_tv_banner_aurora)
+    AppIconOption.SUNSET_GRADIENT -> IconArtwork(R.mipmap.prism_icon_sunset_foreground, R.mipmap.prism_icon_sunset_background, R.drawable.prism_tv_banner_sunset)
+}
+
+internal data class IconArtwork(val foreground: Int, val background: Int, val banner: Int)
