@@ -42,7 +42,7 @@
     <string name="group_addons_desc">Install by URL or QR, health checks, order, and catalog visibility</string>
     <string name="group_addons_desc_phone">Install by URL, health checks, order, and catalog visibility</string>
     <string name="group_appearance">Appearance</string>
-    <string name="group_appearance_desc">Theme, AMOLED black, accent color, navigation, font, language, and app icon</string>
+    <string name="group_appearance_desc">Theme, sidebar, accent color, background, layout, language, and app icon</string>
     <string name="group_home">Home &amp; Layout</string>
     <string name="group_home_desc">Hero spotlight, poster cards, labels, and Continue Watching</string>
     <string name="group_playback">Playback</string>
@@ -78,9 +78,10 @@
 
     <!-- Section 2: Appearance -->
     <string name="appearance_theme_title">Theme Atmosphere</string>
-    <string name="appearance_amoled_label">True AMOLED Pure Black</string>
-    <string name="appearance_amoled_help">Uses pure black pixels for OLED displays to maximize contrast and save power.</string>
-    <string name="appearance_amoled_glossy_note">Already pure black in Glossy Black</string>
+    <string name="appearance_choose_theme">Choose theme</string>
+    <string name="appearance_sidebar_title">Sidebar</string>
+    <string name="appearance_sidebar_always">Always shown</string>
+    <string name="appearance_sidebar_auto_hide">Auto-hide</string>
     <string name="appearance_accent_title">Accent Color</string>
     <string name="appearance_accent_help">Override the highlight &amp; focus ring color independently of the theme.</string>
     <string name="appearance_nav_title">Navigation Style</string>
@@ -259,6 +260,12 @@
     <string name="profile_bg_nebula">Nebula</string>
     <string name="profile_bg_monsoon">Monsoon</string>
     <string name="profile_bg_obsidian">Obsidian</string>
+    <string name="profile_bg_crystal_onyx">Onyx</string>
+    <string name="profile_bg_crystal_silver">Silver</string>
+    <string name="profile_bg_crystal_slate">Slate</string>
+    <string name="profile_bg_crystal_sapphire">Sapphire</string>
+    <string name="profile_bg_crystal_aurora">Aurora</string>
+    <string name="profile_bg_crystal_amber">Amber</string>
     <string name="profile_bg_custom_url_title">Custom image URL (HTTPS)</string>
     <string name="profile_bg_custom_url_placeholder">https://example.com/backdrop.jpg</string>
     <string name="profile_pin_optional">4-Digit Lock PIN (Optional)</string>

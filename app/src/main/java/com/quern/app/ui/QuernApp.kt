@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -83,7 +84,11 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -811,7 +816,8 @@ fun QuernApp(
                         if (!showingDetail) {
                             QuernTvNavigationRail(
                                 currentTab = currentTab,
-                                modifier = Modifier.width(sidebarWidth),
+                                expandedWidth = sidebarWidth,
+                                autoHide = settings.sidebarAutoHide,
                                 activeProfile = settings.activeProfile,
                                 onOpenProfiles = {
                                     profilePickerOpen = true
@@ -825,7 +831,16 @@ fun QuernApp(
                                 requestInitialFocus = isTv && !screenMemory.initialRailFocused &&
                                     !screenMemory.hasPendingRestore(currentTab),
                                 onInitialFocusDone = { screenMemory.initialRailFocused = true },
-                                onExitToContent = { contentFocusMemory.restore() },
+                                onExitToContent = {
+                                    if (settings.sidebarAutoHide && isTv) {
+                                        contentFocusMemory.restoreRemembered() || run {
+                                            screenMemory.requestRestoreForTab(currentTab)
+                                            screenMemory.hasPendingRestore(currentTab) || contentFocusMemory.restore()
+                                        }
+                                    } else {
+                                        contentFocusMemory.restore()
+                                    }
+                                },
                                 onSelectTab = { currentTab = it }
                             )
                             Box(
@@ -1139,7 +1154,9 @@ private val RailItemShape = RoundedCornerShape(14.dp)
 @Composable
 fun QuernTvNavigationRail(
     currentTab: QuernTab,
-    modifier: Modifier = Modifier.width(150.dp),
+    modifier: Modifier = Modifier,
+    expandedWidth: Dp = 150.dp,
+    autoHide: Boolean = false,
     activeProfile: UserProfile? = null,
     onOpenProfiles: (() -> Unit)? = null,
     hasSettingsUpdateDot: Boolean = false,
@@ -1162,6 +1179,12 @@ fun QuernTvNavigationRail(
     val firstItemFocusRequester = tabFocusRequesters.getValue(currentTab)
     val latestTab by rememberUpdatedState(currentTab)
     var railHasFocus by remember { mutableStateOf(false) }
+    val expanded = !autoHide || railHasFocus
+    val width by animateDpAsState(
+        targetValue = if (expanded) expandedWidth else minOf(expandedWidth, 72.dp),
+        animationSpec = tween(durationMillis = 180),
+        label = "sidebarWidth"
+    )
 
     LaunchedEffect(Unit) {
         if (requestInitialFocus) {
@@ -1188,6 +1211,12 @@ fun QuernTvNavigationRail(
 
     Box(
         modifier = modifier
+            .layout { measurable, constraints ->
+                // Read the animated width during measurement, leaving rail composition stable.
+                val px = width.roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
+                val rail = measurable.measure(constraints.copy(minWidth = px, maxWidth = px))
+                layout(rail.width, rail.height) { rail.placeRelative(0, 0) }
+            }
             .fillMaxHeight()
             .background(Color(0xFF080B12))
             .onPreviewKeyEvent { ev ->
@@ -1206,22 +1235,24 @@ fun QuernTvNavigationRail(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 11.dp, top = 0.dp)
+                .align(if (expanded) Alignment.TopStart else Alignment.TopCenter)
+                .padding(start = if (expanded) 11.dp else 0.dp)
         ) {
             QuernBrandMark(size = 22.dp)
-            Spacer(Modifier.width(9.dp))
-            Text(
-                text = "QUERN",
-                color = Color.White,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = 2.2.sp,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Clip,
-                modifier = Modifier
-            )
+            if (expanded) {
+                Spacer(Modifier.width(9.dp))
+                Text(
+                    text = "QUERN",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 2.2.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
+                    modifier = Modifier
+                )
+            }
         }
 
         // Keep the tab targets mounted while focus moves between sidebar and content.
@@ -1267,14 +1298,14 @@ fun QuernTvNavigationRail(
                             onFocusChangedState = { focused = it },
                             onClick = { onSelectTab(tab) }
                         )
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = if (expanded) 12.dp else 0.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Start
+                    horizontalArrangement = if (expanded) Arrangement.Start else Arrangement.Center
                 ) {
                     Box {
                         Icon(
                             imageVector = tab.icon,
-                            contentDescription = null,
+                            contentDescription = if (expanded) null else label,
                             tint = itemTint,
                             modifier = Modifier.size(22.dp)
                         )
@@ -1288,17 +1319,19 @@ fun QuernTvNavigationRail(
                             )
                         }
                     }
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = label,
-                        color = itemTint,
-                        fontSize = 15.sp,
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = FontWeight.Medium,
-                        lineHeight = 17.sp,
-                        maxLines = 2,
-                        modifier = Modifier.weight(1f)
-                    )
+                    if (expanded) {
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = label,
+                            color = itemTint,
+                            fontSize = 15.sp,
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Medium,
+                            lineHeight = 17.sp,
+                            maxLines = 2,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }
@@ -1306,11 +1339,13 @@ fun QuernTvNavigationRail(
         // Active profile, pinned bottom-left: reached with DOWN from the last tab; one press opens "Who's watching?".
         if (activeProfile != null && onOpenProfiles != null) {
             var profileFocused by remember { mutableStateOf(false) }
+            val profileLabel = qString(R.string.profile_picker_title)
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
                     .heightIn(min = 60.dp)
+                    .then(if (expanded) Modifier else Modifier.semantics { contentDescription = profileLabel })
                     .focusRequester(profileFocusRequester)
                     .focusProperties { up = tabFocusRequesters.getValue(QuernTab.entries.last()) }
                     .clip(RailItemShape)
@@ -1324,27 +1359,30 @@ fun QuernTvNavigationRail(
                         onClick = onOpenProfiles
                     )
                     .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (expanded) Arrangement.Start else Arrangement.Center
             ) {
                 ProfileAvatarCircle(activeProfile, size = 28.dp, fontSizeSp = 11f)
-                Spacer(Modifier.width(5.dp))
-                Column(Modifier.weight(1f)) {
-                    val profileTint = if (profileFocused) palette.onAccent else Color.White
-                    Text(
-                        text = activeProfile.name,
-                        color = profileTint,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = qString(R.string.profile_picker_title),
-                        color = profileTint.copy(alpha = 0.72f),
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                if (expanded) {
+                    Spacer(Modifier.width(5.dp))
+                    Column(Modifier.weight(1f)) {
+                        val profileTint = if (profileFocused) palette.onAccent else Color.White
+                        Text(
+                            text = activeProfile.name,
+                            color = profileTint,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = qString(R.string.profile_picker_title),
+                            color = profileTint.copy(alpha = 0.72f),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

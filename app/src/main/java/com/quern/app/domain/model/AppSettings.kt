@@ -383,6 +383,7 @@ data class AppSettings(
     val fontScale: FontScalePreset = FontScalePreset.STANDARD,
     val appIcon: AppIconOption = AppIconOption.AMOLED,
     val navigationStyle: NavigationStyle = NavigationStyle.SIDEBAR_LEFT,
+    val sidebarAutoHide: Boolean = false,
     val subtitleLanguage: SubtitleLanguage = SubtitleLanguage.ARABIC,
     val subtitleSize: SubtitleSize = SubtitleSize.MEDIUM,
     val seekStepSeconds: Int = 10,

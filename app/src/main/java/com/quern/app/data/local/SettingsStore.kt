@@ -111,7 +111,7 @@ class SettingsStore(context: Context) {
     private val syncJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val stateLock = Any()
 
-    private val defaultMatchFrameRate = isTvHardware(context)
+    private val isTvDevice = isTvHardware(context)
     private val _settings = MutableStateFlow(load())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
@@ -204,7 +204,7 @@ class SettingsStore(context: Context) {
 
     fun reset() = synchronized(stateLock) {
         check(prefs.edit().clear().commit()) { "Could not reset settings" }
-        _settings.value = AppSettings(matchFrameRate = defaultMatchFrameRate)
+        _settings.value = AppSettings(matchFrameRate = isTvDevice, sidebarAutoHide = isTvDevice)
     }
 
     fun applyPreset(preset: QuernDevicePreset) {
@@ -321,6 +321,7 @@ class SettingsStore(context: Context) {
         val s = _settings.value
         return buildJsonObject {
             put("navigationStyle", s.navigationStyle.name)
+            put("sidebarAutoHide", s.sidebarAutoHide)
             put("cardSize", s.cardSize.name)
             put("fontScale", s.fontScale.name)
             put("bufferProfile", s.bufferProfile.name)
@@ -354,6 +355,8 @@ class SettingsStore(context: Context) {
                 else -> curr.preferredExternalPlayerPackage
             }
             curr.copy(
+                sidebarAutoHide = (values["sidebarAutoHide"] as? JsonPrimitive)?.booleanOrNull
+                    ?: curr.sidebarAutoHide,
                 navigationStyle = str("navigationStyle")
                     ?.let { runCatching { NavigationStyle.valueOf(it) }.getOrNull() }
                     ?: curr.navigationStyle,
@@ -595,6 +598,7 @@ class SettingsStore(context: Context) {
             fontScale = fontScale,
             appIcon = icon,
             navigationStyle = navStyle,
+            sidebarAutoHide = prefs.getBoolean("sidebar_auto_hide", isTvDevice),
             subtitleLanguage = subLang,
             subtitleSize = subSize,
             seekStepSeconds = prefs.getInt("seek_step_seconds", defaults.seekStepSeconds),
@@ -624,7 +628,7 @@ class SettingsStore(context: Context) {
             cardCorner = cardCorner,
             uiModeOverride = uiMode,
             screenScalePercent = screenScalePercent,
-            matchFrameRate = prefs.getBoolean("match_frame_rate", defaultMatchFrameRate),
+            matchFrameRate = prefs.getBoolean("match_frame_rate", isTvDevice),
             hiddenCatalogKeys = hiddenCatalogs,
             homeRowOrder = homeRowOrder,
             updateChannel = updateChannel,
@@ -646,6 +650,7 @@ class SettingsStore(context: Context) {
             .putString("font_scale", s.fontScale.name)
             .putString("app_icon", s.appIcon.name)
             .putString("nav_style", s.navigationStyle.name)
+            .putBoolean("sidebar_auto_hide", s.sidebarAutoHide)
             .putString("sub_lang", s.subtitleLanguage.name)
             .putString("sub_size", s.subtitleSize.name)
             .putInt("seek_step_seconds", s.seekStepSeconds)

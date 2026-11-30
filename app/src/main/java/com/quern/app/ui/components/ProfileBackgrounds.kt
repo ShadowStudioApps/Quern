@@ -1,16 +1,21 @@
 package com.quern.app.ui.components
 
+import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.util.LruCache
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +55,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,12 +98,19 @@ data class ProfileBackgroundPreset(
     val ribbonCurveBias: Float,
     val grainAlpha: Float,
     val grainSeed: Int,
-    val followsTheme: Boolean = false
+    val followsTheme: Boolean = false,
+    val artwork: ProfileBackgroundArtwork? = null
+)
+
+data class ProfileBackgroundArtwork(
+    @DrawableRes val landscape: Int,
+    @DrawableRes val portrait: Int,
+    val dimAlpha: Float = 0.62f
 )
 
 const val DEFAULT_PROFILE_BACKGROUND_KEY = "midnight"
 
-val ProfileBackgroundSet: List<ProfileBackgroundPreset> = listOf(
+private val lightPaintingPresets = listOf(
     ProfileBackgroundPreset(
         key = "midnight",
         nameRes = R.string.profile_bg_midnight,
@@ -218,6 +231,45 @@ val ProfileBackgroundSet: List<ProfileBackgroundPreset> = listOf(
     )
 )
 
+private fun crystalPreset(
+    key: String,
+    @StringRes nameRes: Int,
+    @DrawableRes landscape: Int,
+    @DrawableRes portrait: Int,
+    dimAlpha: Float = 0.62f
+): ProfileBackgroundPreset = lightPaintingPresets.first().copy(
+    key = key,
+    nameRes = nameRes,
+    artwork = ProfileBackgroundArtwork(landscape, portrait, dimAlpha)
+)
+
+val ProfileBackgroundSet: List<ProfileBackgroundPreset> = lightPaintingPresets + listOf(
+    crystalPreset(
+        "crystal_onyx", R.string.profile_bg_crystal_onyx,
+        R.drawable.bg_onyx_land, R.drawable.bg_onyx_port
+    ),
+    crystalPreset(
+        "crystal_silver", R.string.profile_bg_crystal_silver,
+        R.drawable.bg_silver_land, R.drawable.bg_silver_port, dimAlpha = 0.84f
+    ),
+    crystalPreset(
+        "crystal_slate", R.string.profile_bg_crystal_slate,
+        R.drawable.bg_slate_land, R.drawable.bg_slate_port
+    ),
+    crystalPreset(
+        "crystal_sapphire", R.string.profile_bg_crystal_sapphire,
+        R.drawable.bg_sapphire_land, R.drawable.bg_sapphire_port
+    ),
+    crystalPreset(
+        "crystal_aurora", R.string.profile_bg_crystal_aurora,
+        R.drawable.bg_aurora_land, R.drawable.bg_aurora_port
+    ),
+    crystalPreset(
+        "crystal_amber", R.string.profile_bg_crystal_amber,
+        R.drawable.bg_amber_land, R.drawable.bg_amber_port
+    )
+)
+
 private val ProfileBackgroundByKey: Map<String, ProfileBackgroundPreset> =
     ProfileBackgroundSet.associateBy { it.key }
 
@@ -268,12 +320,19 @@ fun ProfileBackgroundSurface(
     var customFailed by remember(customUrl) { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
-        LightPaintingCanvas(
-            preset = preset,
-            palette = palette,
-            isTile = isTile,
-            modifier = Modifier.fillMaxSize()
-        )
+        val artwork = preset.artwork
+        if (artwork == null) {
+            LightPaintingCanvas(
+                preset = preset,
+                palette = palette,
+                isTile = isTile,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (customUrl == null || customFailed) {
+            CrystalBackground(artwork, Modifier.fillMaxSize())
+        } else {
+            Box(Modifier.fillMaxSize().background(palette.background))
+        }
 
         if (customUrl != null && !customFailed) {
             val targetW = if (isTile) 360 else 1280
@@ -298,6 +357,63 @@ fun ProfileBackgroundSurface(
             )
         }
     }
+}
+
+// Bound simultaneous native decodes when focus or orientation changes, or the picker mounts tiles.
+private val crystalDecodeDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+@Composable
+private fun CrystalBackground(artwork: ProfileBackgroundArtwork, modifier: Modifier) {
+    val resources = LocalContext.current.resources
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val resource = if (landscape) artwork.landscape else artwork.portrait
+    var target by remember { mutableStateOf(IntSize.Zero) }
+    // The composition owns only the current, dimmed bitmap. Changing the resource or window
+    // size drops the old reference without recycling a bitmap still in use by the renderer.
+    var bitmap by remember(resources, resource, target, artwork.dimAlpha) {
+        mutableStateOf<ImageBitmap?>(null)
+    }
+    LaunchedEffect(resources, resource, target, artwork.dimAlpha) {
+        if (target.width > 0 && target.height > 0) {
+            bitmap = withContext(crystalDecodeDispatcher) {
+                decodeCrystalBackground(resources, resource, target)?.let { decoded ->
+                    applyBackgroundVeil(decoded, artwork.dimAlpha)
+                    decoded.asImageBitmap()
+                }
+            }
+        }
+    }
+    Box(modifier.background(Color(0xFF05070C)).onSizeChanged { target = it }) {
+        bitmap?.let {
+            Image(
+                bitmap = it,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        }
+    }
+}
+
+private fun decodeCrystalBackground(
+    resources: Resources,
+    @DrawableRes resource: Int,
+    target: IntSize
+): Bitmap? {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeResource(resources, resource, options)
+    if (options.outWidth <= 0 || options.outHeight <= 0) return null
+    var sample = 1
+    while (options.outWidth / sample > target.width || options.outHeight / sample > target.height) {
+        sample *= 2
+    }
+    options.inJustDecodeBounds = false
+    options.inSampleSize = sample
+    options.inScaled = false
+    options.inMutable = true
+    // The veil is painted directly into this bitmap. Keep full precision for dark gradients.
+    options.inPreferredConfig = Bitmap.Config.ARGB_8888
+    return BitmapFactory.decodeResource(resources, resource, options)
 }
 
 private data class LightPaintingCacheKey(
@@ -679,47 +795,50 @@ private class ProfileBackgroundDimTransformation(
     override val cacheKey: String = "ProfileBgDim_${(dimAlpha * 100).roundToInt()}"
 
     override suspend fun transform(input: Bitmap, size: coil.size.Size): Bitmap {
-        val w = input.width.coerceAtLeast(1)
-        val h = input.height.coerceAtLeast(1)
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(out)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        canvas.drawBitmap(input, 0f, 0f, p)
-
-        // Uniform dark readability scrim
-        p.shader = null
-        p.color = android.graphics.Color.argb((dimAlpha.coerceIn(0f, 0.9f) * 255f).roundToInt(), 5, 7, 12)
-        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
-
-        // Bottom grounding gradient
-        p.color = android.graphics.Color.WHITE
-        p.shader = LinearGradient(
-            0f, 0f, 0f, h.toFloat(),
-            intArrayOf(
-                android.graphics.Color.argb(32, 0, 0, 0),
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.argb(120, 0, 0, 0)
-            ),
-            floatArrayOf(0f, 0.45f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
-
-        // Soft outer vignette
-        p.shader = RadialGradient(
-            w * 0.5f, h * 0.46f, max(w, h) * 0.78f,
-            intArrayOf(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.argb(128, 0, 0, 0)
-            ),
-            floatArrayOf(0.35f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
-
-        out.setHasAlpha(false)
+        val out = input.copy(Bitmap.Config.ARGB_8888, true)
+        applyBackgroundVeil(out, dimAlpha)
         return out
     }
+}
+
+private fun applyBackgroundVeil(bitmap: Bitmap, dimAlpha: Float) {
+    val w = bitmap.width
+    val h = bitmap.height
+    val canvas = android.graphics.Canvas(bitmap)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+    // Uniform dark readability scrim
+    p.shader = null
+    p.color = android.graphics.Color.argb((dimAlpha.coerceIn(0f, 0.9f) * 255f).roundToInt(), 5, 7, 12)
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+
+    // Bottom grounding gradient
+    p.color = android.graphics.Color.WHITE
+    p.shader = LinearGradient(
+        0f, 0f, 0f, h.toFloat(),
+        intArrayOf(
+            android.graphics.Color.argb(32, 0, 0, 0),
+            android.graphics.Color.TRANSPARENT,
+            android.graphics.Color.argb(120, 0, 0, 0)
+        ),
+        floatArrayOf(0f, 0.45f, 1f),
+        Shader.TileMode.CLAMP
+    )
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+
+    // Soft outer vignette
+    p.shader = RadialGradient(
+        w * 0.5f, h * 0.46f, max(w, h) * 0.78f,
+        intArrayOf(
+            android.graphics.Color.TRANSPARENT,
+            android.graphics.Color.argb(128, 0, 0, 0)
+        ),
+        floatArrayOf(0.35f, 1f),
+        Shader.TileMode.CLAMP
+    )
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+
+    bitmap.setHasAlpha(false)
 }
 
 /**

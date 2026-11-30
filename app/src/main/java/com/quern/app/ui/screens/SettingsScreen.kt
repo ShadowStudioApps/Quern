@@ -5,7 +5,6 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -246,13 +245,13 @@ private fun isGroupModified(
     group: SettingsGroup,
     settings: AppSettings,
     isTvDevice: Boolean,
-    isTvLayout: Boolean
+    showsSidebar: Boolean
 ): Boolean {
     val d = AppSettings()
     return when (group) {
         SettingsGroup.ADDONS -> settings.hiddenCatalogKeys != d.hiddenCatalogKeys || settings.homeRowOrder.isNotEmpty()
         SettingsGroup.APPEARANCE -> settings.theme != d.theme ||
-            settings.amoledPureBlack != d.amoledPureBlack ||
+            (showsSidebar && settings.sidebarAutoHide != isTvDevice) ||
             settings.accentColor != d.accentColor ||
             settings.fontChoice != d.fontChoice ||
             settings.fontScale != d.fontScale ||
@@ -476,6 +475,7 @@ fun SettingsScreen(
     }
 
     val isTvDevice = isTvHardware(LocalContext.current)
+    val showsSidebar = LocalQuernLayout.current != QuernLayoutClass.COMPACT
     val searchIndex = buildList {
         add(
             SettingsSearchEntry(
@@ -484,7 +484,10 @@ fun SettingsScreen(
                 SettingsGroup.ADDONS
             )
         )
-        add(SettingsSearchEntry(qString(R.string.appearance_theme_title), "theme amoled black accent color المظهر سمة لون", SettingsGroup.APPEARANCE))
+        add(SettingsSearchEntry(qString(R.string.appearance_theme_title), "theme المظهر سمة", SettingsGroup.APPEARANCE))
+        if (showsSidebar) {
+            add(SettingsSearchEntry(qString(R.string.appearance_sidebar_title), "sidebar rail navigation auto-hide الشريط الجانبي إخفاء", SettingsGroup.APPEARANCE))
+        }
         add(SettingsSearchEntry(qString(R.string.appearance_accent_title), "accent color swatch highlight لون التمييز", SettingsGroup.APPEARANCE))
         add(SettingsSearchEntry(qString(R.string.appearance_font_title), "font text scale size خط حجم النص", SettingsGroup.APPEARANCE))
         add(SettingsSearchEntry(qString(R.string.appearance_screen_size_title), "interface screen size scale 75 80 85 90 95 100 حجم الواجهة", SettingsGroup.APPEARANCE))
@@ -533,7 +536,7 @@ fun SettingsScreen(
                     SettingsSectionHeaderBar(
                         title = qString(R.string.settings_addons_catalogs_group),
                         subtitle = qString(if (isTvDevice) R.string.group_addons_desc else R.string.group_addons_desc_phone),
-                        isModified = isGroupModified(SettingsGroup.ADDONS, settings, isTvDevice, isTv),
+                        isModified = isGroupModified(SettingsGroup.ADDONS, settings, isTvDevice, showsSidebar),
                         onResetSection = {
                             onUpdateSettings { it.copy(hiddenCatalogKeys = emptySet(), homeRowOrder = emptyList()) }
                             onRefreshHome()
@@ -577,7 +580,7 @@ fun SettingsScreen(
             targetGroup == SettingsGroup.APPEARANCE && targetSubPage == SettingsSubPage.NONE -> {
                 AppearanceSectionPane(
                     settings = settings,
-                    isModified = isGroupModified(SettingsGroup.APPEARANCE, settings, isTvDevice, isTv),
+                    isModified = isGroupModified(SettingsGroup.APPEARANCE, settings, isTvDevice, showsSidebar),
                     listState = screenMemory?.settingsListState(SettingsGroup.APPEARANCE) ?: rememberLazyListState(),
                     screenMemory = screenMemory,
                     onUpdateSettings = onUpdateSettings,
@@ -586,7 +589,7 @@ fun SettingsScreen(
                         onUpdateSettings {
                             it.copy(
                                 theme = d.theme,
-                                amoledPureBlack = d.amoledPureBlack,
+                                sidebarAutoHide = if (showsSidebar) isTvDevice else it.sidebarAutoHide,
                                 accentColor = d.accentColor,
                                 fontChoice = d.fontChoice,
                                 fontScale = d.fontScale,
@@ -633,7 +636,7 @@ fun SettingsScreen(
             targetGroup == SettingsGroup.PLAYBACK && targetSubPage == SettingsSubPage.NONE -> {
                 PlaybackSectionPane(
                     settings = settings,
-                    isModified = isGroupModified(SettingsGroup.PLAYBACK, settings, isTvDevice, isTv),
+                    isModified = isGroupModified(SettingsGroup.PLAYBACK, settings, isTvDevice, showsSidebar),
                     listState = screenMemory?.settingsListState(SettingsGroup.PLAYBACK) ?: rememberLazyListState(),
                     screenMemory = screenMemory,
                     onUpdateSettings = onUpdateSettings,
@@ -667,7 +670,7 @@ fun SettingsScreen(
                     companionUrl = companionUrl,
                     addons = addons,
                     isTv = isTv,
-                    isModified = isGroupModified(SettingsGroup.SYSTEM, settings, isTvDevice, isTv),
+                    isModified = isGroupModified(SettingsGroup.SYSTEM, settings, isTvDevice, showsSidebar),
                     listState = screenMemory?.settingsListState(SettingsGroup.SYSTEM) ?: rememberLazyListState(),
                     screenMemory = screenMemory,
                     updateState = updateState,
@@ -700,7 +703,7 @@ fun SettingsScreen(
             targetGroup == SettingsGroup.SUBTITLES && targetSubPage == SettingsSubPage.NONE -> {
                 SubtitleSectionPane(
                     settings = settings,
-                    isModified = isGroupModified(SettingsGroup.SUBTITLES, settings, isTvDevice, isTv),
+                    isModified = isGroupModified(SettingsGroup.SUBTITLES, settings, isTvDevice, showsSidebar),
                     screenMemory = screenMemory,
                     onUpdateSettings = onUpdateSettings,
                     onResetSection = {
@@ -885,7 +888,7 @@ fun SettingsScreen(
                         label = groupLabel(grp),
                         icon = grp.icon,
                         selected = selectedGroup == grp,
-                        isModified = isGroupModified(grp, settings, isTvDevice, isTv),
+                        isModified = isGroupModified(grp, settings, isTvDevice, showsSidebar),
                         modifier = Modifier.focusRequester(groupFocusRequesters.getValue(grp))
                             .onPreviewKeyEvent { event ->
                                 if (event.key != enterKey) return@onPreviewKeyEvent false
@@ -960,7 +963,7 @@ fun SettingsScreen(
                         SettingsCategoryRailItem(
                             label = groupLabel(group), icon = group.icon,
                             selected = selectedGroup == group,
-                            isModified = isGroupModified(group, settings, isTvDevice, isTv),
+                            isModified = isGroupModified(group, settings, isTvDevice, showsSidebar),
                             selectOnFocus = false,
                             onSelect = {
                                 setSelectedGroup(group)
@@ -1154,7 +1157,7 @@ private fun AppearanceSectionPane(
     val palette = LocalQuernPalette.current
     val s = LocalQuernStrings.current
     val isAr = settings.effectiveLanguage == AppLanguage.ARABIC
-    val isTvLayout = LocalQuernLayout.current == QuernLayoutClass.TV
+    val showsSidebar = LocalQuernLayout.current != QuernLayoutClass.COMPACT
 
     LazyColumn(
         state = listState,
@@ -1171,23 +1174,9 @@ private fun AppearanceSectionPane(
             )
         }
 
-        // 1. Theme Atmosphere + True AMOLED
         rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "theme_amoled", 1) {
-            val isGlossyBlack = settings.theme == AppThemePreset.GLOSSY_BLACK
             SettingSectionCard(title = qString(R.string.appearance_theme_title)) {
-                SettingToggleRow(
-                    label = qString(R.string.appearance_amoled_label),
-                    checked = isGlossyBlack || settings.amoledPureBlack,
-                    enabled = !isGlossyBlack,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(amoledPureBlack = v) } }
-                )
-                HelpTextLine(
-                    qString(
-                        if (isGlossyBlack) R.string.appearance_amoled_glossy_note
-                        else R.string.appearance_amoled_help
-                    )
-                )
-                SettingsPicker(qString(R.string.appearance_theme_title), Modifier.settingsPaneEntry()) {
+                SettingsPicker(qString(R.string.appearance_choose_theme), Modifier.settingsPaneEntry()) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1210,12 +1199,7 @@ private fun AppearanceSectionPane(
                                     .tvClickable(
                                         onFocusChangedState = { focused = it },
                                         onClick = {
-                                            onUpdateSettings {
-                                                it.copy(
-                                                    theme = preset,
-                                                    amoledPureBlack = (preset == AppThemePreset.GLOSSY_BLACK)
-                                                )
-                                            }
+                                            onUpdateSettings { it.copy(theme = preset) }
                                         }
                                     )
                             ) {
@@ -1254,7 +1238,22 @@ private fun AppearanceSectionPane(
         }
 
         // 2. Independent Accent Color Override
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "accent_color", 2) {
+        if (showsSidebar) {
+            rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "sidebar", 2) {
+                SettingSectionCard(title = qString(R.string.appearance_sidebar_title)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SelectablePillOption(qString(R.string.appearance_sidebar_always), !settings.sidebarAutoHide) {
+                            onUpdateSettings { it.copy(sidebarAutoHide = false) }
+                        }
+                        SelectablePillOption(qString(R.string.appearance_sidebar_auto_hide), settings.sidebarAutoHide) {
+                            onUpdateSettings { it.copy(sidebarAutoHide = true) }
+                        }
+                    }
+                }
+            }
+        }
+
+        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "accent_color", if (showsSidebar) 3 else 2) {
             SettingSectionCard(title = qString(R.string.appearance_accent_title)) {
                 HelpTextLine(qString(R.string.appearance_accent_help))
                 FlowRow(
@@ -1300,9 +1299,8 @@ private fun AppearanceSectionPane(
             }
         }
 
-        // 3. Navigation Style (TV rail / top bar only — non-TV uses the floating bottom dock)
         // 4. Font Family & Text Scale
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "font_and_scale", if (isTvLayout) 4 else 3) {
+        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "font_and_scale", if (showsSidebar) 4 else 3) {
             SettingSectionCard(title = qString(R.string.appearance_font_title)) {
                 HelpTextLine(qString(R.string.appearance_font_help))
                 FlowRow(
@@ -1334,7 +1332,7 @@ private fun AppearanceSectionPane(
         }
 
         // 4b. Interface Size (Full-screen LocalDensity scale, synced per device class)
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "screen_size", if (isTvLayout) 5 else 4) {
+        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "screen_size", if (showsSidebar) 5 else 4) {
             val steps = remember { listOf(75, 80, 85, 90, 95, 100) }
             val stepRequesters = remember { steps.associateWith { FocusRequester() } }
             val activeStep by rememberUpdatedState(
@@ -1374,7 +1372,7 @@ private fun AppearanceSectionPane(
         }
 
         // 5. Language (System Default + Manual, RTL-safe)
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "language", if (isTvLayout) 6 else 5) {
+        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "language", if (showsSidebar) 6 else 5) {
             SettingSectionCard(title = qString(R.string.appearance_lang_title)) {
                 HelpTextLine(qString(R.string.appearance_lang_help))
                 FlowRow(
@@ -1392,7 +1390,7 @@ private fun AppearanceSectionPane(
             }
         }
 
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "app_icon", if (isTvLayout) 7 else 6) {
+        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "app_icon", if (showsSidebar) 7 else 6) {
             SettingSectionCard(title = qString(R.string.appearance_icon_title)) {
                 HelpTextLine(qString(R.string.appearance_icon_help))
                 SettingsPicker(qString(R.string.appearance_icon_title)) {
@@ -1402,11 +1400,11 @@ private fun AppearanceSectionPane(
                 }
             }
         }
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "active_background", 8) {
+        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "active_background", if (showsSidebar) 8 else 7) {
             ActiveProfileBackgroundCard(settings, onUpdateSettings)
         }
 
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "home_visibility", 9) {
+        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "home_visibility", if (showsSidebar) 9 else 8) {
             SettingSectionCard(title = qString(R.string.home_visibility_title)) {
                 SettingToggleRow(qString(R.string.settings_show_rating_badges), settings.showRatingBadges) { value ->
                     onUpdateSettings { it.copy(showRatingBadges = value) }
@@ -1435,7 +1433,7 @@ private fun AppearanceSectionPane(
         }
 
         // 2. Home row order (mix rows across addons, TMDB, and media servers)
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "poster_style", 10) {
+        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "poster_style", if (showsSidebar) 10 else 9) {
             SettingSectionCard(title = qString(R.string.home_card_style_title)) {
                 Text(s.posterSizeLabel, color = LumaTextSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
@@ -1548,7 +1546,7 @@ private fun AppearanceSectionPane(
         }
 
         // 4. Continue Watching (Show/Hide, Sort, Action on Select)
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "continue_watching", 11) {
+        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "continue_watching", if (showsSidebar) 11 else 10) {
             SettingSectionCard(title = qString(R.string.home_cw_title)) {
                 SettingToggleRow(
                     label = qString(R.string.home_cw_show),
@@ -1593,7 +1591,7 @@ private fun AppearanceSectionPane(
         }
 
         // 5. Collapsed Advanced Options (Interface Mode Override)
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "home_advanced", 12) {
+        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "home_advanced", if (showsSidebar) 12 else 11) {
             CollapsibleAdvancedCard {
                 Text(
                     text = qString(R.string.home_interface_mode),
@@ -2857,23 +2855,14 @@ private fun SettingsCategoryRailItem(
     val palette = LocalQuernPalette.current
     var focused by remember { mutableStateOf(false) }
 
-    val bg by animateColorAsState(
-        targetValue = when {
-            focused || selected -> Color.White
-            else -> Color.Transparent
-        },
-        animationSpec = tween(130),
-        label = "rail_bg"
-    )
+    val highlighted = focused || selected
+    val bg = if (highlighted) Color.White else Color.Transparent
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.02f else 1f,
         animationSpec = tween(140, easing = FastOutSlowInEasing),
         label = "rail_scale"
     )
-    val fg = when {
-        focused || selected -> Color(0xFF11151E)
-        else -> LumaTextSecondary
-    }
+    val fg = if (highlighted) Color(0xFF11151E) else LumaTextSecondary
 
     Row(
         modifier = modifier
@@ -3689,7 +3678,13 @@ private fun SettingToggleRow(
             checked = checked,
             onCheckedChange = null,
             enabled = enabled,
-            colors = SwitchDefaults.colors(checkedTrackColor = Color.White, checkedThumbColor = Color(0xFF11151E)),
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = Color.White,
+                checkedThumbColor = Color(0xFF11151E),
+                uncheckedTrackColor = Color.Transparent,
+                uncheckedBorderColor = Color.White.copy(alpha = if (focused) 1f else 0.60f),
+                uncheckedThumbColor = Color.White.copy(alpha = if (focused) 1f else 0.70f)
+            ),
             modifier = Modifier.focusProperties { canFocus = false }
         )
     }

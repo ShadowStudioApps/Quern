@@ -1147,8 +1147,7 @@ class TvWebCompanionServer(
                     navigationStyle = form["nav_style"]?.let { runCatching { NavigationStyle.valueOf(it) }.getOrNull() } ?: curr.navigationStyle,
                     playerEngine = form["player_engine"]?.let { runCatching { PlayerEngine.valueOf(it) }.getOrNull() } ?: curr.playerEngine,
                     subtitleLanguage = form["sub_lang"]?.let { runCatching { SubtitleLanguage.valueOf(it) }.getOrNull() } ?: curr.subtitleLanguage,
-                    audioLanguage = form["audio_lang"]?.let { runCatching { AudioLanguage.valueOf(it) }.getOrNull() } ?: curr.audioLanguage,
-                    amoledPureBlack = form["amoled"] == "on"
+                    audioLanguage = form["audio_lang"]?.let { runCatching { AudioLanguage.valueOf(it) }.getOrNull() } ?: curr.audioLanguage
                 )
             }
             "TV settings updated live."
@@ -1871,10 +1870,6 @@ class TvWebCompanionServer(
                       <select name="audio_lang">${optionsFor(AudioLanguage.entries, settings.audioLanguage) { it.displayNameEn }}</select>
                     </div>
                   </div>
-                  <label class="check-row">
-                    <input type="checkbox" name="amoled" ${if (settings.amoledPureBlack) "checked" else ""}/>
-                    <span>True AMOLED Pure Black Background</span>
-                  </label>
                   <button type="submit" class="btn-primary">Apply Settings to TV</button>
                 </form>
               </div>

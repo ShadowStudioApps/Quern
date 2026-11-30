@@ -232,14 +232,16 @@ class ContentFocusMemory {
     }
 
     /** Requests focus on the remembered item, or a screen-registered fallback entry (e.g. Hero CTA). */
-    fun restore(): Boolean {
+    fun restore(): Boolean = restoreRemembered() || fallbackEntry?.invoke() == true
+
+    fun restoreRemembered(): Boolean {
         val req = lastRequester
         if (req != null) {
             val ok = runCatching { req.requestFocus(); true }.getOrDefault(false)
             if (ok) return true
             lastRequester = null
         }
-        return fallbackEntry?.invoke() == true
+        return false
     }
 }
 

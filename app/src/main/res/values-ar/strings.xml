@@ -42,7 +42,7 @@
     <string name="group_addons_desc">التثبيت بالرابط أو QR، فحص الحالة، الترتيب، وإظهار الكتالوجات</string>
     <string name="group_addons_desc_phone">التثبيت بالرابط، فحص الحالة، الترتيب، وإظهار الكتالوجات</string>
     <string name="group_appearance">المظهر</string>
-    <string name="group_appearance_desc">الثيم، AMOLED الأسود، اللون المميز، شريط التنقل، الخط، اللغة، والأيقونة</string>
+    <string name="group_appearance_desc">السمة، الشريط الجانبي، لون التمييز، الخلفية، التخطيط، اللغة، وأيقونة التطبيق</string>
     <string name="group_home">الرئيسية والتخطيط</string>
     <string name="group_home_desc">البانر العلوي، بطاقات البوسترات، التسميات، ومتابعة المشاهدة</string>
     <string name="group_playback">التشغيل</string>
@@ -78,9 +78,10 @@
 
     <!-- Section 2: Appearance -->
     <string name="appearance_theme_title">جو الثيم</string>
-    <string name="appearance_amoled_label">أسود AMOLED نقي</string>
-    <string name="appearance_amoled_help">يستخدم الأسود النقي لشاشات OLED لرفع التباين وتقليل استهلاك الطاقة.</string>
-    <string name="appearance_amoled_glossy_note">أسود خالص بالفعل في سمة الأسود اللامع</string>
+    <string name="appearance_choose_theme">اختيار السمة</string>
+    <string name="appearance_sidebar_title">الشريط الجانبي</string>
+    <string name="appearance_sidebar_always">ظاهر دائماً</string>
+    <string name="appearance_sidebar_auto_hide">إخفاء تلقائي</string>
     <string name="appearance_accent_title">اللون المميز (Accent)</string>
     <string name="appearance_accent_help">تغيير لون التحديد والتركيز بشكل مستقل عن الثيم.</string>
     <string name="appearance_nav_title">نمط شريط التنقل</string>
@@ -259,6 +260,12 @@
     <string name="profile_bg_nebula">سديم</string>
     <string name="profile_bg_monsoon">عاصفة مطر</string>
     <string name="profile_bg_obsidian">أوبسيديان</string>
+    <string name="profile_bg_crystal_onyx">أونيكس</string>
+    <string name="profile_bg_crystal_silver">فضي</string>
+    <string name="profile_bg_crystal_slate">سليت</string>
+    <string name="profile_bg_crystal_sapphire">ياقوت أزرق</string>
+    <string name="profile_bg_crystal_aurora">الشفق</string>
+    <string name="profile_bg_crystal_amber">كهرماني</string>
     <string name="profile_bg_custom_url_title">رابط خلفية مخصّصة (HTTPS)</string>
     <string name="profile_bg_custom_url_placeholder">https://example.com/backdrop.jpg</string>
     <string name="profile_pin_optional">رمز قفل 4 أرقام (اختياري)</string>
