@@ -1,5 +1,6 @@
 package com.quern.app.data.servers
 
+import com.quern.app.data.runSuspendCatching
 import com.quern.app.domain.model.CatalogRow
 import com.quern.app.domain.model.Episode
 import com.quern.app.domain.model.MediaDetail
@@ -37,7 +38,7 @@ class PlexClient(
         if (base.isBlank() || config.apiKeyOrToken.isBlank()) {
             return@withContext ServerTestResult(false, "Server URL and X-Plex-Token are required")
         }
-        runCatching {
+        runSuspendCatching {
             val req = plexRequest("$base/", config.apiKeyOrToken)
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext ServerTestResult(false, "HTTP ${resp.code}: Check Plex URL & Token")
@@ -55,7 +56,7 @@ class PlexClient(
         if (base.isBlank() || token.isBlank()) return@withContext emptyList()
 
         val rows = mutableListOf<CatalogRow>()
-        runCatching {
+        runSuspendCatching {
             val req = plexRequest("$base/library/recentlyAdded", token)
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use
@@ -64,7 +65,7 @@ class PlexClient(
                 val items = parseMetadataArray(arr, base, token, config.id)
                 if (items.isNotEmpty()) {
                     rows += CatalogRow(
-                        id = "plex_${config.id}_recent",
+                        id = "server_${config.id}_recent",
                         title = "${config.name} • Recently Added",
                         origin = SourceOrigin.PLEX,
                         items = items
@@ -81,7 +82,7 @@ class PlexClient(
         if (base.isBlank() || token.isBlank() || query.isBlank()) return@withContext emptyList()
 
         val encoded = URLEncoder.encode(query, "UTF-8")
-        runCatching {
+        runSuspendCatching {
             val req = plexRequest("$base/search?query=$encoded", token)
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext emptyList()
@@ -96,7 +97,7 @@ class PlexClient(
         val base = config.baseUrl.trimEnd('/')
         val token = config.apiKeyOrToken
         val ratingKey = itemId.substringAfterLast(":")
-        runCatching {
+        runSuspendCatching {
             val req = plexRequest("$base/library/metadata/$ratingKey", token)
             val metaObj = httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext null
@@ -120,7 +121,7 @@ class PlexClient(
             val base = config.baseUrl.trimEnd('/')
             val token = config.apiKeyOrToken
             val ratingKey = itemId.substringAfterLast(":")
-            runCatching {
+            runSuspendCatching {
                 val req = plexRequest("$base/library/metadata/$ratingKey", token)
                 httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@withContext emptyList()
@@ -154,7 +155,7 @@ class PlexClient(
         }
 
     private fun fetchAllLeaves(base: String, token: String, ratingKey: String, serverId: String): List<Episode> =
-        runCatching {
+        runSuspendCatching {
             val req = plexRequest("$base/library/metadata/$ratingKey/allLeaves", token)
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return emptyList()

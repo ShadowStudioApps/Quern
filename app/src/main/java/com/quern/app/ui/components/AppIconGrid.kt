@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -114,8 +115,13 @@ private fun AppIconTile(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Box(Modifier.weight(0.8f).aspectRatio(1f).clip(RoundedCornerShape(12.dp))) {
-                    Image(painterResource(artwork.background), null, Modifier.fillMaxSize())
-                    Image(painterResource(artwork.foreground), null, Modifier.fillMaxSize())
+                    // Adaptive layers are 108 dp with a 72 dp visible launcher viewport (108/72 = 1.5x).
+                    val adaptiveZoom = Modifier.fillMaxSize().graphicsLayer {
+                        scaleX = 1.5f
+                        scaleY = 1.5f
+                    }
+                    Image(painterResource(artwork.background), null, adaptiveZoom)
+                    Image(painterResource(artwork.foreground), null, adaptiveZoom)
                 }
                 Image(
                     painterResource(artwork.banner),

@@ -1,7 +1,6 @@
 package com.quern.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,8 +22,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.itemsIndexed as lazyItemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDownload
@@ -43,16 +44,22 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.quern.app.domain.model.CardCornerPreset
+import com.quern.app.domain.model.CardShapePreset
 import com.quern.app.domain.model.CardSizePreset
+import com.quern.app.ui.ScreenMemory
 import com.quern.app.ui.components.LocalQuernLayout
 import com.quern.app.ui.components.QuernHomeSpacing
 import com.quern.app.ui.components.QuernLayoutClass
@@ -81,6 +88,10 @@ fun LibraryScreen(
     webDavEntries: List<WebDavEntry>,
     isTv: Boolean,
     cardSize: CardSizePreset = CardSizePreset.STANDARD,
+    showPosterLabels: Boolean = true,
+    cardShape: CardShapePreset = CardShapePreset.PORTRAIT,
+    cardCorner: CardCornerPreset = CardCornerPreset.ROUNDED,
+    screenMemory: ScreenMemory? = null,
     onItemClick: (MediaItem) -> Unit,
     onRefreshCloud: () -> Unit,
     onPlayCloudItem: (DebridCloudItem) -> Unit,
@@ -94,16 +105,79 @@ fun LibraryScreen(
     val railInset = if (isTv) LocalTvRailInset.current else 0.dp
     val navBarBottom = if (isTv) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val listBottomPadding = if (isTv) 44.dp else navBarBottom + 104.dp
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var localSelectedTab by remember { mutableIntStateOf(0) }
+    val selectedTab = screenMemory?.librarySelectedTab ?: localSelectedTab
+    val setSelectedTab: (Int) -> Unit = { idx ->
+        if (screenMemory != null) screenMemory.librarySelectedTab = idx else localSelectedTab = idx
+    }
+    val favGridState = screenMemory?.libraryFavGridState ?: rememberLazyGridState()
+    val cloudListState = screenMemory?.libraryCloudListState ?: rememberLazyListState()
+    val webDavListState = screenMemory?.libraryWebDavListState ?: rememberLazyListState()
+    val tabRequesters = remember { List(3) { FocusRequester() } }
+    val restoreRequester = remember { FocusRequester() }
+    val pendingRestore = screenMemory?.libraryPendingRestore
+    val restoreNonce = screenMemory?.libraryRestoreNonce ?: 0
+    val resolvedFavRestoreIdx = if (pendingRestore?.first == 0 && favorites.isNotEmpty()) {
+        val exact = favorites.indexOfFirst { "${it.origin}_${it.type}_${it.id}" == pendingRestore.second.itemKey }
+        if (exact >= 0) exact else pendingRestore.second.itemIndex.coerceIn(0, favorites.lastIndex)
+    } else -1
+    val resolvedCloudRestoreIdx = if (pendingRestore?.first == 1 && cloudItems.isNotEmpty()) {
+        val exact = cloudItems.indexOfFirst { "${it.service}_${it.id}" == pendingRestore.second.itemKey }
+        if (exact >= 0) exact else pendingRestore.second.itemIndex.coerceIn(0, cloudItems.lastIndex)
+    } else -1
+    val resolvedWebDavRestoreIdx = if (pendingRestore?.first == 2 && webDavEntries.isNotEmpty()) {
+        val exact = webDavEntries.indexOfFirst { it.fullUrl == pendingRestore.second.itemKey }
+        if (exact >= 0) exact else pendingRestore.second.itemIndex.coerceIn(0, webDavEntries.lastIndex)
+    } else -1
+
     val webDavServers = remember(servers) { servers.filter { it.type == MediaServerType.WEBDAV } }
     var activeWebDavServer by remember(webDavServers) { mutableStateOf(webDavServers.firstOrNull()) }
 
     LaunchedEffect(selectedTab) {
-        if (selectedTab == 1) onRefreshCloud()
+        if (selectedTab == 1 && cloudItems.isEmpty()) onRefreshCloud()
         val srv = activeWebDavServer
-        if (selectedTab == 2 && srv != null) {
+        if (selectedTab == 2 && srv != null && webDavEntries.isEmpty()) {
             onBrowseWebDav(srv.id, null)
         }
+    }
+
+    LaunchedEffect(restoreNonce, pendingRestore, selectedTab, favorites.size, cloudItems.size, webDavEntries.size) {
+        val pending = pendingRestore ?: return@LaunchedEffect
+        if (!isTv) {
+            screenMemory.clearLibraryRestore()
+            return@LaunchedEffect
+        }
+        withFrameNanos { }
+        val targetIdx = when (pending.first) {
+            0 -> resolvedFavRestoreIdx
+            1 -> resolvedCloudRestoreIdx
+            2 -> resolvedWebDavRestoreIdx
+            else -> -1
+        }
+        if (pending.first == selectedTab && targetIdx >= 0) {
+            when (selectedTab) {
+                0 -> if (favGridState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
+                    favGridState.scrollToItem(targetIdx)
+                    withFrameNanos { }
+                }
+                1 -> if (cloudListState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
+                    cloudListState.scrollToItem(targetIdx)
+                    withFrameNanos { }
+                }
+                2 -> if (webDavListState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
+                    webDavListState.scrollToItem(targetIdx)
+                    withFrameNanos { }
+                }
+            }
+            val ok = runCatching { restoreRequester.requestFocus(); true }.getOrDefault(false)
+            if (!ok) {
+                withFrameNanos { }
+                runCatching { restoreRequester.requestFocus() }
+            }
+        } else {
+            runCatching { tabRequesters[selectedTab.coerceIn(0, 2)].requestFocus() }
+        }
+        screenMemory.clearLibraryRestore()
     }
 
     Column(
@@ -156,11 +230,12 @@ fun LibraryScreen(
                         if (focused) palette.focusRing else if (selected) Color.White else palette.border
                     ),
                     modifier = Modifier
+                        .focusRequester(tabRequesters[idx])
                         .then(if (isCompact) Modifier.heightIn(min = 48.dp) else Modifier)
                         .clip(RoundedCornerShape(999.dp))
                         .tvClickable(
                             onFocusChangedState = { focused = it },
-                            onClick = { selectedTab = idx }
+                            onClick = { setSelectedTab(idx) }
                         )
                 ) {
                     Box(
@@ -187,24 +262,44 @@ fun LibraryScreen(
                         Text(qString(R.string.library_empty_favorites), color = LumaTextSecondary)
                     }
                 } else {
-                    val gridMinSize = if (isTv) {
-                        maxOf(150.dp, (cardSize.tvWidthDp + 24).dp)
+                    val tvCardWidthDp = if (cardShape == CardShapePreset.LANDSCAPE) {
+                        (cardSize.tvWidthDp * 1.45f).toInt()
                     } else {
-                        (QuernHomeSpacing.posterWidth(cardSize, layout, screenWidthDp) - 6).coerceAtLeast(88).dp
+                        cardSize.tvWidthDp
+                    }
+                    val gridMinSize = if (isTv) {
+                        maxOf(150.dp, (tvCardWidthDp + 24).dp)
+                    } else {
+                        val basePhoneDp = QuernHomeSpacing.posterWidth(cardSize, layout, screenWidthDp) - 6
+                        val scaledPhoneDp = if (cardShape == CardShapePreset.LANDSCAPE) (basePhoneDp * 1.35f).toInt() else basePhoneDp
+                        scaledPhoneDp.coerceAtLeast(88).dp
                     }
                     LazyVerticalGrid(
+                        state = favGridState,
                         columns = GridCells.Adaptive(minSize = gridMinSize),
                         contentPadding = PaddingValues(bottom = listBottomPadding),
                         horizontalArrangement = Arrangement.spacedBy(QuernHomeSpacing.cardHorizontalGap(layout)),
                         verticalArrangement = Arrangement.spacedBy(if (isCompact) 14.dp else 18.dp)
                     ) {
-                        items(favorites, key = { "${it.origin}_${it.type}_${it.id}" }) { item ->
+                        itemsIndexed(favorites, key = { _, it -> "${it.origin}_${it.type}_${it.id}" }) { index, item ->
+                            val itemKey = "${item.origin}_${item.type}_${item.id}"
                             LumaPosterCard(
                                 item = item,
-                                isTv = isTv,
                                 cardSize = cardSize,
+                                cardShape = cardShape,
+                                cardCorner = cardCorner,
+                                showPosterLabels = showPosterLabels,
                                 fillGridWidth = !isTv,
-                                onClick = { onItemClick(item) }
+                                onClick = {
+                                    screenMemory?.recordLibraryTarget(0, itemKey, index)
+                                    onItemClick(item)
+                                },
+                                onFocused = {
+                                    screenMemory?.recordLibraryTarget(0, itemKey, index)
+                                },
+                                modifier = if (index == resolvedFavRestoreIdx) {
+                                    Modifier.focusRequester(restoreRequester)
+                                } else Modifier
                             )
                         }
                     }
@@ -225,10 +320,12 @@ fun LibraryScreen(
                     }
                 } else {
                     LazyColumn(
+                        state = cloudListState,
                         contentPadding = PaddingValues(bottom = listBottomPadding),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(cloudItems, key = { "${it.service}_${it.id}" }) { cloudItem ->
+                        lazyItemsIndexed(cloudItems, key = { _, it -> "${it.service}_${it.id}" }) { index, cloudItem ->
+                            val itemKey = "${cloudItem.service}_${cloudItem.id}"
                             var focused by remember { mutableStateOf(false) }
                             Surface(
                                 color = if (focused) palette.glassElevated else palette.glassSurface,
@@ -236,10 +333,15 @@ fun LibraryScreen(
                                 border = BorderStroke(if (focused) 2.5.dp else 1.dp, if (focused) palette.focusRing else palette.border),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .then(if (index == resolvedCloudRestoreIdx) Modifier.focusRequester(restoreRequester) else Modifier)
                                     .clip(RoundedCornerShape(14.dp))
                                     .tvClickable(
                                         onFocusChangedState = { focused = it },
-                                        onClick = { onPlayCloudItem(cloudItem) }
+                                        onFocused = { screenMemory?.recordLibraryTarget(1, itemKey, index) },
+                                        onClick = {
+                                            screenMemory?.recordLibraryTarget(1, itemKey, index)
+                                            onPlayCloudItem(cloudItem)
+                                        }
                                     )
                             ) {
                                 Row(
@@ -307,11 +409,12 @@ fun LibraryScreen(
                         }
                         Spacer(Modifier.height(10.dp))
                         LazyColumn(
-                            contentPadding = PaddingValues(bottom = 88.dp),
+                            state = webDavListState,
+                            contentPadding = PaddingValues(bottom = listBottomPadding),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(webDavEntries, key = { it.fullUrl }) { entry ->
-                                val srv = activeWebDavServer ?: return@items
+                            lazyItemsIndexed(webDavEntries, key = { _, it -> it.fullUrl }) { index, entry ->
+                                val srv = activeWebDavServer ?: return@lazyItemsIndexed
                                 var focused by remember { mutableStateOf(false) }
                                 Surface(
                                     color = if (focused) palette.glassElevated else palette.glassSurface,
@@ -319,10 +422,13 @@ fun LibraryScreen(
                                     border = BorderStroke(if (focused) 2.5.dp else 1.dp, if (focused) palette.focusRing else palette.border),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .then(if (index == resolvedWebDavRestoreIdx) Modifier.focusRequester(restoreRequester) else Modifier)
                                         .clip(RoundedCornerShape(12.dp))
                                         .tvClickable(
                                             onFocusChangedState = { focused = it },
+                                            onFocused = { screenMemory?.recordLibraryTarget(2, entry.fullUrl, index) },
                                             onClick = {
+                                                screenMemory?.recordLibraryTarget(2, entry.fullUrl, index)
                                                 if (entry.isDirectory) {
                                                     onBrowseWebDav(srv.id, entry.fullUrl)
                                                 } else {

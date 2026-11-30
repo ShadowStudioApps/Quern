@@ -14,11 +14,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -116,7 +119,6 @@ data class UpdateUiState(
     val pendingPostUpdate: ReleaseNotesPayload? = null,
     val currentVersionNotesState: CurrentVersionNotesState = CurrentVersionNotesState.Idle
 ) {
-    val hasUpdate: Boolean get() = available != null
     val showHomeBanner: Boolean get() = available != null && dismissedVersion != available.version
     val showSettingsDot: Boolean get() = available != null && dismissedVersion != available.version
 }
@@ -134,6 +136,8 @@ class AppUpdateManager(
     private val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val updatesDirMutex = Mutex()
+    private val activeDownloadNames = mutableSetOf<String>()
 
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
@@ -144,9 +148,7 @@ class AppUpdateManager(
     private val _state = MutableStateFlow(loadInitialState())
     val state: StateFlow<UpdateUiState> = _state.asStateFlow()
 
-    init {
-        cleanupStaleApks()
-    }
+    private val cleanupJob: Job = scope.launch { cleanupStaleApks() }
 
     /** Automatic check gated by a 12-hour interval (silent on rate limits / network failure). */
     fun checkIfDue(channel: UpdateChannel) {
@@ -292,29 +294,48 @@ class AppUpdateManager(
             ReleaseNotesPayload(version = release.version, entries = release.releaseEntries)
         )
 
-        val updatesDir = File(context.cacheDir, UPDATES_DIR).apply { mkdirs() }
-        val targetFile = File(updatesDir, release.assetName)
-
-        // Already downloaded with matching size -> go straight to installer prompt.
-        if (targetFile.isFile && targetFile.length() > 0L &&
-            (release.assetSizeBytes <= 0L || targetFile.length() == release.assetSizeBytes)
-        ) {
-            launchInstallerOrExplain(activityContext, targetFile)
-            return
-        }
-
         downloadJob?.cancel()
+        _state.value = _state.value.copy(
+            downloadState = UpdateDownloadState.Downloading(0L, release.assetSizeBytes)
+        )
         downloadJob = scope.launch {
-            _state.value = _state.value.copy(
-                downloadState = UpdateDownloadState.Downloading(0L, release.assetSizeBytes)
-            )
-            // Remove older cached APKs before downloading the new one.
-            updatesDir.listFiles()?.forEach { f ->
-                if (f.name != release.assetName) runCatching { f.delete() }
-            }
-            val tempFile = File(updatesDir, "${release.assetName}.part")
-            runCatching { tempFile.delete() }
+            // Wait for any startup cleanup pass to finish before touching cacheDir/updates.
+            cleanupJob.join()
 
+            val tempName = "${release.assetName}.part"
+            val (updatesDir, targetFile, alreadyDownloaded) = updatesDirMutex.withLock {
+                activeDownloadNames += release.assetName
+                activeDownloadNames += tempName
+                val dir = File(context.cacheDir, UPDATES_DIR).apply { mkdirs() }
+                val target = File(dir, release.assetName)
+                val ready = target.isFile && target.length() > 0L &&
+                    (release.assetSizeBytes <= 0L || target.length() == release.assetSizeBytes)
+                if (!ready) {
+                    // Remove older cached APKs before downloading the new one.
+                    dir.listFiles()?.forEach { f ->
+                        if (f.name != release.assetName) runCatching { f.delete() }
+                    }
+                }
+                Triple(dir, target, ready)
+            }
+
+            if (alreadyDownloaded) {
+                try {
+                    withContext(Dispatchers.Main) {
+                        launchInstallerOrExplain(activityContext, targetFile)
+                    }
+                } finally {
+                    withContext(NonCancellable) {
+                        updatesDirMutex.withLock {
+                            activeDownloadNames.remove(release.assetName)
+                            activeDownloadNames.remove(tempName)
+                        }
+                    }
+                }
+                return@launch
+            }
+
+            val tempFile = File(updatesDir, tempName)
             val ok = try {
                 val req = Request.Builder()
                     .url(release.downloadUrl)
@@ -353,8 +374,10 @@ class AppUpdateManager(
                             runCatching { tempFile.delete() }
                             false
                         } else {
-                            if (targetFile.exists()) targetFile.delete()
-                            tempFile.renameTo(targetFile)
+                            updatesDirMutex.withLock {
+                                if (targetFile.exists()) targetFile.delete()
+                                tempFile.renameTo(targetFile)
+                            }
                         }
                     }
                 }
@@ -365,6 +388,13 @@ class AppUpdateManager(
                 Log.w(TAG, "APK download error: ${e.javaClass.simpleName}")
                 runCatching { tempFile.delete() }
                 false
+            } finally {
+                withContext(NonCancellable) {
+                    updatesDirMutex.withLock {
+                        activeDownloadNames.remove(release.assetName)
+                        activeDownloadNames.remove(tempName)
+                    }
+                }
             }
 
             if (!ok || !targetFile.isFile) {
@@ -670,11 +700,12 @@ class AppUpdateManager(
         }
     }
 
-    private fun cleanupStaleApks() {
+    private suspend fun cleanupStaleApks() = updatesDirMutex.withLock {
         val dir = File(context.cacheDir, UPDATES_DIR)
-        if (!dir.isDirectory) return
-        val currentSemVer = SemVer.parse(BuildConfig.VERSION_NAME) ?: return
+        if (!dir.isDirectory) return@withLock
+        val currentSemVer = SemVer.parse(BuildConfig.VERSION_NAME) ?: return@withLock
         dir.listFiles()?.forEach { f ->
+            if (f.name in activeDownloadNames) return@forEach
             if (f.name.endsWith(".part")) {
                 runCatching { f.delete() }
                 return@forEach

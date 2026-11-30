@@ -1,24 +1,27 @@
 package com.quern.app.data.metadata
 
+import com.quern.app.data.arrOrNull
+import com.quern.app.data.asJsonObjectOrNull
+import com.quern.app.data.doubleOrNull
+import com.quern.app.data.intOrNull
 import com.quern.app.data.local.SecureVault
+import com.quern.app.data.objOrNull
+import com.quern.app.data.runSuspendCatching
+import com.quern.app.data.strOrNull
 import com.quern.app.domain.model.CatalogRow
 import com.quern.app.domain.model.Episode
 import com.quern.app.domain.model.MediaDetail
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaType
 import com.quern.app.domain.model.SourceOrigin
+import com.quern.app.domain.model.TMDB_HOME_ROW_SPECS
 import com.quern.app.domain.model.TmdbConfig
+import com.quern.app.domain.model.TmdbHomeRowSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
@@ -57,13 +60,13 @@ class TmdbClient(
         val pathType = if (type == MediaType.SERIES) "tv" else "movie"
         val resolvedTmdbId = tmdbId ?: run {
             val id = imdbId?.takeIf { it.startsWith("tt") } ?: return@run null
-            runCatching {
+            runSuspendCatching {
                 val req = buildRequest("/find/$id?external_source=imdb_id", cfg.apiKey, cfg.language)
                 httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use null
-                    val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                    val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).asJsonObjectOrNull() ?: return@use null
                     val key = if (type == MediaType.SERIES) "tv_results" else "movie_results"
-                    (obj[key] as? JsonArray)?.firstOrNull()?.jsonObject?.get("id")?.jsonPrimitive?.intOrNull
+                    obj.arrOrNull(key)?.firstOrNull()?.asJsonObjectOrNull()?.intOrNull("id")
                 }
             }.getOrNull()
         } ?: run {
@@ -72,7 +75,7 @@ class TmdbClient(
         }
 
         val langPrefix = cfg.language.substringBefore("-").lowercase(Locale.US).ifBlank { "en" }
-        val found = runCatching {
+        val found = runSuspendCatching {
             val req = buildRequest(
                 "/$pathType/$resolvedTmdbId/images?include_image_language=$langPrefix,en,null",
                 cfg.apiKey,
@@ -81,15 +84,15 @@ class TmdbClient(
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val logos = json.parseToJsonElement(resp.body?.string().orEmpty())
-                    .jsonObject["logos"] as? JsonArray ?: return@use null
+                    .asJsonObjectOrNull()?.arrOrNull("logos") ?: return@use null
                 val candidates = logos.mapNotNull { it as? JsonObject }
-                    .filter { !(it["file_path"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()) }
+                    .filter { !(it.strOrNull("file_path").isNullOrBlank()) }
                 val chosen = candidates.firstOrNull {
-                    it["iso_639_1"]?.jsonPrimitive?.contentOrNull.equals(langPrefix, ignoreCase = true)
+                    it.strOrNull("iso_639_1").equals(langPrefix, ignoreCase = true)
                 } ?: candidates.firstOrNull {
-                    it["iso_639_1"]?.jsonPrimitive?.contentOrNull.equals("en", ignoreCase = true)
+                    it.strOrNull("iso_639_1").equals("en", ignoreCase = true)
                 } ?: candidates.firstOrNull()
-                chosen?.get("file_path")?.jsonPrimitive?.contentOrNull?.let { "$IMG_LOGO$it" }
+                chosen?.strOrNull("file_path")?.let { "$IMG_LOGO$it" }
             }
         }.getOrNull()
 
@@ -105,7 +108,7 @@ class TmdbClient(
     suspend fun testConnection(apiKey: String): Result<String> = withContext(Dispatchers.IO) {
         val trimmed = apiKey.trim()
         if (trimmed.isBlank()) return@withContext Result.failure(IllegalArgumentException("TMDB API Key is required"))
-        runCatching {
+        runSuspendCatching {
             val req = buildRequest("/configuration", trimmed, "en-US")
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) error("HTTP ${resp.code}: Invalid TMDB API key / token")
@@ -114,36 +117,40 @@ class TmdbClient(
         }
     }
 
+    fun plannedHomeRowSpecs(): List<TmdbHomeRowSpec> =
+        if (getConfig().isConfigured) TMDB_HOME_ROW_SPECS else emptyList()
+
+    suspend fun fetchHomeCatalogRow(spec: TmdbHomeRowSpec): CatalogRow? = withContext(Dispatchers.IO) {
+        val cfg = getConfig()
+        if (!cfg.isConfigured) return@withContext null
+        fetchList(spec.path, spec.mediaType, cfg).takeIf { it.isNotEmpty() }?.let { items ->
+            CatalogRow(spec.key, spec.fullRowTitle, SourceOrigin.TMDB, items)
+        }
+    }
+
     suspend fun getHomeCatalogRows(): List<CatalogRow> = withContext(Dispatchers.IO) {
         val cfg = getConfig()
         if (!cfg.isConfigured) return@withContext emptyList()
-        val rows = mutableListOf<CatalogRow>()
-
-        fetchList("/trending/movie/week", MediaType.MOVIE, cfg).takeIf { it.isNotEmpty() }?.let {
-            rows += CatalogRow("tmdb_trending_movies", "Trending Movies • TMDB", SourceOrigin.TMDB, it)
+        TMDB_HOME_ROW_SPECS.mapNotNull { spec ->
+            fetchList(spec.path, spec.mediaType, cfg).takeIf { it.isNotEmpty() }?.let { items ->
+                CatalogRow(spec.key, spec.fullRowTitle, SourceOrigin.TMDB, items)
+            }
         }
-        fetchList("/trending/tv/week", MediaType.SERIES, cfg).takeIf { it.isNotEmpty() }?.let {
-            rows += CatalogRow("tmdb_trending_tv", "Trending Series • TMDB", SourceOrigin.TMDB, it)
-        }
-        fetchList("/movie/top_rated", MediaType.MOVIE, cfg).takeIf { it.isNotEmpty() }?.let {
-            rows += CatalogRow("tmdb_top_movies", "Top Rated Movies • TMDB", SourceOrigin.TMDB, it)
-        }
-        rows
     }
 
     suspend fun search(query: String): List<MediaItem> = withContext(Dispatchers.IO) {
         val cfg = getConfig()
         if (!cfg.isConfigured || query.isBlank()) return@withContext emptyList()
         val encoded = URLEncoder.encode(query, "UTF-8")
-        runCatching {
+        runSuspendCatching {
             val req = buildRequest("/search/multi?query=$encoded&include_adult=false", cfg.apiKey, cfg.language)
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext emptyList()
                 val results = json.parseToJsonElement(resp.body?.string().orEmpty())
-                    .jsonObject["results"] as? JsonArray ?: return@withContext emptyList()
+                    .asJsonObjectOrNull()?.arrOrNull("results") ?: return@withContext emptyList()
                 results.mapNotNull { elem ->
                     val obj = elem as? JsonObject ?: return@mapNotNull null
-                    val mediaTypeRaw = obj["media_type"]?.jsonPrimitive?.contentOrNull
+                    val mediaTypeRaw = obj.strOrNull("media_type")
                     val type = when (mediaTypeRaw) {
                         "movie" -> MediaType.MOVIE
                         "tv" -> MediaType.SERIES
@@ -159,24 +166,24 @@ class TmdbClient(
         val cfg = getConfig()
         if (!cfg.isConfigured) return@withContext null
         val pathType = if (type == MediaType.SERIES) "tv" else "movie"
-        runCatching {
+        runSuspendCatching {
             val req = buildRequest("/$pathType/$tmdbId?append_to_response=external_ids,credits", cfg.apiKey, cfg.language)
             val obj = httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext null
-                json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                json.parseToJsonElement(resp.body?.string().orEmpty()).asJsonObjectOrNull() ?: return@withContext null
             }
-            val imdbId = obj["external_ids"]?.jsonObject?.get("imdb_id")?.jsonPrimitive?.contentOrNull
-                ?: obj["imdb_id"]?.jsonPrimitive?.contentOrNull
+            val imdbId = obj.objOrNull("external_ids")?.strOrNull("imdb_id")
+                ?: obj.strOrNull("imdb_id")
             val baseItem = parseTmdbItem(obj, type)?.copy(imdbId = imdbId) ?: return@withContext null
 
-            val runtime = obj["runtime"]?.jsonPrimitive?.intOrNull?.let { "${it} min" }
-            val cast = obj["credits"]?.jsonObject?.get("cast")?.jsonArray
+            val runtime = obj.intOrNull("runtime")?.let { "${it} min" }
+            val cast = obj.objOrNull("credits")?.arrOrNull("cast")
                 ?.take(10)
-                ?.mapNotNull { it.jsonObject["name"]?.jsonPrimitive?.contentOrNull }
+                ?.mapNotNull { it.asJsonObjectOrNull()?.strOrNull("name") }
                 .orEmpty()
 
             val episodes = if (type == MediaType.SERIES) {
-                val seasonsCount = obj["number_of_seasons"]?.jsonPrimitive?.intOrNull ?: 0
+                val seasonsCount = obj.intOrNull("number_of_seasons") ?: 0
                 val epList = mutableListOf<Episode>()
                 for (seasonNum in 1..minOf(seasonsCount, 15)) {
                     epList += fetchSeasonEpisodes(tmdbId, seasonNum, imdbId, cfg)
@@ -205,21 +212,21 @@ class TmdbClient(
         httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
             val arr = json.parseToJsonElement(resp.body?.string().orEmpty())
-                .jsonObject["episodes"] as? JsonArray ?: return emptyList()
+                .asJsonObjectOrNull()?.arrOrNull("episodes") ?: return emptyList()
             arr.mapNotNull { elem ->
                 val obj = elem as? JsonObject ?: return@mapNotNull null
-                val epNum = obj["episode_number"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+                val epNum = obj.intOrNull("episode_number") ?: return@mapNotNull null
                 val idPrefix = imdbId ?: "tmdb:$tmdbId"
-                val stillPath = obj["still_path"]?.jsonPrimitive?.contentOrNull
+                val stillPath = obj.strOrNull("still_path")
                 Episode(
                     id = "$idPrefix:$seasonNumber:$epNum",
                     seasonNumber = seasonNumber,
                     episodeNumber = epNum,
-                    title = obj["name"]?.jsonPrimitive?.contentOrNull ?: "Episode $epNum",
-                    overview = obj["overview"]?.jsonPrimitive?.contentOrNull,
+                    title = obj.strOrNull("name") ?: "Episode $epNum",
+                    overview = obj.strOrNull("overview"),
                     thumbnailUrl = stillPath?.let { "$IMG_BACKDROP$it" },
-                    airDate = obj["air_date"]?.jsonPrimitive?.contentOrNull,
-                    runtimeMinutes = obj["runtime"]?.jsonPrimitive?.intOrNull
+                    airDate = obj.strOrNull("air_date"),
+                    runtimeMinutes = obj.intOrNull("runtime")
                 )
             }
         }
@@ -230,21 +237,21 @@ class TmdbClient(
         httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
             val arr = json.parseToJsonElement(resp.body?.string().orEmpty())
-                .jsonObject["results"] as? JsonArray ?: return emptyList()
+                .asJsonObjectOrNull()?.arrOrNull("results") ?: return emptyList()
             arr.mapNotNull { (it as? JsonObject)?.let { obj -> parseTmdbItem(obj, type) } }
         }
     }.getOrDefault(emptyList())
 
     private fun parseTmdbItem(obj: JsonObject, type: MediaType): MediaItem? {
-        val id = obj["id"]?.jsonPrimitive?.intOrNull ?: return null
-        val title = obj["title"]?.jsonPrimitive?.contentOrNull
-            ?: obj["name"]?.jsonPrimitive?.contentOrNull
+        val id = obj.intOrNull("id") ?: return null
+        val title = obj.strOrNull("title")
+            ?: obj.strOrNull("name")
             ?: return null
-        val poster = obj["poster_path"]?.jsonPrimitive?.contentOrNull?.let { "$IMG_POSTER$it" }
-        val backdrop = obj["backdrop_path"]?.jsonPrimitive?.contentOrNull?.let { "$IMG_BACKDROP$it" }
-        val date = obj["release_date"]?.jsonPrimitive?.contentOrNull
-            ?: obj["first_air_date"]?.jsonPrimitive?.contentOrNull
-        val vote = obj["vote_average"]?.jsonPrimitive?.doubleOrNull?.takeIf { it > 0 }
+        val poster = obj.strOrNull("poster_path")?.let { "$IMG_POSTER$it" }
+        val backdrop = obj.strOrNull("backdrop_path")?.let { "$IMG_BACKDROP$it" }
+        val date = obj.strOrNull("release_date")
+            ?: obj.strOrNull("first_air_date")
+        val vote = obj.doubleOrNull("vote_average")?.takeIf { it > 0 }
             ?.let { String.format(Locale.US, "%.1f", it) }
 
         return MediaItem(
@@ -253,7 +260,7 @@ class TmdbClient(
             type = type,
             posterUrl = poster,
             backdropUrl = backdrop ?: poster,
-            overview = obj["overview"]?.jsonPrimitive?.contentOrNull,
+            overview = obj.strOrNull("overview"),
             year = date?.take(4),
             releaseDate = date?.take(10)?.takeIf { it.length == 10 },
             rating = vote,

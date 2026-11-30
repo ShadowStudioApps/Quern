@@ -1,9 +1,12 @@
 package com.quern.app.data
 
+import androidx.room.withTransaction
 import com.quern.app.data.addons.AddonRepository
+import com.quern.app.data.addons.HomeCatalogSpec
 import com.quern.app.data.debrid.DebridManager
 import com.quern.app.data.local.FavoriteDao
 import com.quern.app.data.local.FavoriteEntity
+import com.quern.app.data.local.QuernDatabase
 import com.quern.app.data.local.SourceMemoryDao
 import com.quern.app.data.local.SourceMemoryEntity
 import com.quern.app.data.local.TombstoneDao
@@ -16,11 +19,15 @@ import com.quern.app.data.servers.MediaServerManager
 import com.quern.app.domain.model.CatalogRow
 import com.quern.app.domain.model.MediaDetail
 import com.quern.app.domain.model.MediaItem
+import com.quern.app.domain.model.MediaServerConfig
 import com.quern.app.domain.model.MediaType
 import com.quern.app.domain.model.SourceOrigin
 import com.quern.app.domain.model.StreamSource
 import com.quern.app.domain.model.SubtitleTrack
+import com.quern.app.domain.model.TmdbHomeRowSpec
 import com.quern.app.domain.model.WatchProgress
+import com.quern.app.domain.model.applyHomeRowOrder
+import com.quern.app.domain.model.serverHomeRowKey
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -48,6 +55,7 @@ class QuernRepository(
     val serverManager: MediaServerManager,
     val tmdbClient: TmdbClient,
     val traktClient: TraktClient,
+    private val database: QuernDatabase,
     private val historyDao: WatchHistoryDao,
     private val favoriteDao: FavoriteDao,
     private val tombstoneDao: TombstoneDao,
@@ -193,22 +201,25 @@ class QuernRepository(
 
     suspend fun saveWatchProgress(progress: WatchProgress) {
         if (progress.durationMs <= 0L) return
-        historyDao.upsert(
-            WatchHistoryEntity(
-                profileId = currentProfileId(),
-                contentId = progress.contentId,
-                title = progress.title,
-                mediaType = progress.type.stremioValue,
-                posterUrl = progress.posterUrl,
-                backdropUrl = progress.backdropUrl,
-                positionMs = progress.positionMs,
-                durationMs = progress.durationMs,
-                episodeId = progress.episodeId,
-                episodeLabel = progress.episodeLabel,
-                lastStreamUrl = progress.lastStreamUrl,
-                updatedAt = System.currentTimeMillis()
-            )
+        val pid = currentProfileId()
+        val entity = WatchHistoryEntity(
+            profileId = pid,
+            contentId = progress.contentId,
+            title = progress.title,
+            mediaType = progress.type.stremioValue,
+            posterUrl = progress.posterUrl,
+            backdropUrl = progress.backdropUrl,
+            positionMs = progress.positionMs,
+            durationMs = progress.durationMs,
+            episodeId = progress.episodeId,
+            episodeLabel = progress.episodeLabel,
+            lastStreamUrl = progress.lastStreamUrl,
+            updatedAt = System.currentTimeMillis()
         )
+        database.withTransaction {
+            tombstoneDao.delete(KIND_PROGRESS, pid, progress.contentId)
+            historyDao.upsert(entity)
+        }
     }
 
     suspend fun getSavedPositionMs(contentId: String): Long =
@@ -231,39 +242,75 @@ class QuernRepository(
             )
         }
 
-    /** Removes a deleted profile's watch history and favorites. */
+    /** Removes a deleted profile's watch history and favorites, recording tombstones for sync. */
     suspend fun deleteProfileData(profileId: String) {
+        val now = System.currentTimeMillis()
+        favoriteDao.getContentIdsForProfile(profileId).forEach { contentId ->
+            tombstoneDao.upsert(TombstoneEntity(KIND_FAVORITE, profileId, contentId, now))
+        }
+        historyDao.getContentIdsForProfile(profileId).forEach { contentId ->
+            tombstoneDao.upsert(TombstoneEntity(KIND_PROGRESS, profileId, contentId, now))
+        }
         historyDao.deleteAllForProfile(profileId)
         favoriteDao.deleteAllForProfile(profileId)
     }
 
+    private sealed interface HomeRowTask {
+        val key: String
+        data class Server(override val key: String, val config: MediaServerConfig) : HomeRowTask
+        data class Tmdb(override val key: String, val spec: TmdbHomeRowSpec) : HomeRowTask
+        data class Addon(override val key: String, val spec: HomeCatalogSpec) : HomeRowTask
+    }
+
+    private suspend fun fetchHomeRowBatch(tasks: List<HomeRowTask>): List<CatalogRow> = coroutineScope {
+        if (tasks.isEmpty()) return@coroutineScope emptyList()
+        tasks.map { task ->
+            async {
+                when (task) {
+                    is HomeRowTask.Server -> serverManager.getCatalogRowsForServer(task.config)
+                    is HomeRowTask.Tmdb -> listOfNotNull(tmdbClient.fetchHomeCatalogRow(task.spec))
+                    is HomeRowTask.Addon -> listOfNotNull(addonRepository.fetchCatalogSpecRow(task.spec))
+                }
+            }
+        }.awaitAll().flatten()
+    }
+
     /**
-     * Fetches the first ~8 addon catalogs (plus servers and TMDB) first so Home appears quickly,
-     * then streams the remaining addon catalogs in background batches in exact user order
-     * (addon priority -> manifest catalog order) with no total cap.
+     * Fetches the first 8 rows in effective order (custom [homeRowOrder] first, then default
+     * servers -> TMDB -> addon priority -> manifest order) so Home appears quickly, then streams
+     * remaining rows in background batches of 6 appending below without moving focus or scroll.
      */
     suspend fun loadHomeCatalogsProgressive(
         hiddenCatalogKeys: Set<String> = emptySet(),
+        homeRowOrder: List<String> = emptyList(),
         onRowsUpdated: (rows: List<CatalogRow>, isComplete: Boolean) -> Unit
     ) {
         val started = SystemClock.elapsedRealtime()
-        val specs = addonRepository.planHomeCatalogSpecs(hiddenCatalogKeys)
-        val firstSpecs = specs.take(AddonRepository.INITIAL_HOME_BATCH_SIZE)
-        val remainingChunks = specs.drop(AddonRepository.INITIAL_HOME_BATCH_SIZE)
+        val serverTasks = serverManager.getEnabledServers().map { srv ->
+            HomeRowTask.Server(serverHomeRowKey(srv), srv)
+        }
+        val tmdbTasks = tmdbClient.plannedHomeRowSpecs().map { spec ->
+            HomeRowTask.Tmdb(spec.key, spec)
+        }
+        val addonTasks = addonRepository.planHomeCatalogSpecs(hiddenCatalogKeys, homeRowOrder).map { spec ->
+            HomeRowTask.Addon(spec.rowId, spec)
+        }
+        val orderedTasks = applyHomeRowOrder(
+            defaultItems = serverTasks + tmdbTasks + addonTasks,
+            homeRowOrder = homeRowOrder
+        ) { it.key }
+
+        val firstTasks = orderedTasks.take(AddonRepository.INITIAL_HOME_BATCH_SIZE)
+        val remainingChunks = orderedTasks.drop(AddonRepository.INITIAL_HOME_BATCH_SIZE)
             .chunked(AddonRepository.BACKGROUND_HOME_BATCH_SIZE)
 
         coroutineScope {
-            val tmdbDeferred = async { tmdbClient.getHomeCatalogRows() }
-            val serversDeferred = async { serverManager.getAllCatalogRows() }
-            val firstAddonsDeferred = async { addonRepository.fetchCatalogBatch(firstSpecs) }
-            val allRows = (serversDeferred.await() + tmdbDeferred.await() + firstAddonsDeferred.await())
-                .toMutableList()
-
+            val allRows = fetchHomeRowBatch(firstTasks).toMutableList()
             Log.i("QuernCatalogs", "First Home batch in ${SystemClock.elapsedRealtime() - started} ms (n=${allRows.size})")
             onRowsUpdated(allRows.toList(), remainingChunks.isEmpty())
 
             remainingChunks.forEachIndexed { index, chunk ->
-                val batch = addonRepository.fetchCatalogBatch(chunk)
+                val batch = fetchHomeRowBatch(chunk)
                 val isComplete = index == remainingChunks.lastIndex
                 if (batch.isNotEmpty() || isComplete) {
                     allRows.addAll(batch)
@@ -302,7 +349,7 @@ class QuernRepository(
         // 1. Stremio meta resource (gives `logo`, `runtime`, `genres`, `description`, `background`)
         if (item.origin == SourceOrigin.ADDON || !item.imdbId.isNullOrBlank()) {
             val lookupId = item.imdbId ?: item.id
-            val detail = runCatching { addonRepository.fetchMeta(item.type, lookupId) }.getOrNull()
+            val detail = runSuspendCatching { addonRepository.fetchMeta(item.type, lookupId) }.getOrNull()
             if (detail != null) {
                 val m = detail.item
                 enriched = enriched.copy(
@@ -436,7 +483,7 @@ class QuernRepository(
                 )
             ) {
                 val res = withTimeoutOrNull(6_000L) {
-                    runCatching { serverManager.getStreams(item.sourceId, episodeId ?: item.id) }.getOrDefault(emptyList())
+                    runSuspendCatching { serverManager.getStreams(item.sourceId, episodeId ?: item.id) }.getOrDefault(emptyList())
                 }.orEmpty()
                 if (res.isNotEmpty()) {
                     mutex.withLock { serverStreams = res }
@@ -456,7 +503,7 @@ class QuernRepository(
 
         val subsJob = launch {
             if (addonLookupId != null) {
-                val subs = runCatching { addonRepository.fetchAggregatedSubtitles(item.type, addonLookupId) }
+                val subs = runSuspendCatching { addonRepository.fetchAggregatedSubtitles(item.type, addonLookupId) }
                     .getOrDefault(emptyList())
                 if (subs.isNotEmpty()) {
                     val mergedSubs = mutex.withLock {

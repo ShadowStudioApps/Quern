@@ -228,28 +228,14 @@ enum class FontScalePreset(
 enum class AppIconOption(
     val aliasName: String,
     val displayNameEn: String,
-    val displayNameAr: String,
-    val previewColorHex: Long,
-    val gradientHexColors: List<Long>? = null
+    val displayNameAr: String
 ) {
-    SLATE_BLUE("com.quern.app.IconSlateBlue", "Slate Blue", "أزرق داكن", 0xFF345372),
-    LIGHT_GRAY("com.quern.app.IconLightGray", "Platinum Silver", "فضي بلاتيني", 0xFFD3D3D3),
-    AMOLED("com.quern.app.IconAmoled", "Glossy Black", "أسود لامع", 0xFFFFFFFF),
-    OCEAN_BLUE("com.quern.app.IconOceanBlue", "Ocean Blue", "أزرق محيطي", 0xFF2997FF),
-    AURORA_GRADIENT(
-        "com.quern.app.IconAuroraGradient",
-        "Aurora Gradient",
-        "تدرج الشفق",
-        0xFF06B6D4,
-        listOf(0xFF06B6D4, 0xFF10B981, 0xFF8B5CF6)
-    ),
-    SUNSET_GRADIENT(
-        "com.quern.app.IconSunsetGradient",
-        "Sunset Gradient",
-        "تدرج الغروب",
-        0xFFF43F5E,
-        listOf(0xFFF43F5E, 0xFFFB923C, 0xFFFBBF24)
-    )
+    SLATE_BLUE("com.quern.app.IconSlateBlue", "Slate Blue", "أزرق داكن"),
+    LIGHT_GRAY("com.quern.app.IconLightGray", "Platinum Silver", "فضي بلاتيني"),
+    AMOLED("com.quern.app.IconAmoled", "Glossy Black", "أسود لامع"),
+    OCEAN_BLUE("com.quern.app.IconOceanBlue", "Ocean Blue", "أزرق محيطي"),
+    AURORA_GRADIENT("com.quern.app.IconAuroraGradient", "Aurora Gradient", "تدرج الشفق"),
+    SUNSET_GRADIENT("com.quern.app.IconSunsetGradient", "Champagne Gold", "ذهبي شامبين")
 }
 
 enum class NavigationStyle(val labelEn: String, val labelAr: String) {
@@ -367,8 +353,6 @@ enum class UpdateChannel(val labelEn: String, val labelAr: String) {
 }
 
 enum class QuernDevicePreset {
-    TV,
-    PHONE,
     LOW_END
 }
 
@@ -426,6 +410,7 @@ data class AppSettings(
     val screenScalePercent: Int = 100,
     val matchFrameRate: Boolean = false,
     val hiddenCatalogKeys: Set<String> = emptySet(),
+    val homeRowOrder: List<String> = emptyList(),
     val updateChannel: UpdateChannel = UpdateChannel.STABLE,
     val showWhatsNewAfterUpdate: Boolean = true,
     val activeProfileId: String = "main",

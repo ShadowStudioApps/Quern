@@ -2,8 +2,17 @@ package com.quern.app.data.sync
 
 import android.util.Base64
 import com.quern.app.data.QuernRepository
+import com.quern.app.data.arrOrNull
+import com.quern.app.data.asJsonObjectOrNull
+import com.quern.app.data.asJsonPrimitiveOrNull
+import com.quern.app.data.boolOrNull
 import com.quern.app.data.local.SecureVault
 import com.quern.app.data.local.SettingsStore
+import com.quern.app.data.longOrNull
+import com.quern.app.data.objOrNull
+import com.quern.app.data.runSuspendCatching
+import com.quern.app.data.strOrEmpty
+import com.quern.app.data.strOrNull
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaType
 import com.quern.app.domain.model.SourceOrigin
@@ -14,15 +23,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -72,7 +75,7 @@ class CloudSyncManager(
         return "QUERN1:" + Base64.encodeToString(raw.toByteArray(Charsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP)
     }
 
-    suspend fun importSyncCode(code: String): Result<String> = runCatching {
+    suspend fun importSyncCode(code: String): Result<String> = runSuspendCatching {
         val cleaned = code.trim().removePrefix("QUERN1:")
         val decoded = String(Base64.decode(cleaned, Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8)
         val bundle = json.decodeFromString<QuernSyncBundle>(decoded)
@@ -83,7 +86,7 @@ class CloudSyncManager(
 
     private suspend fun applyBundle(bundle: QuernSyncBundle) {
         bundle.addonUrls.forEach { url ->
-            runCatching { repository.addonRepository.installAddon(url) }
+            runSuspendCatching { repository.addonRepository.installAddon(url) }
         }
         settingsStore.update { cur ->
             cur.copy(
@@ -110,7 +113,7 @@ class CloudSyncManager(
         password: String = "",
         providedAuthKey: String = ""
     ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        runSuspendCatching {
             var authKey = providedAuthKey.trim().ifBlank { vault.getString(KEY_STREMIO_AUTH) }
             val cleanEmail = email.trim()
 
@@ -129,12 +132,12 @@ class CloudSyncManager(
 
                 httpClient.newCall(loginReq).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
-                    val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-                    val err = root?.get("error")?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
+                    val root = runCatching { json.parseToJsonElement(body).asJsonObjectOrNull() }.getOrNull()
+                    val err = root?.objOrNull("error")?.strOrNull("message")
                     if (!resp.isSuccessful || err != null) {
                         error(err ?: "Stremio login failed (HTTP ${resp.code})")
                     }
-                    authKey = root?.get("result")?.jsonObject?.get("authKey")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    authKey = root?.objOrNull("result")?.strOrNull("authKey").orEmpty()
                     if (authKey.isBlank()) error("Stremio did not return an authKey.")
                     vault.putString(KEY_STREMIO_AUTH, authKey)
                     vault.putString(KEY_STREMIO_EMAIL, cleanEmail)
@@ -164,12 +167,12 @@ class CloudSyncManager(
             httpClient.newCall(addonsReq).execute().use { resp ->
                 if (resp.isSuccessful) {
                     val body = resp.body?.string().orEmpty()
-                    val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-                    val addonsArr = root?.get("result")?.jsonObject?.get("addons")?.jsonArray
+                    val root = runCatching { json.parseToJsonElement(body).asJsonObjectOrNull() }.getOrNull()
+                    val addonsArr = root?.objOrNull("result")?.arrOrNull("addons")
                     addonsArr?.forEach { elem ->
-                        val url = elem.jsonObject["transportUrl"]?.jsonPrimitive?.contentOrNull?.trim()
+                        val url = elem.asJsonObjectOrNull()?.strOrNull("transportUrl")?.trim()
                         if (!url.isNullOrBlank() && (url.startsWith("http") || url.startsWith("stremio://"))) {
-                            val res = runCatching { repository.addonRepository.installAddon(url) }.getOrNull()
+                            val res = runSuspendCatching { repository.addonRepository.installAddon(url) }.getOrNull()
                             if (res?.isSuccess == true) addonsImported++
                         }
                     }
@@ -195,18 +198,18 @@ class CloudSyncManager(
             httpClient.newCall(libReq).execute().use { resp ->
                 if (resp.isSuccessful) {
                     val body = resp.body?.string().orEmpty()
-                    val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-                    val items = root?.get("result")?.jsonArray
+                    val root = runCatching { json.parseToJsonElement(body).asJsonObjectOrNull() }.getOrNull()
+                    val items = root?.arrOrNull("result")
                     items?.take(200)?.forEach { elem ->
                         val obj = elem as? JsonObject ?: return@forEach
-                        val removed = obj["removed"]?.jsonPrimitive?.booleanOrNull == true
-                        val id = obj["_id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                        val name = obj["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                        val typeStr = obj["type"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val removed = obj.boolOrNull("removed") == true
+                        val id = obj.strOrEmpty("_id").trim()
+                        val name = obj.strOrEmpty("name").trim()
+                        val typeStr = obj.strOrEmpty("type")
                         if (id.isBlank() || name.isBlank()) return@forEach
                         val mediaType = MediaType.fromStremio(typeStr)
-                        val poster = obj["poster"]?.jsonPrimitive?.contentOrNull
-                        val year = obj["year"]?.jsonPrimitive?.contentOrNull
+                        val poster = obj.strOrNull("poster")
+                        val year = obj.strOrNull("year")
 
                         if (!removed && (mediaType == MediaType.MOVIE || mediaType == MediaType.SERIES)) {
                             repository.toggleFavorite(
@@ -223,10 +226,10 @@ class CloudSyncManager(
                             libraryImported++
                         }
 
-                        val stateObj = obj["state"] as? JsonObject
-                        val offset = stateObj?.get("timeOffset")?.jsonPrimitive?.longOrNull ?: 0L
-                        val dur = stateObj?.get("duration")?.jsonPrimitive?.longOrNull ?: 0L
-                        val videoId = stateObj?.get("video_id")?.jsonPrimitive?.contentOrNull
+                        val stateObj = obj.objOrNull("state")
+                        val offset = stateObj?.longOrNull("timeOffset") ?: 0L
+                        val dur = stateObj?.longOrNull("duration") ?: 0L
+                        val videoId = stateObj?.strOrNull("video_id")
                         if (offset > 10_000L && dur > 30_000L && offset < (dur * 0.96).toLong()) {
                             repository.saveWatchProgress(
                                 WatchProgress(
@@ -256,12 +259,12 @@ class CloudSyncManager(
     }
 
     /**
-     * Universal Nuvio Sync & Backup Importer:
-     * Accepts a Nuvio JSON backup/export, a URL pointing to a Nuvio JSON backup,
-     * OR a list of Nuvio/Stremio manifest.json addon URLs.
+     * Universal JSON Backup Importer:
+     * Accepts a JSON backup/export, a URL pointing to a JSON backup,
+     * OR a list of Stremio-compatible manifest.json addon URLs.
      */
-    suspend fun importFromNuvio(rawInput: String): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+    suspend fun importJsonBackup(rawInput: String): Result<String> = withContext(Dispatchers.IO) {
+        runSuspendCatching {
             val trimmed = rawInput.trim()
             if (trimmed.isBlank()) error("Paste your backup JSON, backup URL, or addon manifest links.")
 
@@ -290,7 +293,7 @@ class CloudSyncManager(
             var libraryImported = 0
             var progressImported = 0
 
-            // 2. Parse structured Nuvio JSON if valid JSON
+            // 2. Parse structured backup JSON if valid JSON
             val parsed = runCatching { json.parseToJsonElement(payloadText) }.getOrNull()
             if (parsed is JsonObject) {
                 // Collect addon/plugin URLs from structured arrays
@@ -299,11 +302,11 @@ class CloudSyncManager(
                     arr.forEach { el ->
                         val url = when (el) {
                             is JsonObject -> {
-                                el["manifestUrl"]?.jsonPrimitive?.contentOrNull
-                                    ?: el["transportUrl"]?.jsonPrimitive?.contentOrNull
-                                    ?: el["url"]?.jsonPrimitive?.contentOrNull
+                                el.strOrNull("manifestUrl")
+                                    ?: el.strOrNull("transportUrl")
+                                    ?: el.strOrNull("url")
                             }
-                            else -> runCatching { el.jsonPrimitive.contentOrNull }.getOrNull()
+                            else -> el.asJsonPrimitiveOrNull()?.contentOrNull
                         }
                         if (!url.isNullOrBlank() && (url.startsWith("http") || url.startsWith("stremio://"))) {
                             discoveredUrls += url.trim()
@@ -311,21 +314,21 @@ class CloudSyncManager(
                     }
                 }
 
-                // Import Nuvio Library / Watchlist / Favorites
+                // Import Library / Watchlist / Favorites
                 listOf("library", "watchlist", "favorites", "libraryItems").forEach { key ->
                     val arr = parsed[key] as? JsonArray ?: return@forEach
                     arr.take(200).forEach { el ->
                         val obj = el as? JsonObject ?: return@forEach
-                        val id = obj["id"]?.jsonPrimitive?.contentOrNull
-                            ?: obj["imdbId"]?.jsonPrimitive?.contentOrNull
-                            ?: obj["_id"]?.jsonPrimitive?.contentOrNull
+                        val id = obj.strOrNull("id")
+                            ?: obj.strOrNull("imdbId")
+                            ?: obj.strOrNull("_id")
                             ?: return@forEach
-                        val title = obj["title"]?.jsonPrimitive?.contentOrNull
-                            ?: obj["name"]?.jsonPrimitive?.contentOrNull
+                        val title = obj.strOrNull("title")
+                            ?: obj.strOrNull("name")
                             ?: return@forEach
-                        val typeStr = obj["type"]?.jsonPrimitive?.contentOrNull ?: "movie"
-                        val poster = obj["poster"]?.jsonPrimitive?.contentOrNull ?: obj["posterUrl"]?.jsonPrimitive?.contentOrNull
-                        val year = obj["year"]?.jsonPrimitive?.contentOrNull
+                        val typeStr = obj.strOrNull("type") ?: "movie"
+                        val poster = obj.strOrNull("poster") ?: obj.strOrNull("posterUrl")
+                        val year = obj.strOrNull("year")
                         repository.toggleFavorite(
                             MediaItem(
                                 id = id,
@@ -341,34 +344,34 @@ class CloudSyncManager(
                     }
                 }
 
-                // Import Nuvio Watch Progress
+                // Import Watch Progress
                 listOf("watchProgress", "continueWatching", "history").forEach { key ->
                     val arr = parsed[key] as? JsonArray ?: return@forEach
                     arr.take(100).forEach { el ->
                         val obj = el as? JsonObject ?: return@forEach
-                        val id = obj["contentId"]?.jsonPrimitive?.contentOrNull
-                            ?: obj["id"]?.jsonPrimitive?.contentOrNull
+                        val id = obj.strOrNull("contentId")
+                            ?: obj.strOrNull("id")
                             ?: return@forEach
-                        val title = obj["title"]?.jsonPrimitive?.contentOrNull
-                            ?: obj["name"]?.jsonPrimitive?.contentOrNull
+                        val title = obj.strOrNull("title")
+                            ?: obj.strOrNull("name")
                             ?: return@forEach
-                        val pos = obj["positionMs"]?.jsonPrimitive?.longOrNull
-                            ?: obj["position"]?.jsonPrimitive?.longOrNull?.let { if (it < 50_000L) it * 1000L else it }
+                        val pos = obj.longOrNull("positionMs")
+                            ?: obj.longOrNull("position")?.let { if (it < 50_000L) it * 1000L else it }
                             ?: 0L
-                        val dur = obj["durationMs"]?.jsonPrimitive?.longOrNull
-                            ?: obj["duration"]?.jsonPrimitive?.longOrNull?.let { if (it < 50_000L) it * 1000L else it }
+                        val dur = obj.longOrNull("durationMs")
+                            ?: obj.longOrNull("duration")?.let { if (it < 50_000L) it * 1000L else it }
                             ?: 0L
                         if (pos > 5_000L && dur > 30_000L) {
                             repository.saveWatchProgress(
                                 WatchProgress(
                                     contentId = id,
                                     title = title,
-                                    type = MediaType.fromStremio(obj["type"]?.jsonPrimitive?.contentOrNull ?: "movie"),
-                                    posterUrl = obj["posterUrl"]?.jsonPrimitive?.contentOrNull ?: obj["poster"]?.jsonPrimitive?.contentOrNull,
-                                    backdropUrl = obj["backdropUrl"]?.jsonPrimitive?.contentOrNull,
+                                    type = MediaType.fromStremio(obj.strOrNull("type") ?: "movie"),
+                                    posterUrl = obj.strOrNull("posterUrl") ?: obj.strOrNull("poster"),
+                                    backdropUrl = obj.strOrNull("backdropUrl"),
                                     positionMs = pos,
                                     durationMs = dur,
-                                    episodeLabel = obj["episodeLabel"]?.jsonPrimitive?.contentOrNull
+                                    episodeLabel = obj.strOrNull("episodeLabel")
                                 )
                             )
                             progressImported++
@@ -379,7 +382,7 @@ class CloudSyncManager(
 
             var addonsImported = 0
             discoveredUrls.forEach { url ->
-                val res = runCatching { repository.addonRepository.installAddon(url) }.getOrNull()
+                val res = runSuspendCatching { repository.addonRepository.installAddon(url) }.getOrNull()
                 if (res?.isSuccess == true) addonsImported++
             }
 

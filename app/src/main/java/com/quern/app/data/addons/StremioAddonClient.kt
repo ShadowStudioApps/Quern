@@ -1,5 +1,6 @@
 package com.quern.app.data.addons
 
+import com.quern.app.data.runSuspendCatching
 import com.quern.app.domain.model.AddonManifest
 import com.quern.app.domain.model.Episode
 import com.quern.app.domain.model.InstalledAddon
@@ -91,7 +92,7 @@ class StremioAddonClient(
         val encodedCatalog = encodeSegmentPart(catalogId)
         val url = "${addon.baseUrl}/catalog/$type/$encodedCatalog$extraSegment.json"
 
-        runCatching {
+        runSuspendCatching {
             httpClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext emptyList()
                 val parsed = json.decodeFromString<StremioCatalogResponse>(resp.body?.string().orEmpty())
@@ -123,7 +124,7 @@ class StremioAddonClient(
             if (!addon.manifest.supportsResource("meta", type.stremioValue, id)) return@withContext null
             val encodedId = URLEncoder.encode(id, "UTF-8")
             val url = "${addon.baseUrl}/meta/${type.stremioValue}/$encodedId.json"
-            runCatching {
+            runSuspendCatching {
                 httpClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
                     if (!resp.isSuccessful) return@withContext null
                     val parsed = json.decodeFromString<StremioMetaResponse>(resp.body?.string().orEmpty())
@@ -173,7 +174,7 @@ class StremioAddonClient(
             if (!addon.manifest.supportsResource("stream", type.stremioValue, id)) return@withContext emptyList()
             val encodedId = URLEncoder.encode(id, "UTF-8")
             val url = "${addon.baseUrl}/stream/${type.stremioValue}/$encodedId.json"
-            runCatching {
+            runSuspendCatching {
                 httpClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
                     if (!resp.isSuccessful) return@withContext emptyList()
                     val parsed = json.decodeFromString<StremioStreamResponse>(resp.body?.string().orEmpty())
@@ -220,7 +221,7 @@ class StremioAddonClient(
             if (!addon.manifest.supportsResource("subtitles", type.stremioValue, id)) return@withContext emptyList()
             val encodedId = URLEncoder.encode(id, "UTF-8")
             val url = "${addon.baseUrl}/subtitles/${type.stremioValue}/$encodedId.json"
-            runCatching {
+            runSuspendCatching {
                 httpClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
                     if (!resp.isSuccessful) return@withContext emptyList()
                     val parsed = json.decodeFromString<StremioSubtitlesResponse>(resp.body?.string().orEmpty())

@@ -22,7 +22,6 @@ import com.quern.app.domain.model.SourceOrigin
 import com.quern.app.domain.model.StreamSource
 import com.quern.app.domain.model.TmdbConfig
 import com.quern.app.domain.model.TraktAuthState
-import com.quern.app.domain.model.UiModeOverride
 import com.quern.app.domain.model.WatchProgress
 import com.quern.app.ui.DetailUiState
 import com.quern.app.ui.QuernFloatingPhoneDock
@@ -249,7 +248,6 @@ fun QuernServersHubPreview() {
                 tmdbConfig = TmdbConfig(apiKey = "configured", language = "ar-SA"),
                 traktState = TraktAuthState(accessToken = "tok", username = "quern_user"),
                 traktDeviceCode = null,
-                uiModeOverride = UiModeOverride.AUTO,
                 isTv = false,
                 onSaveDebridKey = { _, _ -> },
                 onSaveMediaServer = { _, _ -> },
@@ -257,8 +255,7 @@ fun QuernServersHubPreview() {
                 onSaveTmdb = { _, _ -> },
                 onStartTraktAuth = { _, _ -> },
                 onConfirmTraktAuth = { _, _ -> },
-                onDisconnectTrakt = {},
-                onUiModeChange = {}
+                onDisconnectTrakt = {}
             )
             QuernFloatingPhoneDock(
                 currentTab = QuernTab.SETTINGS,

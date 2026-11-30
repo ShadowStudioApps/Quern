@@ -1,9 +1,13 @@
 package com.quern.app.ui
 
+import java.util.Locale
+import android.content.res.Configuration
+import com.quern.app.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.quern.app.data.QuernRepository
+import com.quern.app.data.runSuspendCatching
 import com.quern.app.data.addons.AddonHealthResult
 import com.quern.app.data.companion.CompanionSessionState
 import com.quern.app.data.companion.DeviceLinkSessionState
@@ -22,6 +26,7 @@ import com.quern.app.data.sync.PendingDeviceLink
 import com.quern.app.data.sync.QuernAccount
 import com.quern.app.data.sync.QuernAccountState
 import com.quern.app.data.sync.QuernSyncEngine
+import com.quern.app.data.sync.RelayConsumedStatus
 import com.quern.app.data.sync.SyncStatus
 import com.quern.app.data.update.AppUpdateManager
 import com.quern.app.data.update.UpdateUiState
@@ -51,6 +56,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -76,7 +82,7 @@ class QuernViewModel(
     val quernAccount: QuernAccount,
     val syncEngine: QuernSyncEngine,
     val updateManager: AppUpdateManager,
-    appContext: android.content.Context? = null
+    private val appContext: android.content.Context? = null
 ) : ViewModel() {
 
     // ---- App updates (official GitHub Releases) ----
@@ -118,9 +124,34 @@ class QuernViewModel(
     init {
         // Addons installed or removed on another device / the website: reload the Home rows.
         viewModelScope.launch { syncEngine.addonsApplied.collect { refreshHome() } }
+        // Synced TMDB / Trakt secrets changed: refresh UI state live without restarting the app.
+        viewModelScope.launch {
+            syncEngine.secretsApplied.collect {
+                val prevTmdbConfigured = _tmdbConfig.value.isConfigured
+                val resetPending = syncEngine.hasPendingAccountReset()
+                val nextTmdb = if (resetPending) TmdbConfig() else repository.tmdbClient.getConfig()
+                _tmdbConfig.value = nextTmdb
+                _traktState.value = if (resetPending) TraktAuthState() else repository.traktClient.getState()
+                if (resetPending || !quernAccount.state.value.isSignedIn) {
+                    _traktDeviceCode.value = null
+                }
+                if (prevTmdbConfigured != nextTmdb.isConfigured) {
+                    refreshHome()
+                }
+            }
+        }
     }
 
-    val appSettings: StateFlow<AppSettings> = settingsStore.settings
+    val appSettings: StateFlow<AppSettings> = combine(
+        settingsStore.settings,
+        syncEngine.accountResetPending
+    ) { settings, resetPending ->
+        if (resetPending) AppSettings() else settings
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        if (syncEngine.hasPendingAccountReset()) AppSettings() else settingsStore.settings.value
+    )
     val pinMigrationState: StateFlow<PinMigrationState> = settingsStore.pinMigrationState
 
     // ---- Quern account (Shadow Studio server) ----
@@ -188,7 +219,10 @@ class QuernViewModel(
         _searchQuery.value = ""
         _searchResults.value = emptyList()
         _isSearching.value = false
-        _tmdbConfig.value = repository.tmdbClient.getConfig()
+        val resetPending = syncEngine.hasPendingAccountReset()
+        _tmdbConfig.value = if (resetPending) TmdbConfig() else repository.tmdbClient.getConfig()
+        _traktState.value = if (resetPending) TraktAuthState() else repository.traktClient.getState()
+        _traktDeviceCode.value = null
         _homeRows.value = emptyList()
         refreshHome()
     }
@@ -204,6 +238,9 @@ class QuernViewModel(
         quernAccount = quernAccount,
         appContext = appContext
     ) {
+        if (quernAccount.state.value.isSignedIn && deviceLinkState.value.isSignedIn) {
+            _accountMessage.value = AccountUiMessage.SignedIn
+        }
         refreshHome()
         viewModelScope.launch {
             repository.debridManager.refreshAllStatuses()
@@ -260,53 +297,75 @@ class QuernViewModel(
 
     private var deviceLinkBindings = 0
 
-    /** Starts the TV QR device-linking session (5m TTL) and binds the local HTTP server. */
+    /** Starts the TV QR device-linking session (5m TTL), registers the relay row, and starts LAN fallback. */
     fun startDeviceLink(deviceName: String) {
         if (deviceLinkBindings++ > 0) return
         acquireCompanionServer()
-        companionServer.startDeviceLinkSession(deviceName)
+        companionServer.startDeviceLinkSession(deviceName, viewModelScope)
     }
 
-    /** Immediately closes the device-linking endpoint, wipes the ephemeral key, and releases the server. */
+    /** Immediately stops relay polling, closes the device-linking endpoint, wipes the key, and releases the server. */
     fun stopDeviceLink() {
         if (deviceLinkBindings == 0 || --deviceLinkBindings > 0) return
         companionServer.stopDeviceLinkSession()
         releaseCompanionServer()
     }
 
-    /** Rotates ephemeral key pair, session id, and 6-digit confirmation code for the TV QR. */
+    /** Rotates ephemeral key pair and session id for the TV QR (cancelling the previous relay session). */
     fun refreshDeviceLink(deviceName: String) {
-        companionServer.refreshDeviceLinkSession(deviceName)
+        companionServer.refreshDeviceLinkSession(deviceName, viewModelScope, force = true)
     }
 
     /** True when this signed-in phone has both authSecret and encKey in SecureVault to approve a TV. */
     fun canApproveDeviceLink(): Boolean = quernAccount.canApproveDeviceLink()
 
-    /** Phone side: seals credentials with ECDH + HKDF-SHA256 + AES-GCM and POSTs to the TV. */
+    /** Phone side: seals credentials with v2 ECDH + HKDF-SHA256 + AES-GCM and approves via relay (or LAN fallback). */
     suspend fun approveDeviceLink(
         request: PendingDeviceLink,
-        code6: String,
         httpClient: okhttp3.OkHttpClient
     ): DeviceLinkSubmitResult {
         val bundle = quernAccount.exportLinkBundle()
-            ?: return DeviceLinkSubmitResult.Failed("Not signed in with linking keys")
-        return DeviceLinkClient.approveTvLink(httpClient, request, code6, bundle)
+            ?: return DeviceLinkSubmitResult.Failed("auth_required")
+        return if (request.isRelay) {
+            DeviceLinkClient.approveRelayLink(quernAccount, request, bundle)
+        } else {
+            DeviceLinkClient.approveLanLink(httpClient, request, bundle)
+        }
     }
 
-    val addons: StateFlow<List<InstalledAddon>> = repository.addonRepository.addons
+    /** Phone side: polls the relay row's `consumed` flag after approval until the TV picks it up. */
+    suspend fun pollDeviceLinkConsumed(sessionId: String): RelayConsumedStatus =
+        DeviceLinkClient.pollRelayConsumedStatus(quernAccount, sessionId)
+
+    val addons: StateFlow<List<InstalledAddon>> = combine(
+        repository.addonRepository.addons,
+        syncEngine.accountResetPending
+    ) { list, resetPending -> if (resetPending) emptyList() else list }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val continueWatching: StateFlow<List<WatchProgress>> = repository.continueWatching
+    val continueWatching: StateFlow<List<WatchProgress>> = combine(
+        repository.continueWatching,
+        syncEngine.accountResetPending
+    ) { list, resetPending -> if (resetPending) emptyList() else list }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val favorites: StateFlow<List<MediaItem>> = repository.favorites
+    val favorites: StateFlow<List<MediaItem>> = combine(
+        repository.favorites,
+        syncEngine.accountResetPending
+    ) { list, resetPending -> if (resetPending) emptyList() else list }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val mediaServers: StateFlow<List<MediaServerConfig>> = repository.serverManager.servers
+    val mediaServers: StateFlow<List<MediaServerConfig>> = combine(
+        repository.serverManager.servers,
+        syncEngine.accountResetPending
+    ) { list, resetPending -> if (resetPending) emptyList() else list }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val debridStatuses: StateFlow<Map<DebridServiceType, DebridAccountStatus>> =
-        repository.debridManager.statuses
+    val debridStatuses: StateFlow<Map<DebridServiceType, DebridAccountStatus>> = combine(
+        repository.debridManager.statuses,
+        syncEngine.accountResetPending
+    ) { map, resetPending -> if (resetPending) emptyMap() else map }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     private val _homeRows = MutableStateFlow<List<CatalogRow>>(emptyList())
     val homeRows: StateFlow<List<CatalogRow>> = _homeRows.asStateFlow()
@@ -338,10 +397,14 @@ class QuernViewModel(
     private val _webDavEntries = MutableStateFlow<List<WebDavEntry>>(emptyList())
     val webDavEntries: StateFlow<List<WebDavEntry>> = _webDavEntries.asStateFlow()
 
-    private val _tmdbConfig = MutableStateFlow(repository.tmdbClient.getConfig())
+    private val _tmdbConfig = MutableStateFlow(
+        if (syncEngine.hasPendingAccountReset()) TmdbConfig() else repository.tmdbClient.getConfig()
+    )
     val tmdbConfig: StateFlow<TmdbConfig> = _tmdbConfig.asStateFlow()
 
-    private val _traktState = MutableStateFlow(repository.traktClient.getState())
+    private val _traktState = MutableStateFlow(
+        if (syncEngine.hasPendingAccountReset()) TraktAuthState() else repository.traktClient.getState()
+    )
     val traktState: StateFlow<TraktAuthState> = _traktState.asStateFlow()
 
     private val _traktDeviceCode = MutableStateFlow<TraktDeviceCode?>(null)
@@ -371,16 +434,31 @@ class QuernViewModel(
     init {
         refreshHome()
         viewModelScope.launch {
-            repository.debridManager.refreshAllStatuses()
+            if (!syncEngine.hasPendingAccountReset()) {
+                repository.debridManager.refreshAllStatuses()
+            }
         }
         viewModelScope.launch {
-            refreshInstalledAddonsInternal(manual = false, formatToast = null, emptyToast = null)
+            if (!syncEngine.hasPendingAccountReset()) {
+                refreshInstalledAddonsInternal(manual = false, formatToast = null, emptyToast = null)
+            }
         }
     }
 
     override fun onCleared() {
         companionServer.stop()
         super.onCleared()
+    }
+
+    private fun localizedMessage(id: Int, vararg args: Any): String {
+        val context = checkNotNull(appContext)
+        val locale = Locale.forLanguageTag(settingsStore.settings.value.effectiveLanguage.code)
+        val configuration = Configuration(context.resources.configuration).apply { setLocale(locale) }
+        return context.createConfigurationContext(configuration).resources.getString(id, *args)
+    }
+
+    fun showLocalizedToast(id: Int, vararg args: Any) {
+        showToast(localizedMessage(id, *args))
     }
 
     fun showToast(msg: String) {
@@ -392,13 +470,23 @@ class QuernViewModel(
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val before = settingsStore.settings.value.profiles.map { it.id }.toSet()
+        val prev = settingsStore.settings.value
+        val beforeProfiles = prev.profiles.map { it.id }.toSet()
+        val beforeRowOrder = prev.homeRowOrder
         settingsStore.update(transform)
-        val after = settingsStore.settings.value.profiles.map { it.id }.toSet()
+        val next = settingsStore.settings.value
+        val afterProfiles = next.profiles.map { it.id }.toSet()
         // A deleted profile takes its own watch history and favorites with it.
-        val removed = before - after
+        val removed = beforeProfiles - afterProfiles
         if (removed.isNotEmpty()) {
-            viewModelScope.launch { removed.forEach { repository.deleteProfileData(it) } }
+            viewModelScope.launch {
+                removed.forEach { pid ->
+                    runSuspendCatching { repository.deleteProfileData(pid) }
+                }
+            }
+        }
+        if (beforeRowOrder != next.homeRowOrder) {
+            refreshHome()
         }
     }
 
@@ -417,7 +505,7 @@ class QuernViewModel(
                 refreshHome()
             }
             .onFailure {
-                _toastMessage.value = it.message ?: "Invalid settings code"
+                _toastMessage.value = it.message ?: localizedMessage(R.string.toast_invalid_settings)
             }
     }
 
@@ -427,10 +515,16 @@ class QuernViewModel(
     fun refreshHome() {
         homeJob?.cancel()
         homeJob = viewModelScope.launch {
+            if (syncEngine.hasPendingAccountReset() && !syncEngine.finishPendingAccountReset()) {
+                _homeRows.value = emptyList()
+                _isLoadingHome.value = false
+                return@launch
+            }
             _isLoadingHome.value = true
             try {
                 repository.loadHomeCatalogsProgressive(
-                    hiddenCatalogKeys = appSettings.value.hiddenCatalogKeys
+                    hiddenCatalogKeys = appSettings.value.hiddenCatalogKeys,
+                    homeRowOrder = appSettings.value.homeRowOrder
                 ) { rows, isComplete ->
                     _homeRows.value = rows
                     if (rows.isNotEmpty() || isComplete) {
@@ -456,14 +550,14 @@ class QuernViewModel(
     fun performSearch() {
         val q = _searchQuery.value.trim()
         searchJob?.cancel()
-        if (q.isBlank()) {
+        if (q.isBlank() || syncEngine.hasPendingAccountReset()) {
             _searchResults.value = emptyList()
             _isSearching.value = false
             return
         }
         searchJob = viewModelScope.launch {
             _isSearching.value = true
-            _searchResults.value = runCatching { repository.searchEverywhere(q) }.getOrDefault(emptyList())
+            _searchResults.value = runSuspendCatching { repository.searchEverywhere(q) }.getOrDefault(emptyList())
             _isSearching.value = false
         }
     }
@@ -473,7 +567,7 @@ class QuernViewModel(
         streamsJob?.cancel()
         bestSourceJob?.cancel()
         detailJob = viewModelScope.launch {
-            val initialProgress = runCatching { repository.getSavedWatchProgress(item.id) }.getOrNull()
+            val initialProgress = runSuspendCatching { repository.getSavedWatchProgress(item.id) }.getOrNull()
             _detailState.value = DetailUiState(
                 isLoading = true,
                 detail = MediaDetail(item),
@@ -494,7 +588,7 @@ class QuernViewModel(
                 }
             }
 
-            val detail = runCatching { repository.loadDetail(item) }.getOrDefault(MediaDetail(item))
+            val detail = runSuspendCatching { repository.loadDetail(item) }.getOrDefault(MediaDetail(item))
             val historyList = continueWatching.value
             val resumedEpisode = if (detail.item.type == MediaType.SERIES) {
                 // If the user previously watched an episode of this series, pre-select it (or the next one if finished).
@@ -526,9 +620,9 @@ class QuernViewModel(
                 null
             }
             val contentKey = selectedEpisode?.id ?: detail.item.id
-            val saved = runCatching { repository.getSavedWatchProgress(contentKey) }.getOrNull()
+            val saved = runSuspendCatching { repository.getSavedWatchProgress(contentKey) }.getOrNull()
                 ?: if (detail.item.imdbId != null && detail.item.imdbId != contentKey) {
-                    runCatching { repository.getSavedWatchProgress(detail.item.imdbId) }.getOrNull()
+                    runSuspendCatching { repository.getSavedWatchProgress(detail.item.imdbId) }.getOrNull()
                 } else null
 
             val currentStreams = _detailState.value.streams
@@ -566,7 +660,7 @@ class QuernViewModel(
         streamsJob?.cancel()
         bestSourceJob?.cancel()
         streamsJob = viewModelScope.launch {
-            val saved = ep?.let { runCatching { repository.getSavedWatchProgress(it.id) }.getOrNull() }
+            val saved = ep?.let { runSuspendCatching { repository.getSavedWatchProgress(it.id) }.getOrNull() }
             _detailState.value = current.copy(
                 selectedSeason = season,
                 selectedEpisode = ep,
@@ -586,7 +680,7 @@ class QuernViewModel(
         streamsJob?.cancel()
         bestSourceJob?.cancel()
         streamsJob = viewModelScope.launch {
-            val saved = runCatching { repository.getSavedWatchProgress(episode.id) }.getOrNull()
+            val saved = runSuspendCatching { repository.getSavedWatchProgress(episode.id) }.getOrNull()
             _detailState.value = current.copy(
                 selectedEpisode = episode,
                 isLoadingStreams = true,
@@ -608,7 +702,7 @@ class QuernViewModel(
     }
 
     private suspend fun fetchStreamsForCurrentDetail(detail: MediaDetail, episode: Episode?) {
-        runCatching {
+        runSuspendCatching {
             repository.loadStreamsAndSubtitlesProgressive(
                 detail = detail,
                 episodeId = episode?.id,
@@ -682,37 +776,44 @@ class QuernViewModel(
         val ep = state.selectedEpisode
 
         viewModelScope.launch {
-            val playable = if (stream.isDirectlyPlayable) {
-                stream
-            } else {
-                _detailState.value = _detailState.value.copy(resolvingStreamId = stream.id)
-                val resolved = repository.debridManager.resolveStream(stream)
-                _detailState.value = _detailState.value.copy(resolvingStreamId = null)
-                if (resolved == null) {
-                    _toastMessage.value = "Connect TorBox, Real-Debrid, AllDebrid, or Premiumize in Settings → Services."
-                    return@launch
+            try {
+                val playable = if (stream.isDirectlyPlayable) {
+                    stream
+                } else {
+                    _detailState.value = _detailState.value.copy(resolvingStreamId = stream.id)
+                    val resolved = repository.debridManager.resolveStream(stream)
+                    _detailState.value = _detailState.value.copy(resolvingStreamId = null)
+                    if (resolved == null) {
+                        _toastMessage.value = localizedMessage(R.string.toast_debrid_connect)
+                        return@launch
+                    }
+                    resolved
                 }
-                resolved
+
+                val ranked = repository.rankPlaybackSources(
+                    title = detail.item,
+                    sources = state.streams,
+                    preferredService = preferredConnectedDebridOrigin()
+                )
+                val failoverQueue = ranked.filter { it.id != stream.id && (it.url == null || it.url != playable.url) }
+                val contentKey = ep?.id ?: detail.item.id
+                val savedPos = repository.getSavedPositionMs(contentKey)
+
+                _activePlayback.value = buildPlaybackRequest(
+                    detail = detail,
+                    ep = ep,
+                    stream = playable,
+                    availableSources = state.streams,
+                    failoverQueue = failoverQueue,
+                    externalSubtitles = state.subtitles,
+                    startPositionMs = savedPos
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _detailState.value = _detailState.value.copy(resolvingStreamId = null)
+                _toastMessage.value = localizedMessage(R.string.toast_playback_failed)
             }
-
-            val ranked = repository.rankPlaybackSources(
-                title = detail.item,
-                sources = state.streams,
-                preferredService = preferredConnectedDebridOrigin()
-            )
-            val failoverQueue = ranked.filter { it.id != stream.id && (it.url == null || it.url != playable.url) }
-            val contentKey = ep?.id ?: detail.item.id
-            val savedPos = repository.getSavedPositionMs(contentKey)
-
-            _activePlayback.value = buildPlaybackRequest(
-                detail = detail,
-                ep = ep,
-                stream = playable,
-                availableSources = state.streams,
-                failoverQueue = failoverQueue,
-                externalSubtitles = state.subtitles,
-                startPositionMs = savedPos
-            )
         }
     }
 
@@ -748,7 +849,7 @@ class QuernViewModel(
                         cand
                     } else {
                         _detailState.value = _detailState.value.copy(resolvingStreamId = cand.id)
-                        runCatching { repository.debridManager.resolveStream(cand) }.getOrNull()
+                        runSuspendCatching { repository.debridManager.resolveStream(cand) }.getOrNull()
                     }
                     if (resolved != null && resolved.isDirectlyPlayable) {
                         chosenIndex = idx
@@ -756,7 +857,7 @@ class QuernViewModel(
                         playable = resolved
                         break
                     } else if (!cand.addonId.isNullOrBlank()) {
-                        runCatching { repository.recordPlaybackSourceResult(detail.item, cand, false) }
+                        runSuspendCatching { repository.recordPlaybackSourceResult(detail.item, cand, false) }
                     }
                 }
 
@@ -781,6 +882,10 @@ class QuernViewModel(
                     externalSubtitles = state.subtitles,
                     startPositionMs = startPos
                 )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                onNoPlayableSource()
             } finally {
                 _detailState.value = _detailState.value.copy(
                     isFindingBestSource = false,
@@ -848,7 +953,7 @@ class QuernViewModel(
 
         viewModelScope.launch {
             _detailState.value = state.copy(selectedSeason = nextEp.seasonNumber, selectedEpisode = nextEp, isLoadingStreams = true)
-            val (streams, subs) = runCatching {
+            val (streams, subs) = runSuspendCatching {
                 repository.loadStreamsAndSubtitles(detail, nextEp.id)
             }.getOrDefault(emptyList<StreamSource>() to emptyList())
             _detailState.value = _detailState.value.copy(isLoadingStreams = false, streams = streams, subtitles = subs)
@@ -861,14 +966,14 @@ class QuernViewModel(
                 playStream(best)
             } else {
                 _activePlayback.value = null
-                _toastMessage.value = "No automatic stream found for S${nextEp.seasonNumber} E${nextEp.episodeNumber}."
+                _toastMessage.value = localizedMessage(R.string.toast_next_episode_missing, nextEp.seasonNumber, nextEp.episodeNumber)
             }
         }
     }
 
     suspend fun resolveStreamForPlayer(stream: StreamSource): StreamSource? =
         if (stream.isDirectlyPlayable) stream
-        else runCatching { repository.debridManager.resolveStream(stream) }.getOrNull()
+        else runSuspendCatching { repository.debridManager.resolveStream(stream) }.getOrNull()
 
     fun onPlayerActiveStreamChanged(stream: StreamSource) {
         _activePlayback.value = _activePlayback.value?.copy(stream = stream)
@@ -878,7 +983,7 @@ class QuernViewModel(
         val title = _activePlayback.value?.sourceMemoryTitle ?: return
         if (stream.addonId.isNullOrBlank()) return
         viewModelScope.launch {
-            runCatching { repository.recordPlaybackSourceResult(title, stream, succeeded) }
+            runSuspendCatching { repository.recordPlaybackSourceResult(title, stream, succeeded) }
         }
     }
 
@@ -892,7 +997,7 @@ class QuernViewModel(
         viewModelScope.launch {
             val url = repository.debridManager.resolveCloudItemUrl(item)
             if (url.isNullOrBlank()) {
-                _toastMessage.value = "Could not generate stream link for ${item.name}"
+                _toastMessage.value = localizedMessage(R.string.toast_stream_link_failed, item.name)
                 return@launch
             }
             val origin = when (item.service) {
@@ -990,7 +1095,7 @@ class QuernViewModel(
         val targetId = _detailState.value.selectedEpisode?.id ?: detail?.item?.id ?: finishedContentId
         if (targetId != null) {
             viewModelScope.launch {
-                val saved = runCatching { repository.getSavedWatchProgress(targetId) }.getOrNull()
+                val saved = runSuspendCatching { repository.getSavedWatchProgress(targetId) }.getOrNull()
                 if (saved != null) {
                     _detailState.value = _detailState.value.copy(
                         savedPositionMs = saved.positionMs,
@@ -1040,14 +1145,17 @@ class QuernViewModel(
         }
     }
 
+    fun normalizeAddonManifestUrl(rawUrl: String): String =
+        repository.addonRepository.normalizeManifestUrl(rawUrl)
+
     fun installAddon(url: String, onDone: (Result<InstalledAddon>) -> Unit = {}) {
         viewModelScope.launch {
             val result = repository.addonRepository.installAddon(url)
             result.onSuccess {
-                _toastMessage.value = "Installed addon: ${it.manifest.name}"
+                _toastMessage.value = localizedMessage(R.string.toast_addon_installed, it.manifest.name)
                 refreshHome()
             }.onFailure {
-                _toastMessage.value = it.message ?: "Failed to install addon"
+                _toastMessage.value = it.message ?: localizedMessage(R.string.toast_addon_install_failed)
             }
             onDone(result)
         }
@@ -1076,8 +1184,24 @@ class QuernViewModel(
 
     fun removeAddon(manifestUrl: String) {
         viewModelScope.launch {
+            val removedAddonId = addons.value.firstOrNull { it.manifestUrl == manifestUrl }?.manifest?.id
             repository.addonRepository.removeAddon(manifestUrl)
             _addonHealthMap.value = _addonHealthMap.value - manifestUrl
+            if (!removedAddonId.isNullOrBlank()) {
+                val remainingIds = repository.addonRepository.getAllAddonIds()
+                if (removedAddonId !in remainingIds) {
+                    val prefix = "${removedAddonId}_"
+                    settingsStore.update { curr ->
+                        val nextHidden = curr.hiddenCatalogKeys.filterNotTo(LinkedHashSet()) { it.startsWith(prefix) }
+                        val nextOrder = curr.homeRowOrder.filterNot { it.startsWith(prefix) }
+                        if (nextHidden.size != curr.hiddenCatalogKeys.size || nextOrder.size != curr.homeRowOrder.size) {
+                            curr.copy(hiddenCatalogKeys = nextHidden, homeRowOrder = nextOrder)
+                        } else {
+                            curr
+                        }
+                    }
+                }
+            }
             refreshHome()
         }
     }
@@ -1117,7 +1241,7 @@ class QuernViewModel(
     ) {
         if (manual) _isRefreshingAddons.value = true
         try {
-            val res = runCatching {
+            val res = runSuspendCatching {
                 repository.addonRepository.refreshInstalledManifests(force = manual)
             }.getOrNull() ?: return
 
@@ -1128,25 +1252,31 @@ class QuernViewModel(
                 return
             }
 
-            // Keep hiddenCatalogKeys valid for catalogs that still exist; prune only keys whose
-            // addon was refreshed and no longer defines that catalog.
-            var prunedHidden = false
+            // Keep hiddenCatalogKeys and homeRowOrder valid for catalogs that still exist; prune
+            // only keys whose addon was refreshed and no longer defines that catalog.
+            var prunedCatalogPrefs = false
             if (res.refreshedAddonIds.isNotEmpty()) {
                 settingsStore.update { curr ->
-                    val filtered = curr.hiddenCatalogKeys.filterTo(LinkedHashSet()) { key ->
+                    val filteredHidden = curr.hiddenCatalogKeys.filterTo(LinkedHashSet()) { key ->
                         key in res.allValidCatalogKeys ||
                             res.refreshedAddonIds.none { id -> key.startsWith("${id}_") }
                     }
-                    if (filtered.size != curr.hiddenCatalogKeys.size) {
-                        prunedHidden = true
-                        curr.copy(hiddenCatalogKeys = filtered)
+                    val filteredOrder = curr.homeRowOrder.filter { key ->
+                        key.substringBefore("#") in res.allValidCatalogKeys ||
+                            res.refreshedAddonIds.none { id -> key.startsWith("${id}_") }
+                    }
+                    if (filteredHidden.size != curr.hiddenCatalogKeys.size ||
+                        filteredOrder.size != curr.homeRowOrder.size
+                    ) {
+                        prunedCatalogPrefs = true
+                        curr.copy(hiddenCatalogKeys = filteredHidden, homeRowOrder = filteredOrder)
                     } else {
                         curr
                     }
                 }
             }
 
-            if (manual || res.anyChanged || prunedHidden) {
+            if (manual || res.anyChanged || prunedCatalogPrefs) {
                 refreshHome()
             }
             if (manual && formatToast != null) {
@@ -1185,7 +1315,7 @@ class QuernViewModel(
     fun refreshCloudLibrary() {
         viewModelScope.launch {
             _isLoadingCloud.value = true
-            _cloudItems.value = runCatching { repository.debridManager.getAllCloudItems() }.getOrDefault(emptyList())
+            _cloudItems.value = runSuspendCatching { repository.debridManager.getAllCloudItems() }.getOrDefault(emptyList())
             _isLoadingCloud.value = false
         }
     }
@@ -1202,13 +1332,18 @@ class QuernViewModel(
     fun deleteMediaServer(id: String) {
         viewModelScope.launch {
             repository.serverManager.deleteServer(id)
+            val prefix = "server_${id}_"
+            settingsStore.update { curr ->
+                val nextOrder = curr.homeRowOrder.filterNot { it.startsWith(prefix) }
+                if (nextOrder.size != curr.homeRowOrder.size) curr.copy(homeRowOrder = nextOrder) else curr
+            }
             refreshHome()
         }
     }
 
     fun browseWebDav(serverId: String, pathUrl: String? = null) {
         viewModelScope.launch {
-            _webDavEntries.value = runCatching {
+            _webDavEntries.value = runSuspendCatching {
                 repository.serverManager.browseWebDav(serverId, pathUrl)
             }.getOrDefault(emptyList())
         }
@@ -1219,7 +1354,7 @@ class QuernViewModel(
             if (apiKey.isBlank()) {
                 repository.tmdbClient.saveConfig(TmdbConfig("", language))
                 _tmdbConfig.value = repository.tmdbClient.getConfig()
-                _toastMessage.value = "TMDB disconnected"
+                _toastMessage.value = localizedMessage(R.string.toast_tmdb_disconnected)
                 refreshHome()
                 return@launch
             }
@@ -1230,7 +1365,7 @@ class QuernViewModel(
                 _toastMessage.value = it
                 refreshHome()
             }.onFailure {
-                _toastMessage.value = it.message ?: "TMDB authentication failed"
+                _toastMessage.value = it.message ?: localizedMessage(R.string.toast_tmdb_auth_failed)
             }
         }
     }
@@ -1241,9 +1376,9 @@ class QuernViewModel(
             val result = repository.traktClient.requestDeviceCode(clientId)
             result.onSuccess { code ->
                 _traktDeviceCode.value = code
-                _toastMessage.value = "Go to ${code.verificationUrl} and enter code: ${code.userCode}"
+                _toastMessage.value = localizedMessage(R.string.toast_trakt_device_code, code.verificationUrl, code.userCode)
             }.onFailure {
-                _toastMessage.value = it.message ?: "Trakt device auth failed"
+                _toastMessage.value = it.message ?: localizedMessage(R.string.toast_trakt_auth_failed)
             }
         }
     }
@@ -1257,7 +1392,7 @@ class QuernViewModel(
                 _traktDeviceCode.value = null
                 _toastMessage.value = "Trakt connected as ${state.username ?: "User"}"
             }.onFailure {
-                _toastMessage.value = it.message ?: "Activation pending..."
+                _toastMessage.value = it.message ?: localizedMessage(R.string.toast_activation_pending)
             }
         }
     }
@@ -1266,7 +1401,7 @@ class QuernViewModel(
         repository.traktClient.disconnect()
         _traktState.value = repository.traktClient.getState()
         _traktDeviceCode.value = null
-        _toastMessage.value = "Trakt disconnected"
+        _toastMessage.value = localizedMessage(R.string.toast_trakt_disconnected)
     }
 
 
@@ -1275,25 +1410,25 @@ class QuernViewModel(
 
     fun syncFromStremio(email: String, password: String) {
         viewModelScope.launch {
-            _toastMessage.value = "Syncing from Stremio..."
+            _toastMessage.value = localizedMessage(R.string.toast_stremio_syncing)
             cloudSyncManager.syncFromStremio(email = email, password = password)
                 .onSuccess {
                     _toastMessage.value = it
                     refreshHome()
                 }
-                .onFailure { _toastMessage.value = it.message ?: "Stremio sync failed" }
+                .onFailure { _toastMessage.value = it.message ?: localizedMessage(R.string.toast_stremio_failed) }
         }
     }
 
-    fun importFromNuvio(rawData: String) {
+    fun importJsonBackup(rawData: String) {
         viewModelScope.launch {
-            _toastMessage.value = "Importing backup..."
-            cloudSyncManager.importFromNuvio(rawData)
+            _toastMessage.value = localizedMessage(R.string.toast_backup_importing)
+            cloudSyncManager.importJsonBackup(rawData)
                 .onSuccess {
                     _toastMessage.value = it
                     refreshHome()
                 }
-                .onFailure { _toastMessage.value = it.message ?: "Backup import failed" }
+                .onFailure { _toastMessage.value = it.message ?: localizedMessage(R.string.toast_backup_import_failed) }
         }
     }
 

@@ -1,5 +1,14 @@
 package com.quern.app.data.debrid
 
+import com.quern.app.data.arrOrNull
+import com.quern.app.data.asJsonObjectOrNull
+import com.quern.app.data.boolOrNull
+import com.quern.app.data.intOrNull
+import com.quern.app.data.longOrNull
+import com.quern.app.data.objOrNull
+import com.quern.app.data.runSuspendCatching
+import com.quern.app.data.strOrEmpty
+import com.quern.app.data.strOrNull
 import com.quern.app.domain.model.DebridAccountStatus
 import com.quern.app.domain.model.DebridCloudItem
 import com.quern.app.domain.model.DebridServiceType
@@ -8,13 +17,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -35,7 +37,7 @@ class TorBoxClient(
         if (apiKey.isBlank()) {
             return@withContext DebridAccountStatus(serviceType, isConnected = false)
         }
-        runCatching {
+        runSuspendCatching {
             val req = Request.Builder()
                 .url("$BASE_URL/user/me?settings=false")
                 .header("Authorization", "Bearer $apiKey")
@@ -49,22 +51,23 @@ class TorBoxClient(
                         error = "HTTP ${resp.code}: Invalid TorBox API key"
                     )
                 }
-                val root = json.parseToJsonElement(body).jsonObject
-                val success = root["success"]?.jsonPrimitive?.booleanOrNull == true
+                val root = json.parseToJsonElement(body).asJsonObjectOrNull()
+                    ?: return@withContext DebridAccountStatus(serviceType, isConnected = false, error = "Invalid response")
+                val success = root.boolOrNull("success") == true
                 if (!success) {
-                    val detail = root["detail"]?.jsonPrimitive?.contentOrNull ?: "Authentication failed"
+                    val detail = root.strOrNull("detail") ?: "Authentication failed"
                     return@withContext DebridAccountStatus(serviceType, isConnected = false, error = detail)
                 }
-                val data = root["data"]?.jsonObject
-                val email = data?.get("email")?.jsonPrimitive?.contentOrNull ?: "TorBox User"
-                val planCode = data?.get("plan")?.jsonPrimitive?.intOrNull ?: 0
+                val data = root.objOrNull("data")
+                val email = data?.strOrNull("email") ?: "TorBox User"
+                val planCode = data?.intOrNull("plan") ?: 0
                 val planName = when (planCode) {
                     1 -> "Essential"
                     2 -> "Pro"
                     3 -> "Standard"
                     else -> "Free / Active"
                 }
-                val expires = data?.get("premium_expires_at")?.jsonPrimitive?.contentOrNull
+                val expires = data?.strOrNull("premium_expires_at")
                 DebridAccountStatus(
                     type = serviceType,
                     isConnected = true,
@@ -81,7 +84,7 @@ class TorBoxClient(
     override suspend fun checkCachedHashes(apiKey: String, hashes: List<String>): Set<String> =
         withContext(Dispatchers.IO) {
             if (apiKey.isBlank() || hashes.isEmpty()) return@withContext emptySet()
-            runCatching {
+            runSuspendCatching {
                 val joined = hashes.take(40).joinToString(",")
                 val req = Request.Builder()
                     .url("$BASE_URL/torrents/checkcached?hash=$joined&format=list&list_files=false")
@@ -89,11 +92,12 @@ class TorBoxClient(
                     .build()
                 httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@withContext emptySet()
-                    val root = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                    val root = json.parseToJsonElement(resp.body?.string().orEmpty()).asJsonObjectOrNull()
+                        ?: return@withContext emptySet()
                     val data = root["data"]
                     when (data) {
                         is JsonArray -> data.mapNotNull {
-                            it.jsonObject["hash"]?.jsonPrimitive?.contentOrNull?.lowercase()
+                            it.asJsonObjectOrNull()?.strOrNull("hash")?.lowercase()
                         }.toSet()
                         is JsonObject -> data.keys.map { it.lowercase() }.toSet()
                         else -> emptySet()
@@ -108,7 +112,7 @@ class TorBoxClient(
         fileIdx: Int?
     ): String? = withContext(Dispatchers.IO) {
         if (apiKey.isBlank() || infoHash.isBlank()) return@withContext null
-        runCatching {
+        runSuspendCatching {
             val magnet = "magnet:?xt=urn:btih:$infoHash"
             val formBody = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
@@ -125,8 +129,8 @@ class TorBoxClient(
 
             val torrentId = httpClient.newCall(createReq).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext null
-                val root = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
-                root["data"]?.jsonObject?.get("torrent_id")?.jsonPrimitive?.intOrNull
+                val root = json.parseToJsonElement(resp.body?.string().orEmpty()).asJsonObjectOrNull()
+                root?.objOrNull("data")?.intOrNull("torrent_id")
             } ?: return@withContext null
 
             val listReq = Request.Builder()
@@ -136,24 +140,25 @@ class TorBoxClient(
 
             val chosenFileId = httpClient.newCall(listReq).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext null
-                val root = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                val root = json.parseToJsonElement(resp.body?.string().orEmpty()).asJsonObjectOrNull()
+                    ?: return@withContext null
                 val dataObj = when (val data = root["data"]) {
                     is JsonObject -> data
-                    is JsonArray -> data.firstOrNull()?.jsonObject
+                    is JsonArray -> data.firstOrNull()?.asJsonObjectOrNull()
                     else -> null
                 } ?: return@withContext null
 
-                val files = dataObj["files"]?.jsonArray.orEmpty().mapNotNull { it as? JsonObject }
+                val files = dataObj.arrOrNull("files").orEmpty().mapNotNull { it as? JsonObject }
                 if (files.isEmpty()) return@withContext null
 
                 val targetFile = if (fileIdx != null && fileIdx in files.indices) {
                     files[fileIdx]
                 } else {
-                    files.filter { isVideoName(it["name"]?.jsonPrimitive?.contentOrNull.orEmpty()) }
-                        .maxByOrNull { it["size"]?.jsonPrimitive?.longOrNull ?: 0L }
-                        ?: files.maxByOrNull { it["size"]?.jsonPrimitive?.longOrNull ?: 0L }
+                    files.filter { isVideoName(it.strOrEmpty("name")) }
+                        .maxByOrNull { it.longOrNull("size") ?: 0L }
+                        ?: files.maxByOrNull { it.longOrNull("size") ?: 0L }
                 }
-                targetFile?.get("id")?.jsonPrimitive?.intOrNull
+                targetFile?.intOrNull("id")
             } ?: return@withContext null
 
             requestDownloadLink(apiKey, torrentId.toString(), chosenFileId.toString())
@@ -162,7 +167,7 @@ class TorBoxClient(
 
     override suspend fun unrestrictLink(apiKey: String, link: String): String? = withContext(Dispatchers.IO) {
         if (apiKey.isBlank() || link.isBlank()) return@withContext null
-        runCatching {
+        runSuspendCatching {
             val formBody = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("link", link)
@@ -174,8 +179,8 @@ class TorBoxClient(
                 .build()
             val webId = httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext null
-                val root = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
-                root["data"]?.jsonObject?.get("webdownload_id")?.jsonPrimitive?.intOrNull
+                val root = json.parseToJsonElement(resp.body?.string().orEmpty()).asJsonObjectOrNull()
+                root?.objOrNull("data")?.intOrNull("webdownload_id")
             } ?: return@withContext null
 
             val dlReq = Request.Builder()
@@ -184,8 +189,8 @@ class TorBoxClient(
                 .build()
             httpClient.newCall(dlReq).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext null
-                val root = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
-                root["data"]?.jsonPrimitive?.contentOrNull
+                val root = json.parseToJsonElement(resp.body?.string().orEmpty()).asJsonObjectOrNull()
+                root?.strOrNull("data")
             }
         }.getOrNull()
     }
@@ -193,27 +198,27 @@ class TorBoxClient(
     override suspend fun getCloudLibrary(apiKey: String): List<DebridCloudItem> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext emptyList()
         val items = mutableListOf<DebridCloudItem>()
-        runCatching {
+        runSuspendCatching {
             val req = Request.Builder()
                 .url("$BASE_URL/torrents/mylist?bypass_cache=true")
                 .header("Authorization", "Bearer $apiKey")
                 .build()
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use
-                val root = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
-                val arr = root["data"] as? JsonArray ?: return@use
+                val root = json.parseToJsonElement(resp.body?.string().orEmpty()).asJsonObjectOrNull() ?: return@use
+                val arr = root.arrOrNull("data") ?: return@use
                 arr.forEach { elem ->
-                    val obj = elem.jsonObject
-                    val torrentId = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
-                    val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: "TorBox Item"
-                    val size = obj["size"]?.jsonPrimitive?.longOrNull
-                    val state = obj["download_state"]?.jsonPrimitive?.contentOrNull ?: "ready"
-                    val files = obj["files"] as? JsonArray
+                    val obj = elem.asJsonObjectOrNull() ?: return@forEach
+                    val torrentId = obj.strOrNull("id") ?: return@forEach
+                    val name = obj.strOrNull("name") ?: "TorBox Item"
+                    val size = obj.longOrNull("size")
+                    val state = obj.strOrNull("download_state") ?: "ready"
+                    val files = obj.arrOrNull("files")
                     val mainFile = files?.mapNotNull { it as? JsonObject }
-                        ?.filter { isVideoName(it["name"]?.jsonPrimitive?.contentOrNull.orEmpty()) }
-                        ?.maxByOrNull { it["size"]?.jsonPrimitive?.longOrNull ?: 0L }
-                        ?: files?.firstOrNull()?.jsonObject
-                    val fileId = mainFile?.get("id")?.jsonPrimitive?.contentOrNull
+                        ?.filter { isVideoName(it.strOrEmpty("name")) }
+                        ?.maxByOrNull { it.longOrNull("size") ?: 0L }
+                        ?: files?.firstOrNull()?.asJsonObjectOrNull()
+                    val fileId = mainFile?.strOrNull("id")
                     items += DebridCloudItem(
                         id = torrentId,
                         name = name,
@@ -236,15 +241,15 @@ class TorBoxClient(
 
     private suspend fun requestDownloadLink(apiKey: String, torrentId: String, fileId: String): String? =
         withContext(Dispatchers.IO) {
-            runCatching {
+            runSuspendCatching {
                 val dlReq = Request.Builder()
                     .url("$BASE_URL/torrents/requestdl?token=$apiKey&torrent_id=$torrentId&file_id=$fileId&zip_link=false")
                     .header("Authorization", "Bearer $apiKey")
                     .build()
                 httpClient.newCall(dlReq).execute().use { resp ->
                     if (!resp.isSuccessful) return@withContext null
-                    val root = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
-                    root["data"]?.jsonPrimitive?.contentOrNull
+                    val root = json.parseToJsonElement(resp.body?.string().orEmpty()).asJsonObjectOrNull()
+                    root?.strOrNull("data")
                 }
             }.getOrNull()
         }

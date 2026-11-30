@@ -1,13 +1,13 @@
 package com.quern.app.data.sync
 
 import android.net.Uri
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -20,11 +20,15 @@ import java.io.IOException
 import java.net.URLEncoder
 
 data class PendingDeviceLink(
-    val tvOrigin: String,
+    /** Non-null for same-Wi-Fi LAN NSD / manual IP fallback; null for v2 Supabase relay QRs. */
+    val tvOrigin: String? = null,
     val tvPublicKeyB64: String,
     val sessionId: String,
-    val deviceName: String
-)
+    val deviceName: String,
+    val protocolVersion: Int = 2
+) {
+    val isRelay: Boolean get() = tvOrigin.isNullOrBlank()
+}
 
 data class TvLinkInfo(
     val active: Boolean,
@@ -34,30 +38,58 @@ data class TvLinkInfo(
     val completed: Boolean
 )
 
+sealed interface RelayPollResult {
+    data object Pending : RelayPollResult
+    data class Approved(val envelopeJson: String) : RelayPollResult
+    data object Consumed : RelayPollResult
+    data object Expired : RelayPollResult
+    data object NetworkError : RelayPollResult
+}
+
+enum class RelayConsumedStatus {
+    PENDING,
+    CONSUMED,
+    EXPIRED,
+    NETWORK_ERROR
+}
+
 sealed interface DeviceLinkSubmitResult {
     data class Success(val email: String) : DeviceLinkSubmitResult
-    data class WrongCode(val attemptsLeft: Int, val locked: Boolean) : DeviceLinkSubmitResult
+    data class ApprovedWaitingTv(val email: String) : DeviceLinkSubmitResult
     data object Expired : DeviceLinkSubmitResult
     data object AlreadyUsed : DeviceLinkSubmitResult
-    data object Locked : DeviceLinkSubmitResult
     data object Inactive : DeviceLinkSubmitResult
+    data object NoInternet : DeviceLinkSubmitResult
     data class Failed(val detail: String) : DeviceLinkSubmitResult
 }
 
 /**
- * Phone-side client for approving a TV QR sign-in request over the local LAN.
- * Talks only to private LAN origins (validated by [DeviceLinkCrypto.isAllowedLanOrigin]) and
- * sends only ECDH + HKDF-SHA256 + AES-256-GCM sealed credential bundles.
+ * Device-linking client for both:
+ * 1) Protocol v2 Supabase relay (`public.quern_device_links`), which works over any network
+ *    including mobile data with one tap on the phone (no 6-digit code to type), and
+ * 2) Same-Wi-Fi LAN fallback (NSD `_quern-link._tcp` / manual IP) using the same v2 one-tap
+ *    ECDH + HKDF-SHA256 + AES-256-GCM protocol.
+ *
+ * Security hygiene: never logs tokens, keys, envelopes, or session ids (logs only high-level
+ * lifecycle transitions: created / approved / consumed / expired).
  */
 object DeviceLinkClient {
+    private const val TAG = "QuernDeviceLink"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val json = Json { ignoreUnknownKeys = true }
 
+    /** Builds the v2 QR URI shown on the signed-out TV (contains zero secrets). */
+    fun buildRelayQrUri(sessionId: String, tvPublicKeyB64: String, deviceName: String): String {
+        val cleanName = DeviceLinkCrypto.normalizeDeviceName(deviceName)
+        val encodedName = URLEncoder.encode(cleanName, "UTF-8").replace("+", "%20")
+        return "quern://link?v=2&s=$sessionId&pk=$tvPublicKeyB64&n=$encodedName"
+    }
+
     /**
-     * Parses either:
-     * - a `quern://link?host=...&pk=...&s=...&n=...` native deep link, OR
-     * - a `http://<lan-ip>:<port>/link#pk=...&s=...&n=...` URL encoded directly in the TV's QR.
-     * Returns null if invalid or non-LAN.
+     * Parses:
+     * - `quern://link?v=2&s=<sessionId>&pk=<tvPublicKey>&n=<tvName>` (v2 relay QR / deep link),
+     * - `quern://link?host=<lan-origin>&pk=<tvPublicKey>&s=<sessionId>&n=<tvName>` (LAN deep link), or
+     * - `http://<lan-ip>:<port>/link#pk=...&s=...&n=...` (LAN QR fallback).
      */
     fun parseDeepLink(uriString: String?): PendingDeviceLink? = parseQrOrLink(uriString)
 
@@ -67,52 +99,274 @@ object DeviceLinkClient {
         val uri = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return null
         val scheme = uri.scheme?.lowercase().orEmpty()
 
-        val host: String
+        val host: String?
         val pk: String
         val sessionId: String
         val deviceName: String
+        val version: Int
 
         when {
             scheme == "quern" && uri.host.equals("link", ignoreCase = true) -> {
-                host = uri.getQueryParameter("host")?.trim().orEmpty().trimEnd('/')
+                val rawHost = uri.getQueryParameter("host")?.trim().orEmpty().trimEnd('/')
+                val rawV = uri.getQueryParameter("v")?.trim()?.toIntOrNull()
                 pk = uri.getQueryParameter("pk")?.trim().orEmpty()
                 sessionId = uri.getQueryParameter("s")?.trim().orEmpty()
-                deviceName = uri.getQueryParameter("n")?.trim().orEmpty()
-                    .take(60)
-                    .ifBlank { "Quern TV" }
+                deviceName = DeviceLinkCrypto.normalizeDeviceName(uri.getQueryParameter("n"))
+
+                if (rawHost.isNotBlank()) {
+                    if (!DeviceLinkCrypto.isAllowedLanOrigin(rawHost)) return null
+                    host = rawHost
+                    version = rawV ?: 2
+                } else {
+                    if (rawV != 2) return null
+                    host = null
+                    version = 2
+                }
             }
             (scheme == "http" || scheme == "https") &&
                 uri.path.orEmpty().trimEnd('/').equals("/link", ignoreCase = true) &&
                 !uri.fragment.isNullOrBlank() -> {
                 val authority = uri.encodedAuthority?.takeIf { it.isNotBlank() } ?: return null
-                host = "$scheme://$authority"
+                val candidateHost = "$scheme://$authority"
+                if (!DeviceLinkCrypto.isAllowedLanOrigin(candidateHost)) return null
+                host = candidateHost
                 val fragUri = runCatching { Uri.parse("quern://frag?${uri.encodedFragment}") }.getOrNull()
                     ?: return null
                 pk = fragUri.getQueryParameter("pk")?.trim().orEmpty()
                 sessionId = fragUri.getQueryParameter("s")?.trim().orEmpty()
-                deviceName = fragUri.getQueryParameter("n")?.trim().orEmpty()
-                    .take(60)
-                    .ifBlank { "Quern TV" }
+                deviceName = DeviceLinkCrypto.normalizeDeviceName(fragUri.getQueryParameter("n"))
+                version = fragUri.getQueryParameter("v")?.trim()?.toIntOrNull() ?: 2
             }
             else -> return null
         }
 
-        if (!DeviceLinkCrypto.isAllowedLanOrigin(host)) return null
-        if (sessionId.length !in 12..64) return null
+        if (sessionId.length !in 16..64) return null
         if (runCatching { DeviceLinkCrypto.decodePublicKey(pk) }.isFailure) return null
 
         return PendingDeviceLink(
             tvOrigin = host,
             tvPublicKeyB64 = pk,
             sessionId = sessionId,
-            deviceName = deviceName
+            deviceName = deviceName,
+            protocolVersion = version
         )
     }
 
+    // ---- Supabase Relay (TV side, anon) ----
+
+    /** TV (signed out): inserts a 5-minute relay row into `public.quern_device_links`. */
+    suspend fun createRelaySession(
+        httpClient: OkHttpClient,
+        sessionId: String,
+        tvPublicKeyB64: String,
+        tvName: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val cleanName = DeviceLinkCrypto.normalizeDeviceName(tvName)
+        val body = buildJsonObject {
+            put("session_id", sessionId)
+            put("tv_public_key", tvPublicKeyB64)
+            put("tv_name", cleanName)
+        }.toString()
+
+        val req = Request.Builder()
+            .url("${QuernCloudConfig.SUPABASE_URL}/rest/v1/quern_device_links")
+            .header("apikey", QuernCloudConfig.PUBLISHABLE_KEY)
+            .header("Content-Type", "application/json")
+            .header("Prefer", "return=minimal")
+            .post(body.toRequestBody(JSON_MEDIA))
+            .build()
+
+        try {
+            httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    Log.i(TAG, "created")
+                    Result.success(Unit)
+                } else {
+                    Log.w(TAG, "create failed (HTTP ${resp.code})")
+                    Result.failure(IOException("HTTP ${resp.code}"))
+                }
+            }
+        } catch (e: IOException) {
+            Result.failure(e)
+        }
+    }
+
+    /** TV (signed out): polls `rpc/quern_link_poll` for an approved sealed envelope (single-use). */
+    suspend fun pollRelaySession(
+        httpClient: OkHttpClient,
+        sessionId: String
+    ): RelayPollResult = withContext(Dispatchers.IO) {
+        val body = buildJsonObject { put("p_session", sessionId) }.toString()
+        val req = Request.Builder()
+            .url("${QuernCloudConfig.SUPABASE_URL}/rest/v1/rpc/quern_link_poll")
+            .header("apikey", QuernCloudConfig.PUBLISHABLE_KEY)
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody(JSON_MEDIA))
+            .build()
+
+        try {
+            httpClient.newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) return@use RelayPollResult.NetworkError
+                val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+                    ?: return@use RelayPollResult.NetworkError
+                when (obj["status"]?.jsonPrimitive?.contentOrNull) {
+                    "pending" -> RelayPollResult.Pending
+                    "approved" -> {
+                        val env = obj["envelope"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        if (env.isNotBlank()) {
+                            Log.i(TAG, "consumed")
+                            RelayPollResult.Approved(env)
+                        } else {
+                            RelayPollResult.Expired
+                        }
+                    }
+                    "consumed" -> {
+                        Log.i(TAG, "consumed")
+                        RelayPollResult.Consumed
+                    }
+                    "expired" -> {
+                        Log.i(TAG, "expired")
+                        RelayPollResult.Expired
+                    }
+                    else -> RelayPollResult.NetworkError
+                }
+            }
+        } catch (_: IOException) {
+            RelayPollResult.NetworkError
+        }
+    }
+
+    /** TV (signed out): best-effort cleanup of an abandoned unapproved relay row by exact session id. */
+    suspend fun cancelRelaySession(httpClient: OkHttpClient, sessionId: String) {
+        if (sessionId.length !in 16..64) return
+        withContext(Dispatchers.IO) {
+            com.quern.app.data.runSuspendCatching {
+                val body = buildJsonObject { put("p_session", sessionId) }.toString()
+                val req = Request.Builder()
+                    .url("${QuernCloudConfig.SUPABASE_URL}/rest/v1/rpc/quern_link_cancel")
+                    .header("apikey", QuernCloudConfig.PUBLISHABLE_KEY)
+                    .header("Content-Type", "application/json")
+                    .post(body.toRequestBody(JSON_MEDIA))
+                    .build()
+                httpClient.newCall(req).execute().close()
+            }
+        }
+    }
+
+    // ---- Supabase Relay (Phone side, authenticated) ----
+
     /**
-     * Normalizes a user-entered TV address (`192.168.1.10`, `192.168.1.10:8787`, or
-     * `http://192.168.1.10:8787`) to `http://<host>:<port>` and enforces [DeviceLinkCrypto.isAllowedLanOrigin].
+     * Phone (signed in): seals [bundle] using v2 ECDH+HKDF+AES-GCM and calls `rpc/quern_link_approve`.
+     * Works on mobile data and Wi-Fi alike.
      */
+    suspend fun approveRelayLink(
+        quernAccount: QuernAccount,
+        request: PendingDeviceLink,
+        bundle: DeviceLinkCrypto.LinkCredentialBundle
+    ): DeviceLinkSubmitResult {
+        val envelopeJson = withContext(Dispatchers.Default) {
+            runCatching {
+                val sealed = DeviceLinkCrypto.sealForTvV2(
+                    tvPublicKeyB64 = request.tvPublicKeyB64,
+                    sessionId = request.sessionId,
+                    tvName = request.deviceName,
+                    bundle = bundle
+                )
+                DeviceLinkCrypto.encodeEnvelopeV2(sealed)
+            }.getOrNull()
+        } ?: return DeviceLinkSubmitResult.Failed("Encryption failed")
+
+        val bodyJson = buildJsonObject {
+            put("p_session", request.sessionId)
+            put("p_envelope", envelopeJson)
+        }.toString()
+
+        return try {
+            quernAccount.authorizedCall { token ->
+                Request.Builder()
+                    .url("${QuernCloudConfig.SUPABASE_URL}/rest/v1/rpc/quern_link_approve")
+                    .header("Authorization", "Bearer $token")
+                    .post(bodyJson.toRequestBody(JSON_MEDIA))
+                    .build()
+            }.use { resp ->
+                val text = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@use if (resp.code == 401) {
+                        DeviceLinkSubmitResult.Failed("auth_required")
+                    } else {
+                        DeviceLinkSubmitResult.Failed("HTTP ${resp.code}")
+                    }
+                }
+                val result = runCatching { json.parseToJsonElement(text).jsonPrimitive.contentOrNull }
+                    .getOrNull()
+                    ?: text.trim().trim('"')
+                when (result) {
+                    "approved" -> {
+                        Log.i(TAG, "approved")
+                        DeviceLinkSubmitResult.ApprovedWaitingTv(bundle.email)
+                    }
+                    "already_used" -> DeviceLinkSubmitResult.AlreadyUsed
+                    "expired", "not_found" -> {
+                        Log.i(TAG, "expired")
+                        DeviceLinkSubmitResult.Expired
+                    }
+                    "unauthorized" -> DeviceLinkSubmitResult.Failed("auth_required")
+                    else -> DeviceLinkSubmitResult.Failed(result.ifBlank { "approve_failed" })
+                }
+            }
+        } catch (e: AccountException) {
+            when (e.reason) {
+                AccountError.NETWORK -> DeviceLinkSubmitResult.NoInternet
+                AccountError.WRONG_CREDENTIALS -> DeviceLinkSubmitResult.Failed("auth_required")
+                else -> DeviceLinkSubmitResult.Failed(e.reason.name.lowercase())
+            }
+        } catch (_: IOException) {
+            DeviceLinkSubmitResult.NoInternet
+        }
+    }
+
+    /** Phone (signed in): polls `rpc/quern_link_status` until the TV consumes the approved row. */
+    suspend fun pollRelayConsumedStatus(
+        quernAccount: QuernAccount,
+        sessionId: String
+    ): RelayConsumedStatus {
+        val bodyJson = buildJsonObject { put("p_session", sessionId) }.toString()
+        return try {
+            quernAccount.authorizedCall { token ->
+                Request.Builder()
+                    .url("${QuernCloudConfig.SUPABASE_URL}/rest/v1/rpc/quern_link_status")
+                    .header("Authorization", "Bearer $token")
+                    .post(bodyJson.toRequestBody(JSON_MEDIA))
+                    .build()
+            }.use { resp ->
+                val text = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) return@use RelayConsumedStatus.NETWORK_ERROR
+                val status = runCatching { json.parseToJsonElement(text).jsonPrimitive.contentOrNull }
+                    .getOrNull()
+                    ?: text.trim().trim('"')
+                when (status) {
+                    "consumed" -> {
+                        Log.i(TAG, "consumed")
+                        RelayConsumedStatus.CONSUMED
+                    }
+                    "pending" -> RelayConsumedStatus.PENDING
+                    "expired", "not_found" -> {
+                        Log.i(TAG, "expired")
+                        RelayConsumedStatus.EXPIRED
+                    }
+                    else -> RelayConsumedStatus.NETWORK_ERROR
+                }
+            }
+        } catch (_: AccountException) {
+            RelayConsumedStatus.NETWORK_ERROR
+        } catch (_: IOException) {
+            RelayConsumedStatus.NETWORK_ERROR
+        }
+    }
+
+    // ---- Same-Wi-Fi LAN fallback (NSD / manual TV IP, v2 one-tap) ----
+
     fun normalizeManualTvOrigin(rawInput: String?): String? {
         val cleaned = rawInput?.trim().orEmpty()
         if (cleaned.isBlank()) return null
@@ -134,10 +388,6 @@ object DeviceLinkClient {
         return origin.takeIf { DeviceLinkCrypto.isAllowedLanOrigin(it) }
     }
 
-    /**
-     * Resolves a manual TV address (or pasted QR URL) into a [PendingDeviceLink] by querying
-     * `GET <origin>/api/link/discover` on the LAN. Fails if non-LAN, unreachable, or QR inactive.
-     */
     suspend fun resolveTvAddress(
         httpClient: OkHttpClient,
         rawInput: String
@@ -161,10 +411,10 @@ object DeviceLinkClient {
                 }
                 val pk = obj["pk"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                 val sessionId = obj["s"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                val deviceName = obj["deviceName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                    .take(60)
-                    .ifBlank { "Quern TV" }
-                if (sessionId.length !in 12..64 ||
+                val deviceName = DeviceLinkCrypto.normalizeDeviceName(
+                    obj["deviceName"]?.jsonPrimitive?.contentOrNull
+                )
+                if (sessionId.length !in 16..64 ||
                     runCatching { DeviceLinkCrypto.decodePublicKey(pk) }.isFailure
                 ) {
                     return@use Result.failure(IllegalStateException("invalid_manifest"))
@@ -174,7 +424,8 @@ object DeviceLinkClient {
                         tvOrigin = origin,
                         tvPublicKeyB64 = pk,
                         sessionId = sessionId,
-                        deviceName = deviceName
+                        deviceName = deviceName,
+                        protocolVersion = 2
                     )
                 )
             }
@@ -187,13 +438,14 @@ object DeviceLinkClient {
         httpClient: OkHttpClient,
         request: PendingDeviceLink
     ): TvLinkInfo? = withContext(Dispatchers.IO) {
-        if (!DeviceLinkCrypto.isAllowedLanOrigin(request.tvOrigin)) return@withContext null
+        val origin = request.tvOrigin?.takeIf { DeviceLinkCrypto.isAllowedLanOrigin(it) }
+            ?: return@withContext null
         val encodedSession = URLEncoder.encode(request.sessionId, "UTF-8")
         val req = Request.Builder()
-            .url("${request.tvOrigin}/api/link/info?s=$encodedSession")
+            .url("$origin/api/link/info?s=$encodedSession")
             .get()
             .build()
-        runCatching {
+        com.quern.app.data.runSuspendCatching {
             httpClient.newCall(req).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
                 val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
@@ -216,41 +468,30 @@ object DeviceLinkClient {
         }.getOrNull()
     }
 
-    suspend fun approveTvLink(
+    /** Phone (LAN fallback): seals v2 envelope (no code6) and POSTs directly to the TV on Wi-Fi. */
+    suspend fun approveLanLink(
         httpClient: OkHttpClient,
         request: PendingDeviceLink,
-        code6: String,
         bundle: DeviceLinkCrypto.LinkCredentialBundle
     ): DeviceLinkSubmitResult {
-        if (!DeviceLinkCrypto.isAllowedLanOrigin(request.tvOrigin)) {
-            return DeviceLinkSubmitResult.Failed("Untrusted host")
-        }
-        val cleanCode = DeviceLinkCrypto.normalizeCode6(code6)
-        if (cleanCode.length != 6) {
-            return DeviceLinkSubmitResult.WrongCode(attemptsLeft = 5, locked = false)
-        }
+        val origin = request.tvOrigin?.takeIf { DeviceLinkCrypto.isAllowedLanOrigin(it) }
+            ?: return DeviceLinkSubmitResult.Failed("Untrusted host")
 
-        val envelope = withContext(Dispatchers.Default) {
-            runCatching {
-                DeviceLinkCrypto.sealForTv(
+        val bodyJson = withContext(Dispatchers.Default) {
+            com.quern.app.data.runSuspendCatching {
+                val envelope = DeviceLinkCrypto.sealForTvV2(
                     tvPublicKeyB64 = request.tvPublicKeyB64,
                     sessionId = request.sessionId,
-                    code6 = cleanCode,
+                    tvName = request.deviceName,
                     bundle = bundle
                 )
+                DeviceLinkCrypto.encodeEnvelopeV2(envelope)
             }.getOrNull()
         } ?: return DeviceLinkSubmitResult.Failed("Encryption failed")
 
-        val bodyJson = buildJsonObject {
-            put("s", envelope.sessionId)
-            put("pk", envelope.phonePublicKeyB64)
-            put("iv", envelope.ivB64)
-            put("ct", envelope.cipherTextB64)
-        }.toString()
-
         return withContext(Dispatchers.IO) {
             val req = Request.Builder()
-                .url("${request.tvOrigin}/api/link/complete")
+                .url("$origin/api/link/complete")
                 .post(bodyJson.toRequestBody(JSON_MEDIA))
                 .build()
             try {
@@ -259,23 +500,20 @@ object DeviceLinkClient {
                     val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
                     val errorCode = obj?.get("error")?.jsonPrimitive?.contentOrNull.orEmpty()
                     when {
-                        resp.isSuccessful && obj?.get("ok")?.jsonPrimitive?.booleanOrNull == true ->
+                        resp.isSuccessful && obj?.get("ok")?.jsonPrimitive?.booleanOrNull == true -> {
+                            Log.i(TAG, "consumed")
                             DeviceLinkSubmitResult.Success(
                                 obj["email"]?.jsonPrimitive?.contentOrNull ?: bundle.email
                             )
-                        errorCode == "wrong_code" -> DeviceLinkSubmitResult.WrongCode(
-                            attemptsLeft = obj?.get("attemptsLeft")?.jsonPrimitive?.intOrNull ?: 0,
-                            locked = obj?.get("locked")?.jsonPrimitive?.booleanOrNull == true
-                        )
-                        errorCode == "locked" || resp.code == 423 -> DeviceLinkSubmitResult.Locked
+                        }
                         errorCode == "expired" || resp.code == 410 -> DeviceLinkSubmitResult.Expired
                         errorCode == "already_used" || resp.code == 409 -> DeviceLinkSubmitResult.AlreadyUsed
                         errorCode == "inactive" || errorCode == "invalid_session" -> DeviceLinkSubmitResult.Inactive
                         else -> DeviceLinkSubmitResult.Failed(errorCode.ifBlank { "HTTP ${resp.code}" })
                     }
                 }
-            } catch (e: IOException) {
-                DeviceLinkSubmitResult.Failed("network")
+            } catch (_: IOException) {
+                DeviceLinkSubmitResult.NoInternet
             }
         }
     }

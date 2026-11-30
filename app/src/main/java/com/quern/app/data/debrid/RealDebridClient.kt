@@ -1,5 +1,6 @@
 package com.quern.app.data.debrid
 
+import com.quern.app.data.runSuspendCatching
 import com.quern.app.domain.model.DebridAccountStatus
 import com.quern.app.domain.model.DebridCloudItem
 import com.quern.app.domain.model.DebridServiceType
@@ -26,7 +27,7 @@ class RealDebridClient(
 
     override suspend fun validateApiKey(apiKey: String): DebridAccountStatus = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext DebridAccountStatus(serviceType, false)
-        runCatching {
+        runSuspendCatching {
             val req = Request.Builder()
                 .url("$BASE_URL/user")
                 .header("Authorization", "Bearer $apiKey")
@@ -55,7 +56,7 @@ class RealDebridClient(
         fileIdx: Int?
     ): String? = withContext(Dispatchers.IO) {
         if (apiKey.isBlank() || infoHash.isBlank()) return@withContext null
-        runCatching {
+        runSuspendCatching {
             val addBody = FormBody.Builder()
                 .add("magnet", "magnet:?xt=urn:btih:$infoHash")
                 .build()
@@ -95,7 +96,7 @@ class RealDebridClient(
 
     override suspend fun unrestrictLink(apiKey: String, link: String): String? = withContext(Dispatchers.IO) {
         if (apiKey.isBlank() || link.isBlank()) return@withContext null
-        runCatching {
+        runSuspendCatching {
             val body = FormBody.Builder().add("link", link).build()
             val req = Request.Builder()
                 .url("$BASE_URL/unrestrict/link")
@@ -113,7 +114,7 @@ class RealDebridClient(
     override suspend fun getCloudLibrary(apiKey: String): List<DebridCloudItem> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext emptyList()
         val items = mutableListOf<DebridCloudItem>()
-        runCatching {
+        runSuspendCatching {
             val req = Request.Builder()
                 .url("$BASE_URL/downloads?limit=40")
                 .header("Authorization", "Bearer $apiKey")

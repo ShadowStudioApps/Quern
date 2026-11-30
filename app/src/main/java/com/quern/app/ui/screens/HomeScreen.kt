@@ -1,5 +1,6 @@
 package com.quern.app.ui.screens
 
+import com.quern.app.ui.components.compactTouchTarget
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -43,13 +45,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -76,14 +73,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.ContentScale
@@ -116,6 +110,9 @@ import com.quern.app.domain.model.MediaType
 import com.quern.app.domain.model.SourceOrigin
 import com.quern.app.domain.model.WatchProgress
 import java.util.Calendar
+import com.quern.app.ui.HOME_ROW_CONTINUE
+import com.quern.app.ui.HOME_ROW_HERO
+import com.quern.app.ui.ScreenMemory
 import com.quern.app.ui.components.AmbientBlurredBackdrop
 import com.quern.app.ui.components.HomeEdgeScrolling
 import com.quern.app.ui.components.LocalContentFocusMemory
@@ -128,12 +125,11 @@ import com.quern.app.ui.components.QuernHomeSpacing
 import com.quern.app.ui.components.WhatsNewDialog
 import com.quern.app.ui.components.buildAmbientBackdropRequest
 import com.quern.app.ui.components.buildHeroBackdropRequest
+import com.quern.app.ui.components.isTvHardware
 import com.quern.app.ui.components.parseAvailableUpdateNotes
 import com.quern.app.ui.components.tvClickable
 import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LocalQuernStrings
-import com.quern.app.ui.theme.LumaGlassBorder
-import com.quern.app.ui.theme.LumaGlassFillStrong
 import com.quern.app.ui.theme.LumaTextPrimary
 import com.quern.app.ui.theme.LumaTextSecondary
 import com.quern.app.ui.theme.frostedSheen
@@ -166,18 +162,21 @@ fun HomeScreen(
     updateBannerRelease: AvailableUpdate? = null,
     onOpenUpdate: () -> Unit = {},
     onDismissUpdate: () -> Unit = {},
-    hasCustomProfileBackground: Boolean = false
+    hasCustomProfileBackground: Boolean = false,
+    screenMemory: ScreenMemory? = null
 ) {
     val palette = LocalQuernPalette.current
     val context = LocalContext.current
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    var selectedCategory by remember { mutableStateOf("All") }
+    var localSelectedCategory by remember { mutableStateOf("All") }
+    val selectedCategory = screenMemory?.homeSelectedCategory ?: localSelectedCategory
     var heroResetSignal by remember { mutableIntStateOf(0) }
     // Focus changes land here first (no recomposition); debounced at 220ms into activeHeroState so
     // ONLY HomeAmbientBackdropLayer and HomeHeroSection recompose — never HomeScreen, LazyColumn, or rows.
-    val pendingHeroFocus = remember { MutableStateFlow<Pair<MediaItem, Int>?>(null) }
-    val activeHeroState = remember { MutableStateFlow<Pair<MediaItem, Int>?>(null) }
+    val pendingHeroFocus = screenMemory?.homePendingHeroFocus ?: remember { MutableStateFlow<Pair<MediaItem, Int>?>(null) }
+    val activeHeroState = screenMemory?.homeActiveHeroState ?: remember { MutableStateFlow<Pair<MediaItem, Int>?>(null) }
     val pendingPreloadItems = remember { MutableStateFlow<List<MediaItem>>(emptyList()) }
+    val heroPrimaryCtaFocus = remember { FocusRequester() }
     val onPosterFocused = remember(pendingHeroFocus) {
         { item: MediaItem, idx: Int -> pendingHeroFocus.value = item to idx }
     }
@@ -310,9 +309,13 @@ fun HomeScreen(
         }
     }
 
-    val onSelectCategory = remember(pendingHeroFocus) {
+    val onSelectCategory = remember(pendingHeroFocus, screenMemory) {
         { category: String ->
-            selectedCategory = category
+            if (screenMemory != null) {
+                screenMemory.homeSelectedCategory = category
+            } else {
+                localSelectedCategory = category
+            }
             pendingHeroFocus.value = null
             heroResetSignal += 1
         }
@@ -320,6 +323,7 @@ fun HomeScreen(
 
     // Single 220ms dwell debounce + gentle auto-cycle driving BOTH AmbientBlurredBackdrop and
     // HomeHeroSection via activeHeroState (StateFlow) with zero recomposition of HomeScreen or rows.
+    // Preserves the current hero/backdrop without replaying animation when returning from Detail/Player.
     LaunchedEffect(featuredSlides, heroResetSignal) {
         if (featuredSlides.isEmpty()) {
             activeHeroState.value = null
@@ -327,11 +331,18 @@ fun HomeScreen(
         }
         pendingHeroFocus.collectLatest { pending ->
             if (pending != null) {
-                delay(220L)
-                activeHeroState.value = pending
+                if (activeHeroState.value?.first?.id != pending.first.id) {
+                    delay(220L)
+                    activeHeroState.value = pending
+                }
             } else {
-                var slideIdx = 0
-                activeHeroState.value = featuredSlides[0] to 0
+                val existingIdx = activeHeroState.value?.let { cur ->
+                    featuredSlides.indexOfFirst { it.id == cur.first.id }
+                } ?: -1
+                var slideIdx = if (existingIdx >= 0) existingIdx else 0
+                if (existingIdx < 0) {
+                    activeHeroState.value = featuredSlides[slideIdx] to slideIdx
+                }
                 if (featuredSlides.size > 1) {
                     while (true) {
                         delay(7500L)
@@ -343,7 +354,7 @@ fun HomeScreen(
         }
     }
 
-    // Transparent root: SoftGlowBackground shows through whenever there is no ambient artwork.
+    // Transparent root: ProfileBackgroundLayer shows through whenever there is no ambient artwork.
     BoxWithConstraints(
         modifier = Modifier.fillMaxSize()
     ) {
@@ -426,7 +437,7 @@ fun HomeScreen(
             // 75% Hero scrolls naturally as the first item of the LazyColumn — Continue Watching peeks
             // at the bottom of the first screen, zero horizontal clip cut, zero Offscreen FBO overdraw,
             // and rows get the full screen height as you browse down.
-            val tvListState = rememberLazyListState()
+            val tvListState = screenMemory?.homeTvListState ?: rememberLazyListState()
             val heroItemIndex = if (updateBannerRelease != null) 1 else 0
             var bannerStride by remember(heroItemIndex) { mutableIntStateOf(0) }
             LaunchedEffect(tvListState, heroItemIndex) {
@@ -441,8 +452,63 @@ fun HomeScreen(
                     }
             }
             LaunchedEffect(hasContinueWatching) {
-                if (hasContinueWatching && tvListState.firstVisibleItemIndex <= 2) {
+                val prev = screenMemory?.homeWasContinueWatching
+                screenMemory?.homeWasContinueWatching = hasContinueWatching
+                if (prev == false && hasContinueWatching && screenMemory?.homePendingRestore == null && tvListState.firstVisibleItemIndex <= 2) {
                     tvListState.scrollToItem(0)
+                }
+            }
+            val pendingRestore = screenMemory?.homePendingRestore
+            val restoreNonce = screenMemory?.homeRestoreNonce ?: 0
+            LaunchedEffect(restoreNonce, pendingRestore, filteredRows.size, hasContinueWatching) {
+                val target = pendingRestore ?: return@LaunchedEffect
+                withFrameNanos { }
+                when (target.rowKey) {
+                    HOME_ROW_HERO -> {
+                        val visible = tvListState.layoutInfo.visibleItemsInfo.any { it.index == heroItemIndex }
+                        if (!visible) {
+                            tvListState.scrollToItem(heroItemIndex)
+                            withFrameNanos { }
+                        }
+                        runCatching { heroPrimaryCtaFocus.requestFocus() }
+                        screenMemory.clearHomeRestore()
+                    }
+                    HOME_ROW_CONTINUE -> {
+                        if (hasContinueWatching) {
+                            val cwVerticalIndex = heroItemIndex + 1
+                            val visible = tvListState.layoutInfo.visibleItemsInfo.any { it.index == cwVerticalIndex }
+                            if (!visible) {
+                                tvListState.scrollToItem(cwVerticalIndex)
+                            }
+                            // ContinueWatchingRow restores the exact card and calls clearHomeRestore().
+                        } else {
+                            if (hasAnyContentRow) {
+                                runCatching { firstRowFocusRequester.requestFocus() }
+                            } else {
+                                runCatching { heroPrimaryCtaFocus.requestFocus() }
+                            }
+                            screenMemory.clearHomeRestore()
+                        }
+                    }
+                    else -> {
+                        val rowIdx = filteredRows.indexOfFirst { it.id == target.rowKey }
+                        if (rowIdx >= 0) {
+                            val verticalIndex = heroItemIndex + 1 + (if (hasContinueWatching) 1 else 0) + rowIdx
+                            val visible = tvListState.layoutInfo.visibleItemsInfo.any { it.index == verticalIndex }
+                            if (!visible) {
+                                tvListState.scrollToItem(verticalIndex)
+                            }
+                            // LumaMediaCarouselRow restores the exact card and calls clearHomeRestore().
+                        } else {
+                            val fallbackOk = if (hasAnyContentRow) {
+                                runCatching { firstRowFocusRequester.requestFocus(); true }.getOrDefault(false)
+                            } else false
+                            if (!fallbackOk) {
+                                runCatching { heroPrimaryCtaFocus.requestFocus() }
+                            }
+                            screenMemory.clearHomeRestore()
+                        }
+                    }
                 }
             }
             val rowHeaderPx = with(LocalDensity.current) {
@@ -514,8 +580,14 @@ fun HomeScreen(
                             heroHeight = heroHeight,
                             heroAspectRatio = heroAspectRatio,
                             isTv = true,
-                            onSelect = onItemClick,
-                            onResumeDirect = onResumeDirect,
+                            onSelect = { item ->
+                                screenMemory?.recordHomeTarget(HOME_ROW_HERO, HOME_ROW_HERO, 0)
+                                onItemClick(item)
+                            },
+                            onResumeDirect = { progress ->
+                                screenMemory?.recordHomeTarget(HOME_ROW_HERO, HOME_ROW_HERO, 0)
+                                onResumeDirect(progress)
+                            },
                             continueWatchingByBaseId = continueWatchingByBaseId,
                             onResolveHeroMeta = onResolveHeroMeta,
                             onRefresh = onRefresh,
@@ -523,25 +595,39 @@ fun HomeScreen(
                             onCategorySelected = onSelectCategory,
                             activeServiceBadge = activeServiceBadge,
                             firstRowFocusRequester = if (hasAnyContentRow) firstRowFocusRequester else null,
-                            isFirstRowAttached = { attachedFirstRowTag == expectedFirstRowTag }
+                            isFirstRowAttached = { attachedFirstRowTag == expectedFirstRowTag },
+                            onHeroFocused = { screenMemory?.recordHomeTarget(HOME_ROW_HERO, HOME_ROW_HERO, 0) },
+                            primaryCtaFocus = heroPrimaryCtaFocus
                         )
                     }
 
                     if (hasContinueWatching) {
                         item(key = "continue_watching", contentType = "continue_watching") {
+                            val cwSaved = screenMemory?.getHomeRowScroll(HOME_ROW_CONTINUE) ?: (0 to 0)
+                            val cwRestore = pendingRestore?.takeIf { it.rowKey == HOME_ROW_CONTINUE }
                             ContinueWatchingRow(
                                 items = sortedContinueWatching,
                                 isTv = true,
                                 onClick = onContinueClick,
                                 onItemFocused = onContinueItemFocused,
                                 firstItemFocusRequester = firstRowFocusRequester,
-                                onFirstItemAttachedChanged = onCwFirstAttachedChanged
+                                onFirstItemAttachedChanged = onCwFirstAttachedChanged,
+                                initialScrollIndex = cwSaved.first,
+                                initialScrollOffset = cwSaved.second,
+                                onSaveScroll = { i, o -> screenMemory?.saveHomeRowScroll(HOME_ROW_CONTINUE, i, o) },
+                                onItemSelectedKey = { key, idx -> screenMemory?.recordHomeTarget(HOME_ROW_CONTINUE, key, idx) },
+                                restoreItemKey = cwRestore?.itemKey,
+                                restoreItemIndex = cwRestore?.itemIndex ?: 0,
+                                restoreNonce = restoreNonce,
+                                onRestoreConsumed = { screenMemory?.clearHomeRestore() }
                             )
                         }
                     }
 
                     items(filteredRows, key = { it.id }, contentType = { "carousel" }) { row ->
                         val attachFirstRow = !hasContinueWatching && row.id == filteredRows.firstOrNull()?.id
+                        val saved = screenMemory?.getHomeRowScroll(row.id) ?: (0 to 0)
+                        val rowRestore = pendingRestore?.takeIf { it.rowKey == row.id }
                         LumaMediaCarouselRow(
                             row = row,
                             isTv = true,
@@ -553,13 +639,65 @@ fun HomeScreen(
                             onItemFocused = onPosterFocused,
                             onPreloadNextItems = onPreloadNextItems,
                             firstItemFocusRequester = if (attachFirstRow) firstRowFocusRequester else null,
-                            onFirstItemAttachedChanged = if (attachFirstRow) onCatFirstAttachedChanged else null
+                            onFirstItemAttachedChanged = if (attachFirstRow) onCatFirstAttachedChanged else null,
+                            initialScrollIndex = saved.first,
+                            initialScrollOffset = saved.second,
+                            onSaveScroll = { i, o -> screenMemory?.saveHomeRowScroll(row.id, i, o) },
+                            onItemSelectedKey = { key, idx -> screenMemory?.recordHomeTarget(row.id, key, idx) },
+                            restoreItemKey = rowRestore?.itemKey,
+                            restoreItemIndex = rowRestore?.itemIndex ?: 0,
+                            restoreNonce = restoreNonce,
+                            onRestoreConsumed = { screenMemory?.clearHomeRestore() }
                         )
                     }
                 }
             }
         } else {
-            val phoneListState = rememberLazyListState()
+            val phoneListState = screenMemory?.homePhoneListState ?: rememberLazyListState()
+            val pendingRestore = screenMemory?.homePendingRestore
+            val restoreNonce = screenMemory?.homeRestoreNonce ?: 0
+            val heroItemIndex = if (updateBannerRelease != null) 1 else 0
+            LaunchedEffect(restoreNonce, pendingRestore, filteredRows.size, hasContinueWatching, isTv) {
+                val target = pendingRestore ?: return@LaunchedEffect
+                if (!isTv) {
+                    screenMemory.clearHomeRestore()
+                    return@LaunchedEffect
+                }
+                withFrameNanos { }
+                val hasHeader = (featuredSlides.isNotEmpty() && showHeroBanner) || rows.isEmpty()
+                val baseOffset = (if (updateBannerRelease != null) 1 else 0) + (if (hasHeader) 1 else 0)
+                when (target.rowKey) {
+                    HOME_ROW_HERO -> {
+                        if (featuredSlides.isNotEmpty() && showHeroBanner) {
+                            val visible = phoneListState.layoutInfo.visibleItemsInfo.any { it.index == heroItemIndex }
+                            if (!visible) {
+                                phoneListState.scrollToItem(heroItemIndex)
+                                withFrameNanos { }
+                            }
+                            runCatching { heroPrimaryCtaFocus.requestFocus() }
+                        }
+                        screenMemory.clearHomeRestore()
+                    }
+                    HOME_ROW_CONTINUE -> {
+                        if (hasContinueWatching) {
+                            val visible = phoneListState.layoutInfo.visibleItemsInfo.any { it.index == baseOffset }
+                            if (!visible) phoneListState.scrollToItem(baseOffset)
+                        } else {
+                            screenMemory.clearHomeRestore()
+                        }
+                    }
+                    else -> {
+                        val rowIdx = filteredRows.indexOfFirst { it.id == target.rowKey }
+                        if (rowIdx >= 0) {
+                            val verticalIndex = baseOffset + (if (hasContinueWatching) 1 else 0) + rowIdx
+                            val visible = phoneListState.layoutInfo.visibleItemsInfo.any { it.index == verticalIndex }
+                            if (!visible) phoneListState.scrollToItem(verticalIndex)
+                        } else {
+                            screenMemory.clearHomeRestore()
+                        }
+                    }
+                }
+            }
             val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             HomeEdgeScrolling(isTv, 0.dp, 44.dp) {
                 LazyColumn(
@@ -586,8 +724,14 @@ fun HomeScreen(
                                 heroHeight = heroHeight,
                                 heroAspectRatio = heroAspectRatio,
                                 isTv = isTv,
-                                onSelect = onItemClick,
-                                onResumeDirect = onResumeDirect,
+                                onSelect = { item ->
+                                    screenMemory?.recordHomeTarget(HOME_ROW_HERO, HOME_ROW_HERO, 0)
+                                    onItemClick(item)
+                                },
+                                onResumeDirect = { progress ->
+                                    screenMemory?.recordHomeTarget(HOME_ROW_HERO, HOME_ROW_HERO, 0)
+                                    onResumeDirect(progress)
+                                },
                                 continueWatchingByBaseId = continueWatchingByBaseId,
                                 onResolveHeroMeta = onResolveHeroMeta,
                                 onRefresh = onRefresh,
@@ -595,7 +739,9 @@ fun HomeScreen(
                                 onCategorySelected = onSelectCategory,
                                 activeServiceBadge = activeServiceBadge,
                                 firstRowFocusRequester = null,
-                                isFirstRowAttached = { false }
+                                isFirstRowAttached = { false },
+                                onHeroFocused = { screenMemory?.recordHomeTarget(HOME_ROW_HERO, HOME_ROW_HERO, 0) },
+                                primaryCtaFocus = heroPrimaryCtaFocus
                             )
                         }
                     } else if (rows.isEmpty()) {
@@ -611,16 +757,28 @@ fun HomeScreen(
 
                     if (hasContinueWatching) {
                         item(key = "continue_watching", contentType = "continue_watching") {
+                            val cwSaved = screenMemory?.getHomeRowScroll(HOME_ROW_CONTINUE) ?: (0 to 0)
+                            val cwRestore = pendingRestore?.takeIf { it.rowKey == HOME_ROW_CONTINUE }
                             ContinueWatchingRow(
                                 items = sortedContinueWatching,
                                 isTv = isTv,
                                 cardSize = cardSize,
-                                onClick = onContinueClick
+                                onClick = onContinueClick,
+                                initialScrollIndex = cwSaved.first,
+                                initialScrollOffset = cwSaved.second,
+                                onSaveScroll = { i, o -> screenMemory?.saveHomeRowScroll(HOME_ROW_CONTINUE, i, o) },
+                                onItemSelectedKey = { key, idx -> screenMemory?.recordHomeTarget(HOME_ROW_CONTINUE, key, idx) },
+                                restoreItemKey = cwRestore?.itemKey,
+                                restoreItemIndex = cwRestore?.itemIndex ?: 0,
+                                restoreNonce = restoreNonce,
+                                onRestoreConsumed = { screenMemory?.clearHomeRestore() }
                             )
                         }
                     }
 
                     items(filteredRows, key = { it.id }, contentType = { "carousel" }) { row ->
+                        val saved = screenMemory?.getHomeRowScroll(row.id) ?: (0 to 0)
+                        val rowRestore = pendingRestore?.takeIf { it.rowKey == row.id }
                         LumaMediaCarouselRow(
                             row = row,
                             isTv = isTv,
@@ -629,7 +787,15 @@ fun HomeScreen(
                             cardCorner = cardCorner,
                             showPosterLabels = showPosterLabels,
                             onItemClick = onItemClick,
-                            onItemFocused = if (isTv) onPosterFocused else null
+                            onItemFocused = if (isTv) onPosterFocused else null,
+                            initialScrollIndex = saved.first,
+                            initialScrollOffset = saved.second,
+                            onSaveScroll = { i, o -> screenMemory?.saveHomeRowScroll(row.id, i, o) },
+                            onItemSelectedKey = { key, idx -> screenMemory?.recordHomeTarget(row.id, key, idx) },
+                            restoreItemKey = rowRestore?.itemKey,
+                            restoreItemIndex = rowRestore?.itemIndex ?: 0,
+                            restoreNonce = restoreNonce,
+                            onRestoreConsumed = { screenMemory?.clearHomeRestore() }
                         )
                     }
                 }
@@ -874,6 +1040,7 @@ private fun HomeHeroSection(
     firstRowFocusRequester: FocusRequester?,
     isFirstRowAttached: () -> Boolean,
     onHeroFocused: (() -> Unit)? = null,
+    primaryCtaFocus: FocusRequester = remember { FocusRequester() },
     modifier: Modifier = Modifier
 ) {
     val activePair by activeHeroState.collectAsState()
@@ -916,6 +1083,7 @@ private fun HomeHeroSection(
         activeProgress = matchedProgress,
         onResumeDirect = onResumeDirect,
         onHeroFocused = onHeroFocused,
+        primaryCtaFocus = primaryCtaFocus,
         modifier = modifier
     )
 }
@@ -938,13 +1106,21 @@ private fun ContinueWatchingRow(
     onClick: (WatchProgress) -> Unit,
     onItemFocused: ((WatchProgress, Int) -> Unit)? = null,
     firstItemFocusRequester: FocusRequester? = null,
-    onFirstItemAttachedChanged: ((Boolean) -> Unit)? = null
+    onFirstItemAttachedChanged: ((Boolean) -> Unit)? = null,
+    initialScrollIndex: Int = 0,
+    initialScrollOffset: Int = 0,
+    onSaveScroll: ((Int, Int) -> Unit)? = null,
+    onItemSelectedKey: ((String, Int) -> Unit)? = null,
+    restoreItemKey: String? = null,
+    restoreItemIndex: Int = 0,
+    restoreNonce: Int = 0,
+    onRestoreConsumed: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val palette = LocalQuernPalette.current
     val strings = LocalQuernStrings.current
-    val isAr = strings.watchNow == "شاهد الآن"
+    val isAr = LocalLayoutDirection.current == LayoutDirection.Rtl
     val nextUpLabel = if (isAr) "التالي" else "Next up"
     val railInset = if (isTv) LocalTvRailInset.current else 0.dp
     val startPad = QuernHomeSpacing.contentStartPadding(isTv, railInset)
@@ -985,8 +1161,41 @@ private fun ContinueWatchingRow(
         }
 
         val cardGap = QuernHomeSpacing.cardHorizontalGap(LocalQuernLayout.current)
+        val cwListState = remember {
+            LazyListState(
+                firstVisibleItemIndex = initialScrollIndex.coerceAtLeast(0),
+                firstVisibleItemScrollOffset = initialScrollOffset.coerceAtLeast(0)
+            )
+        }
+        DisposableEffect(cwListState) {
+            onDispose {
+                onSaveScroll?.invoke(cwListState.firstVisibleItemIndex, cwListState.firstVisibleItemScrollOffset)
+            }
+        }
+        val resolvedRestoreIndex = if (restoreItemKey != null && items.isNotEmpty()) {
+            val exact = items.indexOfFirst { it.contentId == restoreItemKey }
+            if (exact >= 0) exact else restoreItemIndex.coerceIn(0, items.lastIndex)
+        } else -1
+        val restoreRequester = remember { FocusRequester() }
+        LaunchedEffect(restoreNonce, resolvedRestoreIndex, restoreItemKey) {
+            if (isTv && restoreItemKey != null && resolvedRestoreIndex >= 0) {
+                withFrameNanos { }
+                val alreadyVisible = cwListState.layoutInfo.visibleItemsInfo.any { it.index == resolvedRestoreIndex }
+                if (!alreadyVisible) {
+                    cwListState.scrollToItem(resolvedRestoreIndex)
+                    withFrameNanos { }
+                }
+                val ok = runCatching { restoreRequester.requestFocus(); true }.getOrDefault(false)
+                if (!ok) {
+                    withFrameNanos { }
+                    runCatching { restoreRequester.requestFocus() }
+                }
+                onRestoreConsumed?.invoke()
+            }
+        }
         HomeEdgeScrolling(isTv, startPad + cardGap, endPad + cardGap, horizontal = true) {
             LazyRow(
+                state = cwListState,
                 contentPadding = PaddingValues(
                     start = startPad,
                     end = endPad,
@@ -997,6 +1206,7 @@ private fun ContinueWatchingRow(
             ) {
                 itemsIndexed(items, key = { _, it -> it.contentId }, contentType = { _, _ -> "cw_card" }) { index, progress ->
                     val isFirst = index == 0
+                    val isRestoreTarget = index == resolvedRestoreIndex
                     if (isFirst && firstItemFocusRequester != null && onFirstItemAttachedChanged != null) {
                         DisposableEffect(progress.contentId) {
                             onDispose { onFirstItemAttachedChanged(false) }
@@ -1031,6 +1241,7 @@ private fun ContinueWatchingRow(
                                         }
                                 } else Modifier
                             )
+                            .then(if (isRestoreTarget) Modifier.focusRequester(restoreRequester) else Modifier)
                             .width(cwWidth)
                             .aspectRatio(16f / 9f)
                             .zIndex(if (focused) 10f else 0f)
@@ -1064,8 +1275,16 @@ private fun ContinueWatchingRow(
                             }
                             .tvClickable(
                                 onFocusChangedState = { focused = it },
-                                onFocused = { onItemFocused?.invoke(progress, index) },
-                                onClick = { onClick(progress) }
+                                onFocused = {
+                                    onSaveScroll?.invoke(cwListState.firstVisibleItemIndex, cwListState.firstVisibleItemScrollOffset)
+                                    onItemSelectedKey?.invoke(progress.contentId, index)
+                                    onItemFocused?.invoke(progress, index)
+                                },
+                                onClick = {
+                                    onSaveScroll?.invoke(cwListState.firstVisibleItemIndex, cwListState.firstVisibleItemScrollOffset)
+                                    onItemSelectedKey?.invoke(progress.contentId, index)
+                                    onClick(progress)
+                                }
                             )
                     ) {
                         if (imgReq != null) {
@@ -1273,6 +1492,7 @@ private fun EmptyHomeActions(
     onRefresh: () -> Unit
 ) {
     val palette = LocalQuernPalette.current
+    val isTvDevice = isTvHardware(LocalContext.current)
     var addBtnFocused by remember { mutableStateOf(false) }
     var settingsBtnFocused by remember { mutableStateOf(false) }
     var refreshFocused by remember { mutableStateOf(false) }
@@ -1301,7 +1521,7 @@ private fun EmptyHomeActions(
                     fontWeight = FontWeight.Black
                 )
                 Text(
-                    text = qString(R.string.first_run_subtitle),
+                    text = qString(if (isTvDevice) R.string.first_run_subtitle else R.string.first_run_subtitle_phone),
                     color = LumaTextSecondary,
                     fontSize = if (isTv) 14.sp else 13.sp,
                     lineHeight = 20.sp
@@ -1337,7 +1557,7 @@ private fun EmptyHomeActions(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = qString(R.string.first_run_add_addon),
+                                text = qString(if (isTvDevice) R.string.first_run_add_addon else R.string.first_run_add_addon_phone),
                                 color = if (addBtnFocused) Color.Black else palette.onAccent,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold
@@ -1371,7 +1591,7 @@ private fun EmptyHomeActions(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = qString(R.string.first_run_open_settings),
+                                text = qString(R.string.first_run_open_services),
                                 color = if (settingsBtnFocused) palette.onAccent else LumaTextPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -1381,7 +1601,7 @@ private fun EmptyHomeActions(
 
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .then(compactTouchTarget()).size(40.dp)
                             .clip(CircleShape)
                             .background(if (refreshFocused) palette.accent else palette.surfaceElevated)
                             .border(
@@ -1397,7 +1617,7 @@ private fun EmptyHomeActions(
                     ) {
                         Icon(
                             Icons.Default.Refresh,
-                            contentDescription = "Refresh",
+                            contentDescription = qString(R.string.a11y_refresh),
                             tint = if (refreshFocused) palette.onAccent else Color.White,
                             modifier = Modifier.size(18.dp)
                         )
@@ -1442,7 +1662,7 @@ internal fun HomeEmptyTvQr(
             if (signedIn) {
                 addonQr()
                 SelectablePillOption(
-                    label = qString(R.string.first_run_open_settings),
+                    label = qString(R.string.first_run_manage_addons),
                     selected = false,
                     modifier = Modifier.focusRequester(entryRequester),
                     onClick = onOpenAddons
@@ -1461,6 +1681,6 @@ internal fun HomeEmptyTvQr(
     }
     LaunchedEffect(entryRequester) {
         withFrameNanos { }
-        entryRequester.requestFocus()
+        runCatching { entryRequester.requestFocus() }
     }
 }

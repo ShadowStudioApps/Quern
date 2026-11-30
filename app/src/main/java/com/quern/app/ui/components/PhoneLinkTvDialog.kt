@@ -22,7 +22,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Button
@@ -62,6 +62,7 @@ import com.quern.app.data.sync.DeviceLinkClient
 import com.quern.app.data.sync.DeviceLinkSubmitResult
 import com.quern.app.data.sync.PendingDeviceLink
 import com.quern.app.data.sync.QuernAccountState
+import com.quern.app.data.sync.RelayConsumedStatus
 import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LumaRed
 import com.quern.app.ui.theme.LumaTextPrimary
@@ -77,14 +78,15 @@ import okhttp3.OkHttpClient
  * 2. Offers an in-app CameraX + ZXing "Scan QR" option on devices with a camera (`FEATURE_CAMERA_ANY`),
  *    asking for `CAMERA` permission only when tapped and keeping discovery + manual entry working if denied.
  * 3. After ~8 s without finding a TV (or on tap), shows help text and a manual `http://<ip>:8787` field.
- * 4. Hands off any selected/scanned/resolved TV to [DeviceLinkApproveDialog] (6-digit code + sealed ECDH envelope).
+ * 4. Hands off any selected/scanned/resolved TV to [DeviceLinkApproveDialog] (one-tap sealed v2 ECDH envelope).
  */
 @Composable
 fun PhoneLinkTvDialog(
     accountState: QuernAccountState,
     canApprove: Boolean,
     httpClient: OkHttpClient,
-    onApprove: suspend (PendingDeviceLink, String) -> DeviceLinkSubmitResult,
+    onApprove: suspend (PendingDeviceLink) -> DeviceLinkSubmitResult,
+    onPollConsumed: suspend (String) -> RelayConsumedStatus,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -120,7 +122,7 @@ fun PhoneLinkTvDialog(
         }
     }
 
-    // Delegate straight to the 6-digit code confirmation dialog once a TV is chosen/scanned/resolved.
+    // Delegate straight to the one-tap confirmation sheet once a TV is chosen/scanned/resolved.
     selectedTv?.let { target ->
         DeviceLinkApproveDialog(
             request = target,
@@ -128,6 +130,7 @@ fun PhoneLinkTvDialog(
             canApprove = canApprove,
             httpClient = httpClient,
             onApprove = onApprove,
+            onPollConsumed = onPollConsumed,
             onOpenAccountSettings = onDismiss,
             onDismiss = onDismiss
         )
@@ -331,7 +334,7 @@ fun PhoneLinkTvDialog(
                                                     fontWeight = FontWeight.Bold
                                                 )
                                                 Text(
-                                                    text = tv.tvOrigin,
+                                                    text = tv.tvOrigin.orEmpty(),
                                                     color = LumaTextSecondary,
                                                     fontSize = 11.5.sp,
                                                     fontFamily = FontFamily.Monospace
@@ -339,7 +342,7 @@ fun PhoneLinkTvDialog(
                                             }
                                         }
                                         Icon(
-                                            imageVector = Icons.Default.ChevronRight,
+                                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                             contentDescription = null,
                                             tint = LumaTextSecondary,
                                             modifier = Modifier.size(20.dp)

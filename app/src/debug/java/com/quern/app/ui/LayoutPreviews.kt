@@ -25,8 +25,8 @@ import com.quern.app.domain.model.UserProfile
 import com.quern.app.domain.model.WatchProgress
 import com.quern.app.data.sync.QuernAccountState
 import com.quern.app.ui.components.LocalQuernLayout
+import com.quern.app.ui.components.ProfileBackgroundLayer
 import com.quern.app.ui.components.QuernLayoutClass
-import com.quern.app.ui.components.SoftGlowBackground
 import com.quern.app.ui.screens.AccountUi
 import com.quern.app.ui.screens.DetailScreen
 import com.quern.app.ui.screens.HomeScreen
@@ -105,10 +105,9 @@ private fun PreviewShell(
         QuernTheme(themePreset = AppThemePreset.GLOSSY_BLACK, language = AppLanguage.ENGLISH) {
             val palette = LocalQuernPalette.current
             Box(Modifier.fillMaxSize()) {
-                SoftGlowBackground(
-                    baseColor = palette.background,
-                    glowColors = listOf(Color(0xFF1F2B3D), Color(0xFF2B384C), Color(0xFF141C28), Color(0xFF222D3F)),
-                    intensity = 0.78f
+                ProfileBackgroundLayer(
+                    profile = UserProfile("preview", "User", 0xFF345372),
+                    palette = palette
                 )
                 content()
                 if (showDock) {

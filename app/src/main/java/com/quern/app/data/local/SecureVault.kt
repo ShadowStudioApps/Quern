@@ -78,7 +78,7 @@ class SecureVault(context: Context) {
         val secretKey = getOrCreateKey()
         val encrypted = secretKey?.let { encrypt(value, it) }
         if (encrypted == null) {
-            Log.e(TAG, "Keystore encryption failed for key=$key; refusing to persist plaintext")
+            Log.e(TAG, "Keystore encryption failed; refusing to persist plaintext")
             return
         }
         valueCache[key] = value
@@ -103,6 +103,12 @@ class SecureVault(context: Context) {
         }
         if (!raw.startsWith("ENC:")) {
             valueCache[key] = raw
+            // Opportunistically encrypt unrecognized legacy plaintext entries once Keystore is ready
+            getOrCreateKey()?.let { sk ->
+                encrypt(raw, sk)?.let { enc ->
+                    prefs.edit().putString(key, enc).apply()
+                }
+            }
             return raw
         }
 

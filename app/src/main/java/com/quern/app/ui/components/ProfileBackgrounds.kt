@@ -11,39 +11,24 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,8 +52,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -82,8 +65,6 @@ import coil.transform.Transformation
 import com.quern.app.R
 import com.quern.app.domain.model.UserProfile
 import com.quern.app.ui.theme.LocalQuernPalette
-import com.quern.app.ui.theme.LumaGreen
-import com.quern.app.ui.theme.LumaTextPrimary
 import com.quern.app.ui.theme.LumaTextSecondary
 import com.quern.app.ui.theme.QuernPalette
 import com.quern.app.ui.theme.qString
@@ -844,67 +825,27 @@ fun ProfileBackgroundPicker(
                     }
 
                     if (chosen) {
-                        Box(
+                        SelectedCheckBadge(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(7.dp)
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .background(LumaGreen)
-                                .border(1.5.dp, Color.Black, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = null,
-                                tint = Color.Black,
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
+                                .padding(7.dp),
+                            badgeSize = 22.dp
+                        )
                     }
                 }
             }
         }
 
-        CustomBackgroundUrlCard(
-            preset = profileBackgroundFor(activeKey),
+        val activePreset = profileBackgroundFor(activeKey)
+        CustomHttpsImageUrlCard(
+            titleRes = R.string.profile_bg_custom_url_title,
+            placeholderRes = R.string.profile_bg_custom_url_placeholder,
             currentUrl = validCustomUrl,
             isTv = isTv,
             isCompact = isCompact,
-            onApplyUrl = onApplyCustomUrl
-        )
-    }
-}
-
-@Composable
-private fun CustomBackgroundUrlCard(
-    preset: ProfileBackgroundPreset,
-    currentUrl: String?,
-    isTv: Boolean,
-    isCompact: Boolean,
-    onApplyUrl: (String?) -> Unit
-) {
-    val palette = LocalQuernPalette.current
-    var draft by remember(currentUrl) { mutableStateOf(currentUrl.orEmpty()) }
-    var showError by remember { mutableStateOf(false) }
-    var showTvDialog by remember { mutableStateOf(false) }
-
-    Surface(
-        color = palette.surface,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, palette.border),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(12.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                if (currentUrl != null) {
+            onApplyUrl = onApplyCustomUrl,
+            leadingPreview = {
+                if (validCustomUrl != null) {
                     Box(
                         modifier = Modifier
                             .size(width = 58.dp, height = 36.dp)
@@ -912,8 +853,8 @@ private fun CustomBackgroundUrlCard(
                             .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
                     ) {
                         ProfileBackgroundSurface(
-                            preset = preset,
-                            customUrl = currentUrl,
+                            preset = activePreset,
+                            customUrl = validCustomUrl,
                             palette = palette,
                             isTile = true,
                             modifier = Modifier.fillMaxSize()
@@ -927,295 +868,7 @@ private fun CustomBackgroundUrlCard(
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = qString(R.string.profile_bg_custom_url_title),
-                        color = LumaTextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = qString(R.string.profile_avatar_custom_url_privacy),
-                        color = LumaTextSecondary,
-                        fontSize = 11.sp
-                    )
-                }
-            }
-
-            if (isTv) {
-                // On TV hardware, keyboard opens ONLY when user presses OK on this row.
-                var rowFocused by remember { mutableStateOf(false) }
-                Surface(
-                    color = if (rowFocused) palette.accent.copy(alpha = 0.28f) else palette.glassElevated,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(
-                        width = if (rowFocused) 2.dp else 1.dp,
-                        color = if (rowFocused) palette.focusRing else palette.border
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .tvClickable(
-                            onFocusChangedState = { rowFocused = it },
-                            onClick = {
-                                draft = currentUrl.orEmpty()
-                                showError = false
-                                showTvDialog = true
-                            }
-                        )
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                    ) {
-                        Text(
-                            text = currentUrl ?: qString(R.string.profile_avatar_custom_url_tv_hint),
-                            color = if (currentUrl != null) LumaTextPrimary else LumaTextSecondary,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (currentUrl != null) {
-                            Spacer(Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clip(CircleShape)
-                                    .background(LumaGreen)
-                                    .border(1.5.dp, Color.Black, CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = null,
-                                    tint = Color.Black,
-                                    modifier = Modifier.size(11.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-                if (currentUrl != null) {
-                    BgActionPill(
-                        label = qString(R.string.profile_avatar_custom_url_clear),
-                        selected = false,
-                        isCompact = isCompact,
-                        onClick = {
-                            draft = ""
-                            showError = false
-                            onApplyUrl(null)
-                        }
-                    )
-                }
-            } else {
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = {
-                        draft = it
-                        showError = false
-                    },
-                    placeholder = {
-                        Text(
-                            text = qString(R.string.profile_bg_custom_url_placeholder),
-                            color = LumaTextSecondary,
-                            fontSize = 12.sp
-                        )
-                    },
-                    singleLine = true,
-                    isError = showError,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Uri,
-                        imeAction = ImeAction.Done
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onDone = {
-                            val normalized = normalizeCustomAvatarUrl(draft)
-                            if (draft.isBlank()) {
-                                showError = false
-                                onApplyUrl(null)
-                            } else if (normalized != null) {
-                                showError = false
-                                onApplyUrl(normalized)
-                            } else {
-                                showError = true
-                            }
-                        }
-                    ),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = palette.focusRing,
-                        unfocusedBorderColor = palette.border,
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (showError) {
-                    Text(
-                        text = qString(R.string.profile_avatar_custom_url_invalid),
-                        color = Color(0xFFF87171),
-                        fontSize = 11.sp
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BgActionPill(
-                        label = qString(R.string.profile_avatar_custom_url_apply),
-                        selected = true,
-                        isCompact = isCompact,
-                        onClick = {
-                            val normalized = normalizeCustomAvatarUrl(draft)
-                            if (normalized != null) {
-                                showError = false
-                                onApplyUrl(normalized)
-                            } else {
-                                showError = true
-                            }
-                        }
-                    )
-                    if (currentUrl != null || draft.isNotBlank()) {
-                        BgActionPill(
-                            label = qString(R.string.profile_avatar_custom_url_clear),
-                            selected = false,
-                            isCompact = isCompact,
-                            onClick = {
-                                draft = ""
-                                showError = false
-                                onApplyUrl(null)
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    if (showTvDialog) {
-        AlertDialog(
-            onDismissRequest = { showTvDialog = false },
-            containerColor = palette.surfaceElevated,
-            title = {
-                Text(
-                    text = qString(R.string.profile_bg_custom_url_title),
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = draft,
-                        onValueChange = {
-                            draft = it
-                            showError = false
-                        },
-                        placeholder = {
-                            Text(
-                                text = qString(R.string.profile_bg_custom_url_placeholder),
-                                color = LumaTextSecondary,
-                                fontSize = 12.sp
-                            )
-                        },
-                        singleLine = true,
-                        isError = showError,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Uri,
-                            imeAction = ImeAction.Done
-                        ),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = palette.focusRing,
-                            unfocusedBorderColor = palette.border,
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (showError) {
-                        Text(
-                            text = qString(R.string.profile_avatar_custom_url_invalid),
-                            color = Color(0xFFF87171),
-                            fontSize = 11.sp
-                        )
-                    }
-                    Text(
-                        text = qString(R.string.profile_avatar_custom_url_privacy),
-                        color = LumaTextSecondary,
-                        fontSize = 11.sp
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (draft.isBlank()) {
-                            showError = false
-                            showTvDialog = false
-                            onApplyUrl(null)
-                        } else {
-                            val normalized = normalizeCustomAvatarUrl(draft)
-                            if (normalized != null) {
-                                showError = false
-                                showTvDialog = false
-                                onApplyUrl(normalized)
-                            } else {
-                                showError = true
-                            }
-                        }
-                    }
-                ) {
-                    Text(qString(R.string.profile_avatar_custom_url_apply), color = Color.White)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTvDialog = false }) {
-                    Text(qString(R.string.common_cancel), color = LumaTextSecondary)
-                }
             }
         )
-    }
-}
-
-@Composable
-private fun BgActionPill(
-    label: String,
-    selected: Boolean,
-    isCompact: Boolean,
-    onClick: () -> Unit
-) {
-    val palette = LocalQuernPalette.current
-    var focused by remember { mutableStateOf(false) }
-    val bg = when {
-        focused -> palette.accent
-        selected -> palette.accent.copy(alpha = 0.78f)
-        else -> palette.glassElevated
-    }
-    val fg = if (focused || selected) palette.onAccent else LumaTextPrimary
-    Surface(
-        color = bg,
-        shape = RoundedCornerShape(999.dp),
-        border = if (focused) BorderStroke(2.dp, palette.focusRing) else null,
-        modifier = Modifier
-            .then(if (isCompact) Modifier.heightIn(min = 48.dp) else Modifier)
-            .clip(RoundedCornerShape(999.dp))
-            .tvClickable(
-                onFocusChangedState = { focused = it },
-                onClick = onClick
-            )
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(
-                horizontal = 14.dp,
-                vertical = if (isCompact) 11.dp else 7.dp
-            )
-        ) {
-            Text(
-                text = label,
-                color = fg,
-                fontSize = 12.sp,
-                fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1
-            )
-        }
     }
 }

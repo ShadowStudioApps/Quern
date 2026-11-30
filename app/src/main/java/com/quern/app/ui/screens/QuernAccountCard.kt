@@ -25,7 +25,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.quern.app.ui.components.QuernFocusTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -38,9 +38,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -50,13 +51,19 @@ import com.quern.app.data.companion.DeviceLinkSessionState
 import com.quern.app.data.sync.AccountCrypto
 import com.quern.app.data.sync.AccountError
 import com.quern.app.data.sync.AccountUiMessage
-import com.quern.app.data.sync.DeviceLinkCrypto
 import com.quern.app.data.sync.DeviceLinkSubmitResult
 import com.quern.app.data.sync.PendingDeviceLink
 import com.quern.app.data.sync.QuernAccountState
+import com.quern.app.data.sync.RelayConsumedStatus
 import com.quern.app.data.sync.SyncStatus
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.quern.app.ui.DialogFocusReturnEffect
+import com.quern.app.ui.components.LocalQuernLayout
 import com.quern.app.ui.components.PhoneLinkTvDialog
 import com.quern.app.ui.components.QrCodeCard
+import com.quern.app.ui.components.QuernLayoutClass
 import com.quern.app.ui.components.QuernAlertDialog as AlertDialog
 import com.quern.app.ui.components.isTvHardware
 import com.quern.app.ui.components.tvClickable
@@ -89,9 +96,14 @@ class AccountUi(
     val onRefreshDeviceLink: (deviceName: String) -> Unit = {},
     val canApproveLink: Boolean = false,
     val httpClient: OkHttpClient? = null,
-    val onApproveDeviceLink: suspend (PendingDeviceLink, String) -> DeviceLinkSubmitResult = { _, _ ->
+    val onApproveDeviceLink: suspend (PendingDeviceLink) -> DeviceLinkSubmitResult = { _ ->
         DeviceLinkSubmitResult.Failed("Unavailable")
-    }
+    },
+    val onPollDeviceLinkConsumed: suspend (String) -> RelayConsumedStatus = { _ ->
+        RelayConsumedStatus.EXPIRED
+    },
+    val pendingLinkTvName: String? = null,
+    val onCancelPendingLink: () -> Unit = {}
 )
 
 @Composable
@@ -109,8 +121,14 @@ private fun syncStatusText(sync: SyncStatus): String = when {
 }
 
 @Composable
-private fun accountMessageText(message: AccountUiMessage, state: QuernAccountState): String = when (message) {
-    AccountUiMessage.SignedIn -> qString(R.string.qa_msg_signed_in)
+private fun accountMessageText(
+    message: AccountUiMessage,
+    state: QuernAccountState,
+    isTvDevice: Boolean
+): String = when (message) {
+    AccountUiMessage.SignedIn -> qString(
+        if (isTvDevice) R.string.qa_msg_signed_in else R.string.qa_msg_signed_in_phone
+    )
     AccountUiMessage.SignedUp ->
         if (state.isSignedIn) qString(R.string.qa_msg_signed_up) else qString(R.string.qa_msg_signed_up_confirm)
     AccountUiMessage.ConfirmationResent -> qString(R.string.qa_msg_resent)
@@ -124,7 +142,9 @@ private fun accountMessageText(message: AccountUiMessage, state: QuernAccountSta
         AccountError.WRONG_CREDENTIALS -> qString(R.string.qa_err_wrong)
         AccountError.EMAIL_NOT_CONFIRMED -> qString(R.string.qa_err_not_confirmed)
         AccountError.RATE_LIMITED -> qString(R.string.qa_err_rate)
-        AccountError.NETWORK -> qString(R.string.qa_err_network)
+        AccountError.NETWORK -> qString(
+            if (isTvDevice) R.string.qa_err_network else R.string.qa_err_network_phone
+        )
         AccountError.SERVER -> qString(R.string.qa_err_server)
     }
 }
@@ -132,7 +152,7 @@ private fun accountMessageText(message: AccountUiMessage, state: QuernAccountSta
 /** Quern account on Shadow Studio's server: QR sign-in on TV, sign up / sign in / sign out / delete. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun QuernAccountCard(account: AccountUi, isTv: Boolean = false) {
+internal fun QuernAccountCard(account: AccountUi) {
     val palette = LocalQuernPalette.current
     val isTvDevice = isTvHardware(LocalContext.current)
     val state = account.state
@@ -151,9 +171,15 @@ internal fun QuernAccountCard(account: AccountUi, isTv: Boolean = false) {
     var password by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    val signOutBtnFocus = remember { FocusRequester() }
+    val deleteBtnFocus = remember { FocusRequester() }
+    val isTvLayout = LocalQuernLayout.current == QuernLayoutClass.TV
     var showPhoneEmailHelp by remember { mutableStateOf(false) }
     var showLinkTvDialog by remember { mutableStateOf(false) }
     var dismissedSaveWarning by remember(account.message) { mutableStateOf(false) }
+    val saveFailed = account.message == AccountUiMessage.SignOutSaveFailed && !dismissedSaveWarning
+    DialogFocusReturnEffect(isOpen = confirmSignOut || saveFailed, isTv = isTvLayout, openerFocus = signOutBtnFocus)
+    DialogFocusReturnEffect(isOpen = confirmDelete, isTv = isTvLayout, openerFocus = deleteBtnFocus)
 
     SettingSectionCard(title = qString(R.string.qa_title)) {
         if (state.isSignedIn) {
@@ -166,7 +192,11 @@ internal fun QuernAccountCard(account: AccountUi, isTv: Boolean = false) {
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp
                     )
-                    Text(qString(R.string.qa_signed_in_desc), color = LumaTextSecondary, fontSize = 12.sp)
+                    Text(
+                        qString(if (isTvDevice) R.string.qa_signed_in_desc else R.string.qa_signed_in_desc_phone),
+                        color = LumaTextSecondary,
+                        fontSize = 12.sp
+                    )
                     Text(
                         syncStatusText(account.sync),
                         color = if (account.sync.keyMismatch || account.sync.lastError != null) LumaRed else LumaTextSecondary,
@@ -188,15 +218,27 @@ internal fun QuernAccountCard(account: AccountUi, isTv: Boolean = false) {
                         if (!account.busy) showLinkTvDialog = true
                     }
                 }
-                SelectablePillOption(label = qString(R.string.qa_sign_out), selected = false) {
+                SelectablePillOption(
+                    label = qString(R.string.qa_sign_out),
+                    selected = false,
+                    modifier = Modifier.focusRequester(signOutBtnFocus)
+                ) {
                     if (!account.busy) confirmSignOut = true
                 }
-                SelectablePillOption(label = qString(R.string.qa_delete), selected = false) {
+                SelectablePillOption(
+                    label = qString(R.string.qa_delete),
+                    selected = false,
+                    modifier = Modifier.focusRequester(deleteBtnFocus)
+                ) {
                     if (!account.busy) confirmDelete = true
                 }
             }
         } else {
-            Text(qString(R.string.qa_desc_signed_out), color = LumaTextSecondary, fontSize = 13.sp)
+            Text(
+                qString(if (isTvDevice) R.string.qa_desc_signed_out else R.string.qa_desc_signed_out_phone),
+                color = LumaTextSecondary,
+                fontSize = 13.sp
+            )
             Spacer(Modifier.height(4.dp))
             Text(qString(R.string.qa_privacy_note), color = LumaTextSecondary, fontSize = 12.sp)
 
@@ -213,6 +255,34 @@ internal fun QuernAccountCard(account: AccountUi, isTv: Boolean = false) {
             }
 
             if (!isTvDevice) {
+                account.pendingLinkTvName?.takeIf { it.isNotBlank() }?.let { pendingTv ->
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        color = palette.focusRing.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, palette.focusRing.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = qString(R.string.qr_link_sign_in_first_banner, pendingTv),
+                                color = LumaTextPrimary,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = account.onCancelPendingLink) {
+                                Text(qString(R.string.common_cancel), color = palette.focusRing, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
                 state.awaitingEmailConfirmation?.let { pending ->
                     Spacer(Modifier.height(10.dp))
                     Text(
@@ -275,7 +345,7 @@ internal fun QuernAccountCard(account: AccountUi, isTv: Boolean = false) {
             message != null && message != AccountUiMessage.SignOutSaveFailed -> {
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    accountMessageText(message, state),
+                    accountMessageText(message, state, isTvDevice),
                     color = if (message is AccountUiMessage.Failed) Color(0xFFFF8A80) else LumaGreen,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
@@ -290,11 +360,11 @@ internal fun QuernAccountCard(account: AccountUi, isTv: Boolean = false) {
             canApprove = account.canApproveLink,
             httpClient = account.httpClient,
             onApprove = account.onApproveDeviceLink,
+            onPollConsumed = account.onPollDeviceLinkConsumed,
             onDismiss = { showLinkTvDialog = false }
         )
     }
 
-    val saveFailed = account.message == AccountUiMessage.SignOutSaveFailed && !dismissedSaveWarning
     if (confirmSignOut || saveFailed) {
         val dismiss = {
             confirmSignOut = false
@@ -308,7 +378,7 @@ internal fun QuernAccountCard(account: AccountUi, isTv: Boolean = false) {
                 Text(
                     qString(when {
                         saveFailed -> R.string.qa_sign_out_save_failed
-                        isTv -> R.string.qa_sign_out_tv_confirm_body
+                        isTvDevice -> R.string.qa_sign_out_tv_confirm_body
                         else -> R.string.qa_sign_out_confirm_body
                     }),
                     color = LumaTextSecondary
@@ -353,10 +423,11 @@ internal fun QuernAccountCard(account: AccountUi, isTv: Boolean = false) {
 }
 
 /**
- * TV-only QR sign-in panel inside the signed-out Account card:
- * - Opens a 5-minute ephemeral EC P-256 session while this composable is on screen (closes and wipes
- *   the private key immediately on dispose or after successful sign-in).
- * - Auto-refreshes after 5 minutes; locks after 5 wrong 6-digit codes until manually refreshed.
+ * TV-only one-scan QR sign-in panel (Home empty state and Settings → Accounts & Sync):
+ * - Creates a 5-minute single-use relay session + ephemeral EC P-256 key pair while visible and
+ *   in the foreground (stops polling and wipes keys immediately on dispose or ON_STOP/background).
+ * - Encodes `quern://link?v=2&s=<sessionId>&pk=<tvPublicKey>&n=<tvName>` (zero secrets, no 6-digit code).
+ * - Polls `quern_link_poll` every 2 s and auto-refreshes every 5 minutes.
  */
 @Composable
 internal fun TvDeviceLinkQrPanel(
@@ -366,7 +437,9 @@ internal fun TvDeviceLinkQrPanel(
     refreshModifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    if (!isTvHardware(context)) return
     val palette = LocalQuernPalette.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val link = account.deviceLink
     val tvDeviceName = remember {
         runCatching { Settings.Global.getString(context.contentResolver, "device_name") }.getOrNull()
@@ -374,14 +447,39 @@ internal fun TvDeviceLinkQrPanel(
             ?: Build.MODEL.orEmpty().ifBlank { "Quern TV" }
     }
 
-    DisposableEffect(Unit) {
-        account.onStartDeviceLink(tvDeviceName)
-        onDispose { account.onStopDeviceLink() }
+    // Bind strictly while visible AND foregrounded (ON_START -> start; ON_STOP or dispose -> stop polling & wipe key).
+    DisposableEffect(lifecycleOwner, tvDeviceName) {
+        var bound = false
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    if (!bound) {
+                        bound = true
+                        account.onStartDeviceLink(tvDeviceName)
+                    }
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    if (bound) {
+                        bound = false
+                        account.onStopDeviceLink()
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (bound) {
+                bound = false
+                account.onStopDeviceLink()
+            }
+        }
     }
 
     var nowMs by remember(link.sessionId, link.expiresAtMs) { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(link.sessionId, link.expiresAtMs, link.isActive, link.isLocked, link.isCompleted) {
-        if (!link.isActive || link.isLocked || link.isCompleted || link.expiresAtMs <= 0L) return@LaunchedEffect
+    LaunchedEffect(link.sessionId, link.expiresAtMs, link.isActive, link.isCompleted) {
+        if (!link.isActive || link.isCompleted || link.expiresAtMs <= 0L) return@LaunchedEffect
         while (true) {
             nowMs = System.currentTimeMillis()
             if (nowMs >= link.expiresAtMs) break
@@ -395,16 +493,16 @@ internal fun TvDeviceLinkQrPanel(
     val remainingSec = link.remainingSeconds(nowMs)
     val countdown = String.format(Locale.US, "%02d:%02d", remainingSec / 60, remainingSec % 60)
     val qrUrl = remember(link.sessionId, link.publicKeyB64, link.isActive) { account.deviceLinkUrl() }
-    val dimmed = link.isLocked || isExpired || !link.isActive
+    val dimmed = isExpired || !link.isActive
 
     val statusColor = when {
-        link.isSigningIn -> LumaGreen
-        link.isLocked || isExpired -> LumaRed
+        link.isSignedIn || link.isSigningIn -> LumaGreen
+        isExpired -> LumaRed
         else -> palette.focusRing
     }
     val statusText = when {
+        link.isSignedIn -> qString(R.string.qr_link_signed_in)
         link.isSigningIn -> qString(R.string.qr_link_signing_in)
-        link.isLocked -> qString(R.string.qr_link_locked)
         isExpired -> qString(R.string.qr_link_expired)
         else -> qString(R.string.qr_link_waiting, countdown)
     }
@@ -418,25 +516,25 @@ internal fun TvDeviceLinkQrPanel(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                .padding(18.dp),
+            horizontalArrangement = Arrangement.spacedBy(22.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left: QR code (holds ONLY public key, session id, and device name)
+            // Left: big, high-contrast QR code (holds ONLY v=2, sessionId, public key, and TV name)
             Box(contentAlignment = Alignment.Center) {
                 if (qrUrl.isNotBlank()) {
                     QrCodeCard(
                         content = qrUrl,
-                        size = 156.dp,
+                        size = 196.dp,
                         modifier = Modifier.alpha(if (dimmed) 0.25f else 1f)
                     )
                 }
             }
 
-            // Right: 6-digit confirmation code + instructions + live status + Refresh action
+            // Right: title + live status + one short instruction line + Refresh button
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -452,7 +550,7 @@ internal fun TvDeviceLinkQrPanel(
                         Text(
                             text = qString(titleRes),
                             color = LumaTextPrimary,
-                            fontSize = 15.5.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -472,51 +570,12 @@ internal fun TvDeviceLinkQrPanel(
                     }
                 }
 
-                // 6-digit confirmation code shown next to the QR (never embedded in the QR URL)
-                Surface(
-                    color = palette.surfaceElevated,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.2.dp, palette.focusRing.copy(alpha = 0.8f))
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.Start
-                    ) {
-                        Text(
-                            text = qString(R.string.qr_link_code_label).uppercase(),
-                            color = LumaTextSecondary,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp
-                        )
-                        Text(
-                            text = DeviceLinkCrypto.formatCode6ForDisplay(link.code6),
-                            color = LumaTextPrimary,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Black,
-                            fontFamily = FontFamily.Monospace,
-                            letterSpacing = 4.sp
-                        )
-                    }
-                }
-
                 Text(
                     text = qString(stepsRes),
                     color = LumaTextSecondary,
-                    fontSize = 12.5.sp,
-                    lineHeight = 17.sp
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp
                 )
-                val baseAddress = remember(qrUrl) {
-                    qrUrl.substringBefore("/link").takeIf { it.startsWith("http") }.orEmpty()
-                }
-                if (baseAddress.isNotBlank()) {
-                    Text(
-                        text = qString(R.string.qr_link_tv_address_hint, baseAddress),
-                        color = LumaTextSecondary.copy(alpha = 0.85f),
-                        fontSize = 11.5.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
-                }
 
                 link.lastError?.let { err ->
                     Text(
@@ -529,7 +588,7 @@ internal fun TvDeviceLinkQrPanel(
 
                 var refreshFocused by remember { mutableStateOf(false) }
                 Surface(
-                    color = if (refreshFocused || link.isLocked || isExpired) palette.accent else palette.surfaceElevated,
+                    color = if (refreshFocused || isExpired) palette.accent else palette.surfaceElevated,
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(
                         width = if (refreshFocused) 2.5.dp else 1.dp,
@@ -547,7 +606,7 @@ internal fun TvDeviceLinkQrPanel(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val fg = if (refreshFocused || link.isLocked || isExpired) palette.onAccent else LumaTextPrimary
+                        val fg = if (refreshFocused || isExpired) palette.onAccent else LumaTextPrimary
                         Icon(Icons.Default.Refresh, null, tint = fg, modifier = Modifier.size(14.dp))
                         Text(
                             text = qString(R.string.qr_link_refresh),

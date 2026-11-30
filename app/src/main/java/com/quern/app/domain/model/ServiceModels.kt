@@ -97,8 +97,8 @@ data class TraktAuthState(
     val isAuthenticated: Boolean get() = accessToken.isNotBlank()
 }
 
-enum class UiModeOverride(val label: String) {
-    AUTO("Auto (Phone / TV)"),
-    TV("Android TV Mode"),
-    PHONE("Phone Touch Mode")
+enum class UiModeOverride(val label: String, val labelAr: String) {
+    AUTO("Auto (Phone / TV)", "تلقائي (هاتف / تلفزيون)"),
+    TV("Android TV Mode", "وضع تلفزيون أندرويد"),
+    PHONE("Phone Touch Mode", "وضع الهاتف باللمس")
 }

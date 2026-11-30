@@ -1,6 +1,7 @@
 package com.quern.app.data.metadata
 
 import com.quern.app.data.local.SecureVault
+import com.quern.app.data.runSuspendCatching
 import com.quern.app.domain.model.MediaType
 import com.quern.app.domain.model.TraktAuthState
 import com.quern.app.domain.model.TraktDeviceCode
@@ -57,7 +58,7 @@ class TraktClient(
 
     suspend fun requestDeviceCode(clientId: String): Result<TraktDeviceCode> = withContext(Dispatchers.IO) {
         if (clientId.isBlank()) return@withContext Result.failure(IllegalArgumentException("Trakt Client ID required"))
-        runCatching {
+        runSuspendCatching {
             val payload = buildJsonObject { put("client_id", clientId.trim()) }
                 .toString().toRequestBody(JSON_MEDIA)
             val req = Request.Builder()
@@ -81,7 +82,7 @@ class TraktClient(
 
     suspend fun pollDeviceToken(deviceCode: String, clientId: String, clientSecret: String): Result<TraktAuthState> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            runSuspendCatching {
                 val payload = buildJsonObject {
                     put("code", deviceCode)
                     put("client_id", clientId.trim())
@@ -119,7 +120,7 @@ class TraktClient(
     ) = withContext(Dispatchers.IO) {
         val state = getState()
         if (!state.isAuthenticated || state.clientId.isBlank() || imdbId.isNullOrBlank()) return@withContext
-        runCatching {
+        runSuspendCatching {
             val payload = buildJsonObject {
                 put("progress", progressPercent.coerceIn(0f, 100f))
                 if (type == MediaType.MOVIE) {

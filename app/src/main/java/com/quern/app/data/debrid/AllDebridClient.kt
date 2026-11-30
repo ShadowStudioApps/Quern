@@ -1,5 +1,6 @@
 package com.quern.app.data.debrid
 
+import com.quern.app.data.runSuspendCatching
 import com.quern.app.domain.model.DebridAccountStatus
 import com.quern.app.domain.model.DebridCloudItem
 import com.quern.app.domain.model.DebridServiceType
@@ -27,7 +28,7 @@ class AllDebridClient(
 
     override suspend fun validateApiKey(apiKey: String): DebridAccountStatus = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext DebridAccountStatus(serviceType, false)
-        runCatching {
+        runSuspendCatching {
             val req = Request.Builder()
                 .url("$BASE_URL/user?agent=$AGENT&apikey=$apiKey")
                 .build()
@@ -58,7 +59,7 @@ class AllDebridClient(
         fileIdx: Int?
     ): String? = withContext(Dispatchers.IO) {
         if (apiKey.isBlank() || infoHash.isBlank()) return@withContext null
-        runCatching {
+        runSuspendCatching {
             val uploadUrl = "$BASE_URL/magnet/upload".toHttpUrl().newBuilder()
                 .addQueryParameter("agent", AGENT)
                 .addQueryParameter("apikey", apiKey)
@@ -93,7 +94,7 @@ class AllDebridClient(
 
     override suspend fun unrestrictLink(apiKey: String, link: String): String? = withContext(Dispatchers.IO) {
         if (apiKey.isBlank() || link.isBlank()) return@withContext null
-        runCatching {
+        runSuspendCatching {
             val url = "$BASE_URL/link/unlock".toHttpUrl().newBuilder()
                 .addQueryParameter("agent", AGENT)
                 .addQueryParameter("apikey", apiKey)
@@ -110,7 +111,7 @@ class AllDebridClient(
     override suspend fun getCloudLibrary(apiKey: String): List<DebridCloudItem> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext emptyList()
         val items = mutableListOf<DebridCloudItem>()
-        runCatching {
+        runSuspendCatching {
             val req = Request.Builder()
                 .url("$BASE_URL/user/links?agent=$AGENT&apikey=$apiKey")
                 .build()

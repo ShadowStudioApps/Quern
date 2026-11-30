@@ -2,6 +2,7 @@ package com.quern.app.data.servers
 
 import android.util.Base64
 import com.quern.app.data.debrid.TorBoxClient
+import com.quern.app.data.runSuspendCatching
 import com.quern.app.domain.model.CatalogRow
 import com.quern.app.domain.model.MediaDetail
 import com.quern.app.domain.model.MediaItem
@@ -36,12 +37,12 @@ class WebDavClient(
     override suspend fun testConnection(config: MediaServerConfig): ServerTestResult = withContext(Dispatchers.IO) {
         val base = config.baseUrl.trim()
         if (base.isBlank()) return@withContext ServerTestResult(false, "WebDAV / HTTP URL is required")
-        runCatching {
+        runSuspendCatching {
             val entries = listDirectory(config, base)
             ServerTestResult(true, "Connected • Found ${entries.size} entries")
         }.getOrElse { e ->
             // Fallback: try simple GET/HEAD for custom HTTP servers without PROPFIND
-            runCatching {
+            runSuspendCatching {
                 val req = Request.Builder().url(base).applyAuth(config).head().build()
                 httpClient.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful || resp.code == 405) {
@@ -55,13 +56,13 @@ class WebDavClient(
     }
 
     override suspend fun getCatalogRows(config: MediaServerConfig): List<CatalogRow> = withContext(Dispatchers.IO) {
-        val entries = runCatching { listDirectory(config, config.baseUrl) }.getOrDefault(emptyList())
+        val entries = runSuspendCatching { listDirectory(config, config.baseUrl) }.getOrDefault(emptyList())
         val videos = entries.filter { !it.isDirectory && TorBoxClient.isVideoName(it.name) }
         if (videos.isEmpty()) return@withContext emptyList()
 
         listOf(
             CatalogRow(
-                id = "webdav_${config.id}",
+                id = "server_${config.id}_files",
                 title = "${config.name} • Cloud Files",
                 origin = SourceOrigin.WEBDAV,
                 items = videos.map { entry ->

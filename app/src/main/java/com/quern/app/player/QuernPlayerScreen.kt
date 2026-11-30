@@ -1,6 +1,10 @@
 package com.quern.app.player
 
-import android.content.Intent
+import com.quern.app.ui.components.QuernLayoutClass
+import com.quern.app.ui.components.LocalQuernLayout
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import com.quern.app.ui.components.compactTouchTarget
 import android.graphics.Color as AndroidColor
 import android.graphics.Typeface
 import android.media.audiofx.LoudnessEnhancer
@@ -14,7 +18,6 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -23,7 +26,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,18 +50,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AspectRatio
-import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.CloudQueue
-import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.Speed
@@ -71,7 +68,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -92,9 +88,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
@@ -164,7 +157,6 @@ import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LumaCyan
 import com.quern.app.ui.theme.LumaGreen
 import com.quern.app.ui.theme.LumaRed
-import com.quern.app.ui.theme.LumaSurfaceElevated
 import com.quern.app.ui.theme.qString
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -1192,7 +1184,7 @@ fun QuernPlayerScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.SkipNext,
-                            contentDescription = "Skip Intro",
+                            contentDescription = qString(R.string.a11y_skip_intro),
                             tint = Color(0xFF111827),
                             modifier = Modifier.size(22.dp)
                         )
@@ -1563,16 +1555,21 @@ fun QuernPlayerScreen(
                         )
                     }
 
-                    // Bottom-Left Row of 7 Clean Circular Icon Buttons (EXACT match to Screenshot #3!)
+                    val compactControls = LocalQuernLayout.current == QuernLayoutClass.COMPACT
+                    val zoomLabel = qString(R.string.playback_aspect_zoom)
+                    val stretchLabel = qString(R.string.playback_aspect_stretch)
+                    val fitLabel = qString(R.string.playback_aspect_fit)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().then(
+                            if (compactControls) Modifier.horizontalScroll(rememberScrollState()) else Modifier
+                        ),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        horizontalArrangement = Arrangement.spacedBy(if (compactControls) 6.dp else 14.dp)
                     ) {
                         // 1. Solid Blue/Accent Play/Pause Circle
                         PlayerCircleIconButton(
                             icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = "Play/Pause",
+                            contentDescription = qString(R.string.a11y_play_pause),
                             size = 44.dp,
                             iconSize = 24.dp,
                             isPrimary = true,
@@ -1584,7 +1581,7 @@ fun QuernPlayerScreen(
                         // 2. Aspect Ratio [ ]
                         PlayerMinimalIconButton(
                             icon = Icons.Default.AspectRatio,
-                            contentDescription = "Aspect Ratio",
+                            contentDescription = qString(R.string.a11y_aspect),
                             onClick = {
                                 resizeMode = when (resizeMode) {
                                     AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
@@ -1592,9 +1589,9 @@ fun QuernPlayerScreen(
                                     else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                                 }
                                 seekToast = when (resizeMode) {
-                                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom (Fill Screen)"
-                                    AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Stretch"
-                                    else -> "Original Fit"
+                                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> zoomLabel
+                                    AspectRatioFrameLayout.RESIZE_MODE_FILL -> stretchLabel
+                                    else -> fitLabel
                                 }
                             }
                         )
@@ -1602,7 +1599,7 @@ fun QuernPlayerScreen(
                         // 3. Playback Speed
                         PlayerMinimalIconButton(
                             icon = Icons.Default.Speed,
-                            contentDescription = "Playback Speed",
+                            contentDescription = qString(R.string.a11y_speed),
                             modifier = Modifier.focusRequester(speedFocusRequester),
                             onClick = {
                                 dialogReturnFocus = speedFocusRequester
@@ -1614,7 +1611,7 @@ fun QuernPlayerScreen(
                         // 4. Subtitles (CC)
                         PlayerMinimalIconButton(
                             icon = Icons.Default.ClosedCaption,
-                            contentDescription = "Subtitles",
+                            contentDescription = qString(R.string.a11y_subtitles),
                             modifier = Modifier.focusRequester(subtitlesFocusRequester),
                             onClick = {
                                 dialogReturnFocus = subtitlesFocusRequester
@@ -1626,7 +1623,7 @@ fun QuernPlayerScreen(
                         // 5. Audio Tracks (Speaker)
                         PlayerMinimalIconButton(
                             icon = Icons.Default.Speaker,
-                            contentDescription = "Audio Tracks",
+                            contentDescription = qString(R.string.a11y_audio),
                             modifier = Modifier.focusRequester(audioFocusRequester),
                             onClick = {
                                 dialogReturnFocus = audioFocusRequester
@@ -1638,7 +1635,7 @@ fun QuernPlayerScreen(
                         // 6. Cloud / Sources / mpv Switch
                         PlayerMinimalIconButton(
                             icon = Icons.Default.CloudQueue,
-                            contentDescription = "Switch Player / Sources",
+                            contentDescription = qString(R.string.a11y_sources),
                             modifier = Modifier.focusRequester(engineFocusRequester),
                             onClick = {
                                 dialogReturnFocus = engineFocusRequester
@@ -1647,14 +1644,13 @@ fun QuernPlayerScreen(
                             }
                         )
 
-                        // 7. Subtitle Sync & Info (i)
+                        // 7. Playback Info (i)
                         PlayerMinimalIconButton(
                             icon = Icons.Default.Info,
-                            contentDescription = "Subtitle Timing Sync",
-                            highlighted = subtitleOffsetMs != 0L,
+                            contentDescription = qString(if (showPlaybackInfo) R.string.player_info_hide else R.string.player_info_title),
+                            highlighted = showPlaybackInfo,
                             onClick = {
-                                controlsVisible = false
-                                showSubtitleSyncBar = true
+                                showPlaybackInfo = !showPlaybackInfo
                             }
                         )
                     }
@@ -1840,6 +1836,7 @@ fun QuernPlayerScreen(
             title = if (isAr) "الترجمة (Subtitles)" else "Subtitles",
             options = options,
             extraActionLabel = if (isAr) "تعديل توقيت الترجمة (Sync)" else "Adjust Subtitle Timing (Sync)",
+            extraActionIcon = Icons.Default.Timer,
             onExtraAction = {
                 pendingDialogReturn = false
                 dialogReturnFocus = null
@@ -1956,7 +1953,7 @@ private fun PlayerCircleIconButton(
             width = if (focused) 2.5.dp else 1.dp,
             color = if (focused) Color.White else Color.Transparent
         ),
-        modifier = modifier
+        modifier = modifier.then(compactTouchTarget())
             .size(size)
             .clip(CircleShape)
             .tvClickable(
@@ -1990,7 +1987,7 @@ private fun PlayerMinimalIconButton(
         color = bg,
         shape = CircleShape,
         border = if (focused) BorderStroke(2.dp, Color.White) else null,
-        modifier = modifier
+        modifier = modifier.then(compactTouchTarget())
             .size(40.dp)
             .clip(CircleShape)
             .tvClickable(
@@ -2014,6 +2011,7 @@ private fun PlayerPillButton(
     label: String,
     isPrimary: Boolean,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
     onClick: () -> Unit
 ) {
     val palette = LocalQuernPalette.current
@@ -2036,20 +2034,41 @@ private fun PlayerPillButton(
             width = if (focused) 2.5.dp else 1.dp,
             color = if (focused) palette.focusRing else Color.White.copy(alpha = 0.22f)
         ),
-        modifier = modifier
+        modifier = modifier.then(compactTouchTarget())
             .clip(RoundedCornerShape(999.dp))
             .tvClickable(
                 onFocusChangedState = { focused = it },
                 onClick = onClick
             )
     ) {
-        Text(
-            text = label,
-            color = fg,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-        )
+        if (icon != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = label,
+                    color = fg,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        } else {
+            Text(
+                text = label,
+                color = fg,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+            )
+        }
     }
 }
 
@@ -2058,6 +2077,7 @@ private fun TrackPickerDialog(
     title: String,
     options: List<TrackOption>,
     extraActionLabel: String? = null,
+    extraActionIcon: ImageVector? = null,
     onExtraAction: (() -> Unit)? = null,
     onSelect: (TrackOption) -> Unit,
     onDismiss: () -> Unit
@@ -2077,12 +2097,14 @@ private fun TrackPickerDialog(
                 if (extraActionLabel != null && onExtraAction != null) {
                     PlayerPillButton(
                         label = extraActionLabel,
+                        modifier = if (options.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier,
                         isPrimary = true,
+                        icon = extraActionIcon,
                         onClick = onExtraAction
                     )
                 }
                 if (options.isEmpty()) {
-                    Text("No tracks available for this stream.", color = Color(0xFF94A3B8))
+                    Text(qString(R.string.playback_no_tracks), color = Color(0xFF94A3B8))
                 } else {
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -2134,7 +2156,8 @@ private fun TrackPickerDialog(
             }
         },
         confirmButton = {
-            PlayerPillButton(label = "Close", isPrimary = false, onClick = onDismiss)
+            PlayerPillButton(label = qString(R.string.playback_close_tracks), isPrimary = false, onClick = onDismiss,
+                modifier = if (options.isEmpty() && onExtraAction == null) Modifier.focusRequester(firstFocus) else Modifier)
         }
     )
 }
@@ -2416,7 +2439,7 @@ private fun QuernPlayerLoadingOverlay(
     val palette = LocalQuernPalette.current
     val infinite = rememberInfiniteTransition(label = "quernPlayerLoader")
 
-    val pulseAlpha by infinite.animateFloat(
+    val pulseAlphaState = infinite.animateFloat(
         initialValue = 0.45f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
@@ -2425,7 +2448,7 @@ private fun QuernPlayerLoadingOverlay(
         ),
         label = "statusPulse"
     )
-    val logoScale by infinite.animateFloat(
+    val logoScaleState = infinite.animateFloat(
         initialValue = 0.94f,
         targetValue = 1.06f,
         animationSpec = infiniteRepeatable(
@@ -2479,8 +2502,9 @@ private fun QuernPlayerLoadingOverlay(
             Box(
                 modifier = Modifier
                     .graphicsLayer {
-                        scaleX = logoScale
-                        scaleY = logoScale
+                        val s = logoScaleState.value
+                        scaleX = s
+                        scaleY = s
                     }
             ) {
                 QuernBrandMark(size = 42.dp)
@@ -2502,10 +2526,11 @@ private fun QuernPlayerLoadingOverlay(
 
             Text(
                 text = subtitle,
-                color = Color.White.copy(alpha = pulseAlpha * 0.88f),
+                color = Color.White,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
-                letterSpacing = 0.4.sp
+                letterSpacing = 0.4.sp,
+                modifier = Modifier.graphicsLayer { alpha = pulseAlphaState.value * 0.88f }
             )
         }
     }

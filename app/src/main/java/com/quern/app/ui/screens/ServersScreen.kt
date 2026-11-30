@@ -5,7 +5,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,8 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -35,7 +35,6 @@ import com.quern.app.ui.components.QuernAlertDialog as AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -43,7 +42,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.quern.app.ui.components.QuernFocusTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -53,6 +52,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -69,12 +70,11 @@ import com.quern.app.domain.model.MediaServerType
 import com.quern.app.domain.model.TmdbConfig
 import com.quern.app.domain.model.TraktAuthState
 import com.quern.app.domain.model.TraktDeviceCode
-import com.quern.app.domain.model.UiModeOverride
+import com.quern.app.ui.DialogFocusReturnEffect
 import com.quern.app.ui.components.LumaBadgeChip
 import com.quern.app.ui.components.tvClickable
 import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LumaAccent
-import com.quern.app.ui.theme.LumaBackground
 import com.quern.app.ui.theme.LumaBorder
 import com.quern.app.ui.theme.LumaCyan
 import com.quern.app.ui.theme.LumaGlassBorder
@@ -86,7 +86,6 @@ import com.quern.app.ui.theme.LumaSurfaceElevated
 import com.quern.app.ui.theme.LumaTextPrimary
 import com.quern.app.ui.theme.LumaTextSecondary
 import com.quern.app.ui.theme.QuernGlassBorderBrush
-import com.quern.app.ui.theme.QuernPrimaryGradient
 import com.quern.app.ui.theme.qString
 
 @Composable
@@ -97,7 +96,6 @@ fun ServersScreen(
     tmdbConfig: TmdbConfig,
     traktState: TraktAuthState,
     traktDeviceCode: TraktDeviceCode?,
-    uiModeOverride: UiModeOverride,
     isTv: Boolean,
     onSaveDebridKey: (DebridServiceType, String) -> Unit,
     onSaveMediaServer: (MediaServerConfig, (ServerTestResult) -> Unit) -> Unit,
@@ -106,18 +104,26 @@ fun ServersScreen(
     onStartTraktAuth: (String, String) -> Unit,
     onConfirmTraktAuth: (String, String) -> Unit,
     onDisconnectTrakt: () -> Unit,
-    onUiModeChange: (UiModeOverride) -> Unit,
-    initialSection: Int = 0
+    initialSection: Int = 0,
+    onSectionChanged: (Int) -> Unit = {},
+    listState: LazyListState = rememberLazyListState()
 ) {
     var selectedSection by remember(initialSection) { mutableIntStateOf(initialSection) }
     var showAddServerDialog by remember { mutableStateOf(false) }
     var dialogInitialServerType by remember { mutableStateOf(MediaServerType.JELLYFIN) }
+    val providerRequesters = remember { MediaServerType.entries.associateWith { FocusRequester() } }
+    DialogFocusReturnEffect(
+        isOpen = showAddServerDialog,
+        isTv = isTv,
+        openerFocus = providerRequesters[dialogInitialServerType]
+    )
 
     val connectedDebridCount = debridStatuses.values.count { it.isConnected }
     val syncCount = (if (tmdbConfig.isConfigured) 1 else 0) + (if (traktState.isAuthenticated) 1 else 0)
 
     val palette = LocalQuernPalette.current
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = if (isTv) 32.dp else 18.dp,
@@ -211,7 +217,10 @@ fun ServersScreen(
                                 )
                                 .tvClickable(
                                     onFocusChangedState = { focused = it },
-                                    onClick = { selectedSection = idx }
+                                    onClick = {
+                                        selectedSection = idx
+                                        onSectionChanged(idx)
+                                    }
                                 )
                                 .padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center
@@ -278,6 +287,7 @@ fun ServersScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .focusRequester(providerRequesters.getValue(type))
                                         .clip(RoundedCornerShape(18.dp))
                                         .background(rowBg)
                                         .border(
@@ -338,7 +348,7 @@ fun ServersScreen(
                                     }
                                     Icon(
                                         Icons.Default.Add,
-                                        contentDescription = "Connect $title",
+                                        qString(R.string.a11y_connect_service, title),
                                         tint = if (focused) palette.onAccent else LumaTextSecondary,
                                         modifier = Modifier.size(20.dp)
                                     )
@@ -395,7 +405,7 @@ fun ServersScreen(
                                     Text(server.baseUrl, color = LumaTextSecondary, fontSize = 12.sp)
                                 }
                                 IconButton(onClick = { onDeleteMediaServer(server.id) }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = LumaRed)
+                                    Icon(Icons.Default.Delete, contentDescription = qString(R.string.a11y_delete), tint = LumaRed)
                                 }
                             }
                         }
@@ -415,42 +425,6 @@ fun ServersScreen(
                         onConfirmAuth = onConfirmTraktAuth,
                         onDisconnect = onDisconnectTrakt
                     )
-                }
-                item(key = "display_mode") {
-                    Surface(
-                        color = LumaSurface,
-                        shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, QuernGlassBorderBrush),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(qString(R.string.servers_display_mode_title), color = LumaTextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            Text(
-                                qString(R.string.servers_display_mode_desc),
-                                color = LumaTextSecondary,
-                                fontSize = 12.sp
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                UiModeOverride.entries.forEach { mode ->
-                                    val selected = mode == uiModeOverride
-                                    Surface(
-                                        color = if (selected) Color.White else LumaGlassFill,
-                                        shape = RoundedCornerShape(999.dp),
-                                        border = if (selected) null else BorderStroke(1.dp, LumaGlassBorder),
-                                        modifier = Modifier.clickable { onUiModeChange(mode) }
-                                    ) {
-                                        Text(
-                                            text = mode.label.substringBefore(" "),
-                                            color = if (selected) Color.Black else Color.White,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -724,15 +698,34 @@ private fun TmdbConfigCard(
                     Text(qString(R.string.servers_tmdb_save), fontWeight = FontWeight.Bold)
                 }
             } else {
+                val palette = LocalQuernPalette.current
+                var tmdbBtnFocused by remember { mutableStateOf(false) }
                 Surface(
-                    color = if (config.isConfigured) LumaGlassFill else Color.White,
+                    color = when {
+                        tmdbBtnFocused -> palette.accent
+                        config.isConfigured -> LumaGlassFill
+                        else -> Color.White
+                    },
                     shape = RoundedCornerShape(999.dp),
-                    border = if (config.isConfigured) BorderStroke(1.dp, LumaGlassBorder) else null,
-                    modifier = Modifier.clickable { editing = true }
+                    border = when {
+                        tmdbBtnFocused -> BorderStroke(2.dp, palette.focusRing)
+                        config.isConfigured -> BorderStroke(1.dp, LumaGlassBorder)
+                        else -> null
+                    },
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .tvClickable(
+                            onFocusChangedState = { tmdbBtnFocused = it },
+                            onClick = { editing = true }
+                        )
                 ) {
                     Text(
                         text = if (config.isConfigured) qString(R.string.servers_tmdb_configure, config.language) else qString(R.string.servers_tmdb_connect),
-                        color = if (config.isConfigured) Color.White else Color.Black,
+                        color = when {
+                            tmdbBtnFocused -> palette.onAccent
+                            config.isConfigured -> Color.White
+                            else -> Color.Black
+                        },
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
@@ -818,16 +811,35 @@ private fun TraktConfigCard(
                     Text(qString(R.string.servers_trakt_generate), fontWeight = FontWeight.Bold)
                 }
             } else {
+                val palette = LocalQuernPalette.current
+                var traktBtnFocused by remember { mutableStateOf(false) }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Surface(
-                        color = if (state.isAuthenticated) LumaGlassFill else Color.White,
+                        color = when {
+                            traktBtnFocused -> palette.accent
+                            state.isAuthenticated -> LumaGlassFill
+                            else -> Color.White
+                        },
                         shape = RoundedCornerShape(999.dp),
-                        border = if (state.isAuthenticated) BorderStroke(1.dp, LumaGlassBorder) else null,
-                        modifier = Modifier.clickable { editing = true }
+                        border = when {
+                            traktBtnFocused -> BorderStroke(2.dp, palette.focusRing)
+                            state.isAuthenticated -> BorderStroke(1.dp, LumaGlassBorder)
+                            else -> null
+                        },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .tvClickable(
+                                onFocusChangedState = { traktBtnFocused = it },
+                                onClick = { editing = true }
+                            )
                     ) {
                         Text(
                             text = if (state.isAuthenticated) qString(R.string.servers_trakt_manage) else qString(R.string.servers_trakt_connect),
-                            color = if (state.isAuthenticated) Color.White else Color.Black,
+                            color = when {
+                                traktBtnFocused -> palette.onAccent
+                                state.isAuthenticated -> Color.White
+                                else -> Color.Black
+                            },
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)

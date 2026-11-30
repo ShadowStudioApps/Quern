@@ -2,7 +2,7 @@
 
 A native media client for **Android TV / Google TV** and **Android phones**, built with Kotlin, Jetpack Compose and Media3 ExoPlayer. One APK runs on both, with a D-Pad-first TV interface and a touch interface for phones.
 
-[Download Quern v1.8.0](https://github.com/ShadowStudioApps/Quern/releases/download/v1.8.0/Quern-v1.8.0-release.apk) · [Release notes and screenshots](https://github.com/ShadowStudioApps/Quern/releases/tag/v1.8.0)
+[Download Quern v1.8.1](https://github.com/ShadowStudioApps/Quern/releases/download/v1.8.1/Quern-v1.8.1-release.apk) · [Release notes and screenshots](https://github.com/ShadowStudioApps/Quern/releases/tag/v1.8.1)
 
 > **Quern ships empty.** It does not host, provide, bundle or recommend any content, catalog or addon. You connect your own Stremio-compatible addons, your own media servers and services you are authorised to use.
 
@@ -13,7 +13,7 @@ A native media client for **Android TV / Google TV** and **Android phones**, bui
 ### TV-first interface
 - Full D-Pad navigation with clear focus states. Focus returns to where you left it when you come back from the side rail.
 - Three navigation styles: left sidebar, auto-hide sidebar, or top bar.
-- Home with a hero spotlight that follows the focused title, Continue Watching, and configurable rows, card size, shape and corners.
+- Home with a hero spotlight that follows the focused title, Continue Watching, custom Home row order, and configurable card size, shape, labels and corners across Home, Search and Library.
 - TV, wide-screen and compact phone layouts, with interface size adjustable from 75% to 100%.
 - 11 colour themes, including true-black Glossy Black for OLED, and six Glass Prism Q launcher icons with matching TV banners. Icon changes apply after leaving Quern.
 
@@ -97,7 +97,7 @@ When you sign out, Quern offers to sync pending changes before clearing the acco
 
 ## Tech stack
 
-Kotlin 2.1 · Jetpack Compose (Material 3 + TV Material) · Media3 1.5 · Coil · Room · OkHttp · kotlinx.serialization
+Kotlin 2.1 · Jetpack Compose (Material 3) · Media3 1.5 · Coil · Room · OkHttp · kotlinx.serialization · CameraX · ZXing
 
 ## License
 

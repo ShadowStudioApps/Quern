@@ -81,41 +81,37 @@ object DeviceLinkCrypto {
         return AccountCrypto.b64url(bytes)
     }
 
-    /** Cryptographically random 6-digit confirmation code (`000000`..`999999`). */
-    fun generateCode6(): String = String.format(Locale.US, "%06d", random.nextInt(1_000_000))
-
-    fun normalizeCode6(raw: String): String = raw.filter(Char::isDigit).take(6)
-
-    fun formatCode6ForDisplay(code6: String): String {
-        val clean = normalizeCode6(code6)
-        return if (clean.length == 6) "${clean.substring(0, 3)} ${clean.substring(3, 6)}" else clean
-    }
+    /** Canonical TV display name used consistently in QR URLs and v2 AEAD associated data. */
+    fun normalizeDeviceName(raw: String?): String =
+        raw?.trim().orEmpty().take(60).ifBlank { "Quern TV" }
 
     /**
-     * Phone side: encrypts [bundle] for the TV identified by [tvPublicKeyB64] and [sessionId],
-     * authenticating [code6] inside HKDF salt so a wrong code fails AEAD decryption on the TV.
+     * Protocol v2 (one-scan relay + LAN fallback, no 6-digit code):
+     * Phone side encrypts [bundle] for the TV identified by [tvPublicKeyB64], [sessionId], and
+     * [tvName] using ECDH P-256 + HKDF-SHA256 (salt = "quern-link-v2:<sessionId>") + AES-256-GCM
+     * with AAD binding sessionId, tvPublicKeyB64, and normalized tvName.
      */
-    fun sealForTv(
+    fun sealForTvV2(
         tvPublicKeyB64: String,
         sessionId: String,
-        code6: String,
+        tvName: String,
         bundle: LinkCredentialBundle
     ): SealedLinkEnvelope {
-        val cleanCode = normalizeCode6(code6)
-        require(cleanCode.length == 6) { "Confirmation code must be 6 digits" }
-        require(sessionId.isNotBlank()) { "Session id is required" }
+        val cleanTvPub = tvPublicKeyB64.trim()
+        val cleanSession = sessionId.trim()
+        val cleanName = normalizeDeviceName(tvName)
+        require(cleanSession.isNotBlank()) { "Session id is required" }
 
-        val tvPub = decodePublicKey(tvPublicKeyB64)
+        val tvPub = decodePublicKey(cleanTvPub)
         val phoneKeyPair = generateEphemeralKeyPair()
         val phonePubB64 = encodePublicKey(phoneKeyPair.public)
 
-        val aesKey = deriveAesKey(
+        val aesKey = deriveAesKeyV2(
             localPrivateKey = phoneKeyPair.private,
             peerPublicKey = tvPub,
-            tvPublicKeyB64 = tvPublicKeyB64.trim(),
+            tvPublicKeyB64 = cleanTvPub,
             phonePublicKeyB64 = phonePubB64,
-            sessionId = sessionId,
-            code6 = cleanCode
+            sessionId = cleanSession
         )
         val plainBytes = buildJsonObject {
             put("v", PAYLOAD_VERSION)
@@ -128,10 +124,10 @@ object DeviceLinkCrypto {
             val iv = ByteArray(GCM_IV_BYTES).also { random.nextBytes(it) }
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(aesKey, "AES"), GCMParameterSpec(GCM_TAG_BITS, iv))
-            cipher.updateAAD(aadBytes(sessionId))
+            cipher.updateAAD(aadBytesV2(cleanSession, cleanTvPub, cleanName))
             val sealed = cipher.doFinal(plainBytes)
             return SealedLinkEnvelope(
-                sessionId = sessionId,
+                sessionId = cleanSession,
                 phonePublicKeyB64 = phonePubB64,
                 ivB64 = AccountCrypto.b64url(iv),
                 cipherTextB64 = AccountCrypto.b64url(sealed)
@@ -143,24 +139,24 @@ object DeviceLinkCrypto {
     }
 
     /**
-     * TV side: decrypts [envelope] using the TV's ephemeral [tvKeyPair] and its displayed [code6].
-     * Returns null when the sessionId, public key, code6, or ciphertext is invalid.
+     * Protocol v2 (TV side): decrypts [envelope] using the TV's ephemeral [tvKeyPair], binding
+     * [sessionId], [tvPublicKeyB64], and [tvName] in the AEAD associated data.
      */
-    fun openOnTv(
+    fun openOnTvV2(
         tvKeyPair: KeyPair,
         tvPublicKeyB64: String,
         sessionId: String,
-        code6: String,
+        tvName: String,
         envelope: SealedLinkEnvelope
     ): LinkCredentialBundle? {
+        val cleanTvPub = tvPublicKeyB64.trim()
+        val cleanSession = sessionId.trim()
+        val cleanName = normalizeDeviceName(tvName)
         if (!MessageDigest.isEqual(
                 envelope.sessionId.toByteArray(Charsets.UTF_8),
-                sessionId.toByteArray(Charsets.UTF_8)
+                cleanSession.toByteArray(Charsets.UTF_8)
             )
         ) return null
-
-        val cleanCode = normalizeCode6(code6)
-        if (cleanCode.length != 6) return null
 
         return runCatching {
             val phonePub = decodePublicKey(envelope.phonePublicKeyB64)
@@ -169,18 +165,17 @@ object DeviceLinkCrypto {
             val cipherBytes = AccountCrypto.unb64url(envelope.cipherTextB64.trim())
             if (cipherBytes.size <= 16 || cipherBytes.size > 8192) return null
 
-            val aesKey = deriveAesKey(
+            val aesKey = deriveAesKeyV2(
                 localPrivateKey = tvKeyPair.private,
                 peerPublicKey = phonePub,
-                tvPublicKeyB64 = tvPublicKeyB64.trim(),
+                tvPublicKeyB64 = cleanTvPub,
                 phonePublicKeyB64 = envelope.phonePublicKeyB64.trim(),
-                sessionId = sessionId,
-                code6 = cleanCode
+                sessionId = cleanSession
             )
             val plainBytes = try {
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(aesKey, "AES"), GCMParameterSpec(GCM_TAG_BITS, iv))
-                cipher.updateAAD(aadBytes(sessionId))
+                cipher.updateAAD(aadBytesV2(cleanSession, cleanTvPub, cleanName))
                 cipher.doFinal(cipherBytes)
             } finally {
                 aesKey.fill(0)
@@ -203,6 +198,28 @@ object DeviceLinkCrypto {
         }.getOrNull()
     }
 
+    /** Serializes a sealed v2 envelope to JSON ciphertext for the relay table or LAN POST. */
+    fun encodeEnvelopeV2(envelope: SealedLinkEnvelope): String = buildJsonObject {
+        put("v", 2)
+        put("s", envelope.sessionId)
+        put("pk", envelope.phonePublicKeyB64)
+        put("iv", envelope.ivB64)
+        put("ct", envelope.cipherTextB64)
+    }.toString()
+
+    /** Parses a sealed v2 JSON envelope returned by the relay or LAN POST. */
+    fun decodeEnvelopeV2(rawJson: String): SealedLinkEnvelope? = runCatching {
+        val obj = json.parseToJsonElement(rawJson).jsonObject
+        val v = obj["v"]?.jsonPrimitive?.intOrNull ?: 2
+        if (v != 2) return null
+        val s = obj["s"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val pk = obj["pk"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val iv = obj["iv"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val ct = obj["ct"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        if (s.isBlank() || pk.isBlank() || iv.isBlank() || ct.isBlank()) return null
+        SealedLinkEnvelope(sessionId = s, phonePublicKeyB64 = pk, ivB64 = iv, cipherTextB64 = ct)
+    }.getOrNull()
+
     /**
      * Restricts phone-side LAN link requests to private/local network hosts so a crafted link
      * cannot direct the phone to POST encrypted envelopes to an arbitrary internet server.
@@ -222,26 +239,23 @@ object DeviceLinkCrypto {
             a == 127
     }
 
-    /** ECDH shared secret -> HKDF-SHA256 (RFC 5869, 32-byte key). */
-    private fun deriveAesKey(
+    /** Protocol v2 ECDH shared secret -> HKDF-SHA256 (RFC 5869, 32-byte key, no code6). */
+    private fun deriveAesKeyV2(
         localPrivateKey: PrivateKey,
         peerPublicKey: PublicKey,
         tvPublicKeyB64: String,
         phonePublicKeyB64: String,
-        sessionId: String,
-        code6: String
+        sessionId: String
     ): ByteArray {
         val agreement = KeyAgreement.getInstance("ECDH")
         agreement.init(localPrivateKey)
         agreement.doPhase(peerPublicKey, true)
         val shared = agreement.generateSecret()
-        val salt = "quern-link-v1:$sessionId:$code6".toByteArray(Charsets.UTF_8)
-        val info = "quern-link-aes256gcm-v1:$tvPublicKeyB64:$phonePublicKeyB64".toByteArray(Charsets.UTF_8)
+        val salt = "quern-link-v2:$sessionId".toByteArray(Charsets.UTF_8)
+        val info = "quern-link-aes256gcm-v2:$tvPublicKeyB64:$phonePublicKeyB64".toByteArray(Charsets.UTF_8)
         var prk: ByteArray? = null
         return try {
-            // HKDF-Extract(salt, IKM = shared)
             prk = hmacSha256(key = salt, data = shared)
-            // HKDF-Expand(PRK, info, L = 32): single block T(1) = HMAC(PRK, info || 0x01)
             val expandInput = ByteArray(info.size + 1)
             System.arraycopy(info, 0, expandInput, 0, info.size)
             expandInput[info.size] = 0x01
@@ -252,8 +266,8 @@ object DeviceLinkCrypto {
         }
     }
 
-    private fun aadBytes(sessionId: String): ByteArray =
-        "quern-link-v1:$sessionId".toByteArray(Charsets.UTF_8)
+    private fun aadBytesV2(sessionId: String, tvPublicKeyB64: String, tvName: String): ByteArray =
+        "quern-link-v2:$sessionId:$tvPublicKeyB64:$tvName".toByteArray(Charsets.UTF_8)
 
     private fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray {
         val mac = Mac.getInstance("HmacSHA256")

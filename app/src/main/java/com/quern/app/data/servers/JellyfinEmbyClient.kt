@@ -1,5 +1,6 @@
 package com.quern.app.data.servers
 
+import com.quern.app.data.runSuspendCatching
 import com.quern.app.domain.model.CatalogRow
 import com.quern.app.domain.model.Episode
 import com.quern.app.domain.model.MediaDetail
@@ -41,7 +42,7 @@ class JellyfinEmbyClient(
         val base = config.baseUrl.trimEnd('/')
         if (base.isBlank()) return@withContext ServerTestResult(false, "Server URL is required")
 
-        runCatching {
+        runSuspendCatching {
             // If username + password provided without token, authenticate first
             if (config.apiKeyOrToken.isBlank() && config.username.isNotBlank()) {
                 val payload = buildJsonObject {
@@ -102,7 +103,7 @@ class JellyfinEmbyClient(
         val origin = if (config.type == MediaServerType.EMBY) SourceOrigin.EMBY else SourceOrigin.JELLYFIN
         val rows = mutableListOf<CatalogRow>()
 
-        runCatching {
+        runSuspendCatching {
             val req = Request.Builder()
                 .url("$base/Users/$userId/Items?IncludeItemTypes=Movie,Series&Recursive=true&SortBy=DateCreated&SortOrder=Descending&Limit=25&Fields=Overview,ProviderIds,Genres")
                 .header("X-Emby-Token", token)
@@ -132,7 +133,7 @@ class JellyfinEmbyClient(
 
         val origin = if (config.type == MediaServerType.EMBY) SourceOrigin.EMBY else SourceOrigin.JELLYFIN
         val encoded = URLEncoder.encode(query, "UTF-8")
-        runCatching {
+        runSuspendCatching {
             val req = Request.Builder()
                 .url("$base/Users/$userId/Items?SearchTerm=$encoded&IncludeItemTypes=Movie,Series&Recursive=true&Limit=20&Fields=Overview,ProviderIds")
                 .header("X-Emby-Token", token)
@@ -152,7 +153,7 @@ class JellyfinEmbyClient(
         val rawId = itemId.substringAfterLast(":")
         val origin = if (config.type == MediaServerType.EMBY) SourceOrigin.EMBY else SourceOrigin.JELLYFIN
 
-        runCatching {
+        runSuspendCatching {
             val req = Request.Builder()
                 .url("$base/Users/$userId/Items/$rawId")
                 .header("X-Emby-Token", token)
@@ -207,7 +208,7 @@ class JellyfinEmbyClient(
         )
     }
 
-    private fun fetchFirstUserId(base: String, token: String): String? = runCatching {
+    private fun fetchFirstUserId(base: String, token: String): String? = runSuspendCatching {
         val req = Request.Builder()
             .url("$base/Users")
             .header("X-Emby-Token", token)
@@ -225,7 +226,7 @@ class JellyfinEmbyClient(
         userId: String,
         seriesId: String,
         serverId: String
-    ): List<Episode> = runCatching {
+    ): List<Episode> = runSuspendCatching {
         val req = Request.Builder()
             .url("$base/Shows/$seriesId/Episodes?UserId=$userId&Fields=Overview")
             .header("X-Emby-Token", token)

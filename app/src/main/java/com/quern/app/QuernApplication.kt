@@ -1,31 +1,47 @@
 package com.quern.app
 
 import android.app.Application
+import android.util.Log
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.quern.app.data.local.AppIconManager
 import com.quern.app.di.AppContainer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 class QuernApplication : Application(), ImageLoaderFactory {
     lateinit var container: AppContainer
         private set
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
         if (container.syncEngine.hasPendingAccountReset()) {
-            runBlocking { container.syncEngine.finishPendingAccountReset() }
+            runCatching {
+                runBlocking { container.syncEngine.finishPendingAccountReset() }
+            }.onFailure { err ->
+                Log.w("QuernApp", "Pending account reset failed at startup: ${err.javaClass.simpleName}")
+            }
         }
         applySavedLauncherIcon()
         container.syncEngine.start()
     }
 
     internal fun applySavedLauncherIcon() {
-        runCatching {
-            AppIconManager.applySavedIcon(this, container.settingsStore.settings.value.appIcon)
+        val selected = container.settingsStore.settings.value.appIcon
+        if (!AppIconManager.needsApply(this, selected)) return
+        appScope.launch {
+            runCatching {
+                AppIconManager.reconcileSavedIcon(this@QuernApplication) {
+                    container.settingsStore.settings.value.appIcon
+                }
+            }
         }
     }
 

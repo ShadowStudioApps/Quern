@@ -177,6 +177,7 @@ internal fun MatchPlaybackFrameRate(
     }
 }
 
+@OptIn(UnstableApi::class)
 private class PresentationTimeSampler(
     private val onComplete: (PresentationTimeSampler, Float?, Float) -> Unit
 ) : VideoFrameMetadataListener {
@@ -299,17 +300,20 @@ private class FrameRateRequest(private val activity: Activity?, private val isTv
         requestedModeId = null
     }
 
-    private fun setSurfaceRate(surface: Surface, fps: Float): Boolean = runCatching {
-        val compatibility = if (fps > 0f) Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
-            else Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
-        when {
-            Build.VERSION.SDK_INT >= 31 -> surface.setFrameRate(
-                fps, compatibility,
-                Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
-            )
-            Build.VERSION.SDK_INT >= 30 -> surface.setFrameRate(fps, compatibility)
-        }
-    }.isSuccess
+    private fun setSurfaceRate(surface: Surface, fps: Float): Boolean {
+        if (Build.VERSION.SDK_INT < 30) return false
+        return runCatching {
+            val compatibility = if (fps > 0f) Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
+                else Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
+            when {
+                Build.VERSION.SDK_INT >= 31 -> surface.setFrameRate(
+                    fps, compatibility,
+                    Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                )
+                else -> surface.setFrameRate(fps, compatibility)
+            }
+        }.isSuccess
+    }
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

@@ -63,13 +63,17 @@ sealed interface AccountUiMessage {
  * uses [authorizedCall] to talk to the data API.
  */
 class QuernAccount(
-    private val httpClient: OkHttpClient,
+    internal val httpClient: OkHttpClient,
     private val json: Json,
     private val vault: SecureVault
 ) {
     private val baseUrl = QuernCloudConfig.SUPABASE_URL
     private val apiKey = QuernCloudConfig.PUBLISHABLE_KEY
     private val refreshLock = Mutex()
+
+    /** Hook wired by [QuernSyncEngine] so any sign-in retries pending local cleanup first. */
+    @Volatile
+    internal var ensurePendingResetCleared: (suspend () -> Boolean)? = null
 
     private val _state = MutableStateFlow(loadState())
     val state: StateFlow<QuernAccountState> = _state.asStateFlow()
@@ -117,6 +121,7 @@ class QuernAccount(
     fun signedInAtMs(): Long = parseServerTime(vault.getString(KEY_SIGNED_IN_AT))
 
     suspend fun signUp(email: String, password: String): Result<Unit> = runAccount {
+        requireNoPendingReset()
         val cleanEmail = validate(email, password)
         val keys = withContext(Dispatchers.Default) { AccountCrypto.derive(cleanEmail, password) }
         val body = buildJsonObject {
@@ -138,6 +143,7 @@ class QuernAccount(
     }
 
     suspend fun signIn(email: String, password: String): Result<Unit> = runAccount {
+        requireNoPendingReset()
         val cleanEmail = validate(email, password)
         val keys = withContext(Dispatchers.Default) { AccountCrypto.derive(cleanEmail, password) }
         val body = buildJsonObject {
@@ -157,6 +163,7 @@ class QuernAccount(
         authSecret: String,
         encKeyB64: String
     ): Result<Unit> = runAccount {
+        requireNoPendingReset()
         val cleanEmail = AccountCrypto.normalizeEmail(email)
         if (!EMAIL_REGEX.matches(cleanEmail)) throw AccountException(AccountError.INVALID_EMAIL, "Invalid email")
         if (authSecret.isBlank()) throw AccountException(AccountError.WRONG_CREDENTIALS, "Missing authSecret")
@@ -195,7 +202,7 @@ class QuernAccount(
     /** Revoke only this device session, then forget its local credentials. */
     suspend fun signOut() {
         withContext(Dispatchers.IO) {
-            runCatching {
+            com.quern.app.data.runSuspendCatching {
                 authorizedCall { token ->
                     Request.Builder()
                         .url("$baseUrl/auth/v1/logout?scope=local")
@@ -231,6 +238,9 @@ class QuernAccount(
      */
     suspend fun authorizedCall(build: (accessToken: String) -> Request): okhttp3.Response =
         withContext(Dispatchers.IO) {
+            if (vault.getString(QuernSyncEngine.KEY_RESET_PENDING).isNotBlank()) {
+                throw AccountException(AccountError.WRONG_CREDENTIALS, "Account reset pending")
+            }
             val token = vault.getString(KEY_ACCESS_TOKEN)
             if (token.isBlank()) throw AccountException(AccountError.WRONG_CREDENTIALS, "Not signed in")
             val first = httpClient.newCall(withApiKey(build(token))).execute()
@@ -295,25 +305,42 @@ class QuernAccount(
     }
 
     private fun clearSession() {
-        vault.commitStrings(listOf(
-            KEY_ACCESS_TOKEN,
-            KEY_REFRESH_TOKEN,
-            KEY_USER_ID,
-            KEY_EMAIL,
-            KEY_AUTH_SECRET,
-            KEY_ENC_KEY,
-            KEY_PENDING_EMAIL,
-            KEY_SIGNED_IN_AT
-        ).associateWith { "" })
-        _state.value = loadState()
+        try {
+            vault.commitStrings(listOf(
+                KEY_ACCESS_TOKEN,
+                KEY_REFRESH_TOKEN,
+                KEY_USER_ID,
+                KEY_EMAIL,
+                KEY_AUTH_SECRET,
+                KEY_ENC_KEY,
+                KEY_PENDING_EMAIL,
+                KEY_SIGNED_IN_AT
+            ).associateWith { "" })
+        } finally {
+            _state.value = loadState()
+        }
     }
 
-    private fun loadState() = QuernAccountState(
-        isSignedIn = vault.getString(KEY_ACCESS_TOKEN).isNotBlank() && vault.getString(KEY_ENC_KEY).isNotBlank(),
-        email = vault.getString(KEY_EMAIL),
-        userId = vault.getString(KEY_USER_ID),
-        awaitingEmailConfirmation = vault.getString(KEY_PENDING_EMAIL).takeIf { it.isNotBlank() }
-    )
+    private suspend fun requireNoPendingReset() {
+        if (vault.getString(QuernSyncEngine.KEY_RESET_PENDING).isBlank()) return
+        val cleared = ensurePendingResetCleared?.invoke() == true &&
+            vault.getString(QuernSyncEngine.KEY_RESET_PENDING).isBlank()
+        if (!cleared) {
+            throw AccountException(AccountError.SERVER, "Pending account cleanup must finish before signing in")
+        }
+    }
+
+    private fun loadState(): QuernAccountState {
+        if (vault.getString(QuernSyncEngine.KEY_RESET_PENDING).isNotBlank()) {
+            return QuernAccountState()
+        }
+        return QuernAccountState(
+            isSignedIn = vault.getString(KEY_ACCESS_TOKEN).isNotBlank() && vault.getString(KEY_ENC_KEY).isNotBlank(),
+            email = vault.getString(KEY_EMAIL),
+            userId = vault.getString(KEY_USER_ID),
+            awaitingEmailConfirmation = vault.getString(KEY_PENDING_EMAIL).takeIf { it.isNotBlank() }
+        )
+    }
 
     private fun validate(email: String, password: String): String {
         val clean = AccountCrypto.normalizeEmail(email)

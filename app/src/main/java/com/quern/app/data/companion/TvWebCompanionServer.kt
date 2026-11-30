@@ -8,8 +8,11 @@ import com.quern.app.data.sync.AccountCrypto
 import com.quern.app.data.sync.AccountError
 import com.quern.app.data.sync.AccountException
 import com.quern.app.data.sync.CloudSyncManager
+import com.quern.app.data.sync.DeviceLinkClient
 import com.quern.app.data.sync.DeviceLinkCrypto
 import com.quern.app.data.sync.QuernAccount
+import com.quern.app.data.sync.RelayPollResult
+import kotlinx.coroutines.delay
 import com.quern.app.domain.model.AppLanguage
 import com.quern.app.domain.model.AppThemePreset
 import com.quern.app.domain.model.AudioLanguage
@@ -27,6 +30,7 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,7 +46,6 @@ import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
-import java.net.URLEncoder
 import java.security.KeyPair
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -50,25 +53,19 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 data class DeviceLinkSessionState(
     val sessionId: String = "",
     val publicKeyB64: String = "",
-    val code6: String = "",
     val deviceName: String = "",
     val expiresAtMs: Long = 0L,
     val isActive: Boolean = false,
-    val failedAttempts: Int = 0,
-    val maxFailedAttempts: Int = 5,
-    val isLocked: Boolean = false,
+    val isRelayReady: Boolean = false,
     val isCompleted: Boolean = false,
     val isSigningIn: Boolean = false,
+    val isSignedIn: Boolean = false,
     val lastError: String? = null
 ) {
     fun remainingSeconds(nowMs: Long = System.currentTimeMillis()): Long =
@@ -133,11 +130,16 @@ class TvWebCompanionServer(
     private val ipThrottleMap = mutableMapOf<String, IpThrottleState>()
 
     // Ephemeral QR device-linking session (active ONLY while the TV account QR is on screen).
+    // Strictly rate-limited to 1 active session at a time.
     private val linkSessionTtlMs = 5 * 60 * 1000L
-    private val linkMaxFailedAttempts = 5
+    private val linkPollIntervalMs = 2_000L
+    private val linkMinRefreshIntervalMs = 1_500L
     private val linkLock = Any()
-    private val linkJson = Json { ignoreUnknownKeys = true }
     private var linkKeyPair: KeyPair? = null
+    private var linkRelayJob: Job? = null
+    private var linkScope: CoroutineScope? = null
+    private val cancelScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var lastLinkCreatedAtMs: Long = 0L
     private val _deviceLinkState = MutableStateFlow(DeviceLinkSessionState())
     val deviceLinkState: StateFlow<DeviceLinkSessionState> = _deviceLinkState.asStateFlow()
 
@@ -175,52 +177,250 @@ class TvWebCompanionServer(
         return if (anchor.isBlank()) "http://$ip:$port" else "http://$ip:$port/#$anchor"
     }
 
-    /** Starts or reuses an active 5-minute ECDH device-linking session while the TV QR is shown. */
-    fun startDeviceLinkSession(deviceName: String) {
-        synchronized(linkLock) {
+    /** Starts or reuses the single active 5-minute v2 device-linking session while the TV QR is visible. */
+    fun startDeviceLinkSession(deviceName: String, scope: CoroutineScope) {
+        val reuse = synchronized(linkLock) {
+            linkScope = scope
             val curr = _deviceLinkState.value
-            if (curr.isActive && !curr.isExpired() && !curr.isLocked && !curr.isCompleted && linkKeyPair != null) {
-                return
-            }
+            curr.isActive && !curr.isExpired() && !curr.isCompleted && linkKeyPair != null
         }
-        refreshDeviceLinkSession(deviceName)
+        if (reuse) {
+            ensureRelayPollingLocked(scope)
+            return
+        }
+        refreshDeviceLinkSession(deviceName, scope, force = true)
     }
 
-    /** Generates a fresh ephemeral EC P-256 key pair, session id, and 6-digit code (5-minute TTL). */
-    fun refreshDeviceLinkSession(deviceName: String) {
-        val kp = DeviceLinkCrypto.generateEphemeralKeyPair()
-        val pubB64 = DeviceLinkCrypto.encodePublicKey(kp.public)
-        val sessionId = DeviceLinkCrypto.generateSessionId()
-        val code6 = DeviceLinkCrypto.generateCode6()
-        val cleanName = deviceName.trim().take(60).ifBlank { "Quern TV" }
+    /** Generates a fresh ephemeral EC P-256 key pair + 128-bit session id, registers the relay row, and polls every 2s. */
+    fun refreshDeviceLinkSession(deviceName: String, scope: CoroutineScope, force: Boolean = true) {
+        val now = System.currentTimeMillis()
+        val oldSessionToCancel: String?
+        val newSessionId: String
+        val newPubB64: String
+        val cleanName = DeviceLinkCrypto.normalizeDeviceName(deviceName)
+
         synchronized(linkLock) {
+            linkScope = scope
+            val curr = _deviceLinkState.value
+            if (!force && curr.isActive && !curr.isExpired() && !curr.isCompleted && linkKeyPair != null) {
+                return
+            }
+            if (curr.isActive && !curr.isExpired() && !curr.isCompleted &&
+                (now - lastLinkCreatedAtMs) < linkMinRefreshIntervalMs
+            ) {
+                return
+            }
+            oldSessionToCancel = curr.sessionId.takeIf { it.isNotBlank() && !curr.isCompleted }
+            linkRelayJob?.cancel()
+            linkRelayJob = null
+
+            val kp = DeviceLinkCrypto.generateEphemeralKeyPair()
+            newPubB64 = DeviceLinkCrypto.encodePublicKey(kp.public)
+            newSessionId = DeviceLinkCrypto.generateSessionId()
             linkKeyPair = kp
+            lastLinkCreatedAtMs = now
             _deviceLinkState.value = DeviceLinkSessionState(
-                sessionId = sessionId,
-                publicKeyB64 = pubB64,
-                code6 = code6,
+                sessionId = newSessionId,
+                publicKeyB64 = newPubB64,
                 deviceName = cleanName,
-                expiresAtMs = System.currentTimeMillis() + linkSessionTtlMs,
+                expiresAtMs = now + linkSessionTtlMs,
                 isActive = true,
-                failedAttempts = 0,
-                maxFailedAttempts = linkMaxFailedAttempts,
-                isLocked = false,
+                isRelayReady = false,
                 isCompleted = false,
                 isSigningIn = false,
+                isSignedIn = false,
                 lastError = null
             )
         }
         syncNsdAdvertisement()
-        Log.i(TAG, "Device link session refreshed (5m TTL)")
+        launchRelaySessionJob(scope, oldSessionToCancel, newSessionId, newPubB64, cleanName)
     }
 
-    /** Immediately closes the device-linking endpoint and wipes the ephemeral key pair from memory. */
-    fun stopDeviceLinkSession() {
+    private fun ensureRelayPollingLocked(scope: CoroutineScope) {
+        val snap = synchronized(linkLock) {
+            if (linkRelayJob?.isActive == true) return
+            val curr = _deviceLinkState.value
+            if (!curr.isActive || curr.isExpired() || curr.isCompleted || linkKeyPair == null) return
+            curr
+        }
+        launchRelaySessionJob(scope, null, snap.sessionId, snap.publicKeyB64, snap.deviceName, alreadyCreated = snap.isRelayReady)
+    }
+
+    private fun launchRelaySessionJob(
+        scope: CoroutineScope,
+        oldSessionToCancel: String?,
+        sessionId: String,
+        publicKeyB64: String,
+        deviceName: String,
+        alreadyCreated: Boolean = false
+    ) {
+        val job = scope.launch(Dispatchers.IO) {
+            if (!oldSessionToCancel.isNullOrBlank()) {
+                DeviceLinkClient.cancelRelaySession(quernAccount.httpClient, oldSessionToCancel)
+            }
+            var relayReady = alreadyCreated
+            while (isActive) {
+                val curr = synchronized(linkLock) { _deviceLinkState.value }
+                if (!curr.isActive || curr.isCompleted || curr.sessionId != sessionId) return@launch
+                if (curr.isExpired()) {
+                    synchronized(linkLock) {
+                        val latest = _deviceLinkState.value
+                        if (latest.sessionId == sessionId && !latest.isCompleted) {
+                            linkKeyPair = null
+                            _deviceLinkState.value = latest.copy(isActive = false)
+                        }
+                    }
+                    nsdAdvertiser?.stop()
+                    Log.i(TAG, "Device link expired")
+                    return@launch
+                }
+
+                if (!relayReady) {
+                    val created = DeviceLinkClient.createRelaySession(
+                        httpClient = quernAccount.httpClient,
+                        sessionId = sessionId,
+                        tvPublicKeyB64 = publicKeyB64,
+                        tvName = deviceName
+                    )
+                    if (created.isSuccess) {
+                        relayReady = true
+                        synchronized(linkLock) {
+                            val latest = _deviceLinkState.value
+                            if (latest.sessionId == sessionId) {
+                                _deviceLinkState.value = latest.copy(isRelayReady = true)
+                            }
+                        }
+                    } else {
+                        delay(4_000L)
+                        continue
+                    }
+                }
+
+                when (val poll = DeviceLinkClient.pollRelaySession(quernAccount.httpClient, sessionId)) {
+                    RelayPollResult.Pending, RelayPollResult.NetworkError -> {
+                        delay(linkPollIntervalMs)
+                    }
+                    RelayPollResult.Consumed -> {
+                        return@launch
+                    }
+                    RelayPollResult.Expired -> {
+                        synchronized(linkLock) {
+                            val latest = _deviceLinkState.value
+                            if (latest.sessionId == sessionId && !latest.isCompleted) {
+                                linkKeyPair = null
+                                _deviceLinkState.value = latest.copy(isActive = false, expiresAtMs = 0L)
+                            }
+                        }
+                        nsdAdvertiser?.stop()
+                        return@launch
+                    }
+                    is RelayPollResult.Approved -> {
+                        completeFromRelayEnvelope(sessionId, poll.envelopeJson)
+                        return@launch
+                    }
+                }
+            }
+        }
         synchronized(linkLock) {
+            if (_deviceLinkState.value.sessionId == sessionId) {
+                linkRelayJob = job
+            } else {
+                job.cancel()
+            }
+        }
+    }
+
+    private suspend fun completeFromRelayEnvelope(sessionId: String, envelopeJson: String) {
+        val envelope = DeviceLinkCrypto.decodeEnvelopeV2(envelopeJson)
+        val bundle: DeviceLinkCrypto.LinkCredentialBundle? = synchronized(linkLock) {
+            val curr = _deviceLinkState.value
+            val kp = linkKeyPair
+            if (!curr.isActive || curr.isCompleted || kp == null || curr.sessionId != sessionId) {
+                return@synchronized null
+            }
+            val decrypted = envelope?.let {
+                DeviceLinkCrypto.openOnTvV2(
+                    tvKeyPair = kp,
+                    tvPublicKeyB64 = curr.publicKeyB64,
+                    sessionId = curr.sessionId,
+                    tvName = curr.deviceName,
+                    envelope = it
+                )
+            }
+            // Single-use: wipe ephemeral private key regardless of decryption result.
+            linkKeyPair = null
+            nsdAdvertiser?.stop()
+            if (decrypted == null) {
+                _deviceLinkState.value = curr.copy(
+                    isActive = false,
+                    isCompleted = false,
+                    lastError = "Invalid sign-in envelope. Refresh the QR code and try again."
+                )
+                null
+            } else {
+                _deviceLinkState.value = curr.copy(
+                    isCompleted = true,
+                    isActive = false,
+                    isSigningIn = true,
+                    isSignedIn = false,
+                    lastError = null
+                )
+                decrypted
+            }
+        }
+
+        if (bundle == null) return
+
+        val signInRes = quernAccount.signInWithDerivedKeys(
+            email = bundle.email,
+            authSecret = bundle.authSecret,
+            encKeyB64 = bundle.encKeyB64
+        )
+        signInRes.fold(
+            onSuccess = {
+                synchronized(linkLock) {
+                    _deviceLinkState.value = _deviceLinkState.value.copy(
+                        isSigningIn = false,
+                        isSignedIn = true,
+                        lastError = null
+                    )
+                }
+                Log.i(TAG, "Device link consumed")
+                onDataChanged()
+            },
+            onFailure = { err ->
+                val msg = accountErrorText(err)
+                synchronized(linkLock) {
+                    _deviceLinkState.value = _deviceLinkState.value.copy(
+                        isSigningIn = false,
+                        isSignedIn = false,
+                        lastError = msg
+                    )
+                }
+                Log.w(TAG, "Device link sign-in failed")
+            }
+        )
+    }
+
+    /** Immediately stops polling, closes the device-linking endpoint, and wipes the ephemeral key pair. */
+    fun stopDeviceLinkSession() {
+        val oldSessionToCancel: String?
+        val scopeForCancel: CoroutineScope?
+        synchronized(linkLock) {
+            val curr = _deviceLinkState.value
+            oldSessionToCancel = curr.sessionId.takeIf { it.isNotBlank() && !curr.isCompleted }
+            scopeForCancel = linkScope
+            linkRelayJob?.cancel()
+            linkRelayJob = null
             linkKeyPair = null
             _deviceLinkState.value = DeviceLinkSessionState(isActive = false)
         }
         nsdAdvertiser?.stop()
+        if (!oldSessionToCancel.isNullOrBlank()) {
+            (scopeForCancel ?: cancelScope).launch(Dispatchers.IO) {
+                DeviceLinkClient.cancelRelaySession(quernAccount.httpClient, oldSessionToCancel)
+            }
+        }
     }
 
     private fun syncNsdAdvertisement() {
@@ -229,7 +429,7 @@ class TvWebCompanionServer(
         val isServerUp = synchronized(this) { serverSocket?.isClosed == false }
         val snap = synchronized(linkLock) {
             val s = _deviceLinkState.value
-            if (s.isActive && !s.isExpired() && !s.isLocked && !s.isCompleted && linkKeyPair != null) s else null
+            if (s.isActive && !s.isExpired() && !s.isCompleted && linkKeyPair != null) s else null
         }
         if (isServerUp && snap != null) {
             adv.advertise(
@@ -244,15 +444,13 @@ class TvWebCompanionServer(
     }
 
     /**
-     * Returns the public QR link `http://<tv-ip>:<port>/link#pk=<pub>&s=<session>&n=<name>`.
+     * Returns the v2 QR deep link `quern://link?v=2&s=<session>&pk=<pub>&n=<name>`.
      * Contains ONLY the ephemeral public key, session id, and TV name — never anything secret.
      */
     fun getDeviceLinkUrl(): String {
         val st = _deviceLinkState.value
         if (!st.isActive || st.publicKeyB64.isBlank() || st.sessionId.isBlank()) return ""
-        val ip = findLocalIpv4() ?: "127.0.0.1"
-        val encodedName = URLEncoder.encode(st.deviceName, "UTF-8")
-        return "http://$ip:$port/link#pk=${st.publicKeyB64}&s=${st.sessionId}&n=$encodedName"
+        return DeviceLinkClient.buildRelayQrUri(st.sessionId, st.publicKeyB64, st.deviceName)
     }
 
     @Synchronized
@@ -277,19 +475,30 @@ class TvWebCompanionServer(
                     }
                     syncNsdAdvertisement()
                     supervisorScope {
+                        val clientSemaphore = kotlinx.coroutines.sync.Semaphore(MAX_CONCURRENT_CLIENTS)
                         while (isActive && !socket.isClosed) {
                             val client = socket.accept()
+                            clientSemaphore.acquire()
+                            var launched = false
                             synchronized(this@TvWebCompanionServer) {
                                 if (!isActive) {
                                     runCatching { client.close() }
                                 } else {
                                     clientSockets.add(client)
-                                    launch { handleClient(client) }.invokeOnCompletion {
+                                    launched = true
+                                    launch {
+                                        try {
+                                            handleClient(client)
+                                        } finally {
+                                            clientSemaphore.release()
+                                        }
+                                    }.invokeOnCompletion {
                                         runCatching { client.close() }
                                         synchronized(this@TvWebCompanionServer) { clientSockets.remove(client) }
                                     }
                                 }
                             }
+                            if (!launched) clientSemaphore.release()
                         }
                     }
                 }
@@ -457,12 +666,10 @@ class TvWebCompanionServer(
             when {
                 path == "/link" && method.equals("GET", ignoreCase = true) -> {
                     val st = _deviceLinkState.value
-                    val active = st.isActive && !st.isExpired() && !st.isLocked && !st.isCompleted
+                    val active = st.isActive && !st.isExpired() && !st.isCompleted
                     val html = buildDeviceLinkLandingHtml(
                         deviceName = st.deviceName.ifBlank { "Quern TV" },
-                        isActive = active,
-                        errorMsg = null,
-                        successMsg = null
+                        isActive = active
                     )
                     writeHttpResponse(s, "200 OK", html)
                     return
@@ -477,10 +684,6 @@ class TvWebCompanionServer(
                 }
                 path == "/api/link/complete" && method.equals("POST", ignoreCase = true) -> {
                     handleDeviceLinkComplete(s, rawBody)
-                    return
-                }
-                path == "/link-fallback" && method.equals("POST", ignoreCase = true) -> {
-                    handleDeviceLinkFallback(s, parseForm(rawBody))
                     return
                 }
             }
@@ -578,7 +781,7 @@ class TvWebCompanionServer(
         val now = System.currentTimeMillis()
         val st = synchronized(linkLock) {
             val curr = _deviceLinkState.value
-            if (curr.isActive && !curr.isExpired(now) && !curr.isLocked && !curr.isCompleted && linkKeyPair != null) {
+            if (curr.isActive && !curr.isExpired(now) && !curr.isCompleted && linkKeyPair != null) {
                 curr
             } else {
                 null
@@ -590,7 +793,7 @@ class TvWebCompanionServer(
         }
         val body = buildJsonObject {
             put("active", true)
-            put("v", 1)
+            put("v", 2)
             put("deviceName", st.deviceName)
             put("s", st.sessionId)
             put("pk", st.publicKeyB64)
@@ -612,19 +815,19 @@ class TvWebCompanionServer(
         if (!matches || !st.isActive) {
             val body = buildJsonObject {
                 put("active", false)
-                put("locked", st.isLocked)
+                put("locked", false)
                 put("completed", st.isCompleted)
-                put("error", if (st.isCompleted) "already_used" else if (st.isLocked) "locked" else "inactive")
+                put("error", if (st.isCompleted) "already_used" else "inactive")
             }.toString()
             writeJsonResponse(socket, "404 Not Found", body)
             return
         }
         val expired = st.isExpired(now)
         val body = buildJsonObject {
-            put("active", !expired && !st.isLocked && !st.isCompleted)
+            put("active", !expired && !st.isCompleted)
             put("deviceName", st.deviceName)
             put("expiresInSec", st.remainingSeconds(now))
-            put("locked", st.isLocked)
+            put("locked", false)
             put("completed", st.isCompleted)
         }.toString()
         writeJsonResponse(socket, if (expired) "410 Gone" else "200 OK", body)
@@ -635,21 +838,16 @@ class TvWebCompanionServer(
             writeJsonResponse(socket, "413 Payload Too Large", """{"ok":false,"error":"too_large"}""")
             return
         }
-        val obj = runCatching { linkJson.parseToJsonElement(rawBody).jsonObject }.getOrNull()
-        if (obj == null) {
+        val envelope = DeviceLinkCrypto.decodeEnvelopeV2(rawBody)
+        if (envelope == null) {
             writeJsonResponse(socket, "400 Bad Request", """{"ok":false,"error":"bad_json"}""")
             return
         }
-        val envelope = DeviceLinkCrypto.SealedLinkEnvelope(
-            sessionId = obj["s"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            phonePublicKeyB64 = obj["pk"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            ivB64 = obj["iv"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            cipherTextB64 = obj["ct"]?.jsonPrimitive?.contentOrNull.orEmpty()
-        )
 
         var errorStatus = ""
         var errorJson = ""
         var decrypted: DeviceLinkCrypto.LinkCredentialBundle? = null
+        var completedSessionId: String? = null
 
         synchronized(linkLock) {
             val now = System.currentTimeMillis()
@@ -659,16 +857,14 @@ class TvWebCompanionServer(
                     errorStatus = "409 Conflict"
                     errorJson = """{"ok":false,"error":"already_used"}"""
                 }
-                curr.isLocked || curr.failedAttempts >= curr.maxFailedAttempts -> {
-                    errorStatus = "423 Locked"
-                    errorJson = """{"ok":false,"error":"locked"}"""
-                }
                 !curr.isActive || linkKeyPair == null -> {
                     errorStatus = "403 Forbidden"
                     errorJson = """{"ok":false,"error":"inactive"}"""
                 }
                 curr.isExpired(now) -> {
                     linkKeyPair = null
+                    linkRelayJob?.cancel()
+                    linkRelayJob = null
                     _deviceLinkState.value = curr.copy(isActive = false)
                     nsdAdvertiser?.stop()
                     errorStatus = "410 Gone"
@@ -683,39 +879,27 @@ class TvWebCompanionServer(
                 }
                 else -> {
                     val kp = linkKeyPair!!
-                    val bundle = DeviceLinkCrypto.openOnTv(
+                    val bundle = DeviceLinkCrypto.openOnTvV2(
                         tvKeyPair = kp,
                         tvPublicKeyB64 = curr.publicKeyB64,
                         sessionId = curr.sessionId,
-                        code6 = curr.code6,
+                        tvName = curr.deviceName,
                         envelope = envelope
                     )
                     if (bundle == null) {
-                        val nextFails = curr.failedAttempts + 1
-                        val locked = nextFails >= curr.maxFailedAttempts
-                        val attemptsLeft = (curr.maxFailedAttempts - nextFails).coerceAtLeast(0)
-                        if (locked) linkKeyPair = null
-                        _deviceLinkState.value = curr.copy(
-                            failedAttempts = nextFails,
-                            isLocked = locked,
-                            isActive = !locked
-                        )
-                        if (locked) nsdAdvertiser?.stop()
-                        Log.w(TAG, "Device link rejected: wrong code ($nextFails/${curr.maxFailedAttempts})")
-                        errorStatus = if (locked) "423 Locked" else "403 Forbidden"
-                        errorJson = buildJsonObject {
-                            put("ok", false)
-                            put("error", "wrong_code")
-                            put("attemptsLeft", attemptsLeft)
-                            put("locked", locked)
-                        }.toString()
+                        errorStatus = "403 Forbidden"
+                        errorJson = """{"ok":false,"error":"invalid_envelope"}"""
                     } else {
                         // Single-use guarantee: consume session and wipe ephemeral private key BEFORE network I/O.
                         linkKeyPair = null
+                        linkRelayJob?.cancel()
+                        linkRelayJob = null
+                        completedSessionId = curr.sessionId
                         _deviceLinkState.value = curr.copy(
                             isCompleted = true,
                             isActive = false,
                             isSigningIn = true,
+                            isSignedIn = false,
                             lastError = null
                         )
                         nsdAdvertiser?.stop()
@@ -731,6 +915,8 @@ class TvWebCompanionServer(
             return
         }
 
+        completedSessionId?.let { DeviceLinkClient.cancelRelaySession(quernAccount.httpClient, it) }
+
         val signInRes = quernAccount.signInWithDerivedKeys(
             email = bundle.email,
             authSecret = bundle.authSecret,
@@ -739,9 +925,13 @@ class TvWebCompanionServer(
         signInRes.fold(
             onSuccess = {
                 synchronized(linkLock) {
-                    _deviceLinkState.value = _deviceLinkState.value.copy(isSigningIn = false, lastError = null)
+                    _deviceLinkState.value = _deviceLinkState.value.copy(
+                        isSigningIn = false,
+                        isSignedIn = true,
+                        lastError = null
+                    )
                 }
-                Log.i(TAG, "Device link completed and TV signed in")
+                Log.i(TAG, "Device link consumed")
                 onDataChanged()
                 val okBody = buildJsonObject {
                     put("ok", true)
@@ -752,7 +942,11 @@ class TvWebCompanionServer(
             onFailure = { err ->
                 val msg = accountErrorText(err)
                 synchronized(linkLock) {
-                    _deviceLinkState.value = _deviceLinkState.value.copy(isSigningIn = false, lastError = msg)
+                    _deviceLinkState.value = _deviceLinkState.value.copy(
+                        isSigningIn = false,
+                        isSignedIn = false,
+                        lastError = msg
+                    )
                 }
                 Log.w(TAG, "Device link auth grant failed")
                 writeJsonResponse(socket, "502 Bad Gateway", """{"ok":false,"error":"auth_failed"}""")
@@ -760,119 +954,9 @@ class TvWebCompanionServer(
         )
     }
 
-    private suspend fun handleDeviceLinkFallback(socket: Socket, form: Map<String, String>) {
-        val submittedSession = form["s"].orEmpty().trim()
-        val submittedCode = DeviceLinkCrypto.normalizeCode6(form["code6"].orEmpty())
-        val email = form["email"].orEmpty().trim()
-        val password = form["password"].orEmpty()
-
-        var tvName = "Quern TV"
-        var errMsg: String? = null
-        var allowed = false
-
-        synchronized(linkLock) {
-            val now = System.currentTimeMillis()
-            val curr = _deviceLinkState.value
-            tvName = curr.deviceName.ifBlank { "Quern TV" }
-            when {
-                curr.isCompleted -> errMsg = "This QR code has already been used."
-                curr.isLocked || curr.failedAttempts >= curr.maxFailedAttempts ->
-                    errMsg = "Too many wrong codes. Refresh the QR code on your TV."
-                !curr.isActive || linkKeyPair == null ->
-                    errMsg = "Sign-in QR is no longer active on this TV."
-                curr.isExpired(now) -> {
-                    linkKeyPair = null
-                    _deviceLinkState.value = curr.copy(isActive = false)
-                    errMsg = "This QR code expired. Refresh it on your TV and scan again."
-                }
-                !MessageDigest.isEqual(
-                    curr.sessionId.toByteArray(Charsets.UTF_8),
-                    submittedSession.toByteArray(Charsets.UTF_8)
-                ) -> errMsg = "Session mismatch. Scan the latest QR code on your TV."
-                submittedCode.length != 6 || !MessageDigest.isEqual(
-                    curr.code6.toByteArray(Charsets.UTF_8),
-                    submittedCode.toByteArray(Charsets.UTF_8)
-                ) -> {
-                    val nextFails = curr.failedAttempts + 1
-                    val locked = nextFails >= curr.maxFailedAttempts
-                    if (locked) linkKeyPair = null
-                    _deviceLinkState.value = curr.copy(
-                        failedAttempts = nextFails,
-                        isLocked = locked,
-                        isActive = !locked
-                    )
-                    if (locked) nsdAdvertiser?.stop()
-                    errMsg = if (locked) {
-                        "Too many wrong codes. Refresh the QR code on your TV."
-                    } else {
-                        "Wrong 6-digit code (${curr.maxFailedAttempts - nextFails} attempts left)."
-                    }
-                }
-                else -> {
-                    linkKeyPair = null
-                    _deviceLinkState.value = curr.copy(
-                        isCompleted = true,
-                        isActive = false,
-                        isSigningIn = true,
-                        lastError = null
-                    )
-                    nsdAdvertiser?.stop()
-                    allowed = true
-                }
-            }
-        }
-
-        if (!allowed) {
-            val html = buildDeviceLinkLandingHtml(
-                deviceName = tvName,
-                isActive = _deviceLinkState.value.isActive,
-                errorMsg = errMsg,
-                successMsg = null,
-                initialSessionId = submittedSession,
-                expandFallback = true
-            )
-            writeHttpResponse(socket, "403 Forbidden", html)
-            return
-        }
-
-        val res = quernAccount.signIn(email, password)
-        res.fold(
-            onSuccess = {
-                synchronized(linkLock) {
-                    _deviceLinkState.value = _deviceLinkState.value.copy(isSigningIn = false, lastError = null)
-                }
-                onDataChanged()
-                val html = buildDeviceLinkLandingHtml(
-                    deviceName = tvName,
-                    isActive = false,
-                    errorMsg = null,
-                    successMsg = "Signed in as ${quernAccount.state.value.email}. Your TV is now syncing."
-                )
-                writeHttpResponse(socket, "200 OK", html)
-            },
-            onFailure = { err ->
-                val msg = accountErrorText(err)
-                synchronized(linkLock) {
-                    _deviceLinkState.value = _deviceLinkState.value.copy(isSigningIn = false, lastError = msg)
-                }
-                val html = buildDeviceLinkLandingHtml(
-                    deviceName = tvName,
-                    isActive = false,
-                    errorMsg = "$msg Refresh the QR code on your TV to try again.",
-                    successMsg = null
-                )
-                writeHttpResponse(socket, "400 Bad Request", html)
-            }
-        )
-    }
-
     private fun buildDeviceLinkLandingHtml(
         deviceName: String,
-        isActive: Boolean,
-        errorMsg: String?,
-        successMsg: String?,
-        initialSessionId: String = "",
-        expandFallback: Boolean = false
+        isActive: Boolean
     ): String = """
         <!DOCTYPE html>
         <html lang="en">
@@ -886,48 +970,25 @@ class TvWebCompanionServer(
           .box { width:100%; max-width:430px; background:#0A121B; border:1px solid #28425C; border-radius:18px; padding:26px; }
           h1 { margin:0 0 6px; font-size:21px; }
           .sub { color:#94A3B8; font-size:13.5px; margin-bottom:18px; line-height:1.5; }
-          .err { background:rgba(239,68,68,.15); border:1px solid rgba(239,68,68,.45); color:#FCA5A5;
-            padding:10px 12px; border-radius:10px; font-size:13px; margin-bottom:14px; }
-          .ok { background:rgba(16,185,129,.16); border:1px solid rgba(16,185,129,.45); color:#6EE7B7;
-            padding:12px 14px; border-radius:10px; font-size:13.5px; margin-bottom:14px; }
           .btn { display:block; width:100%; box-sizing:border-box; text-align:center; text-decoration:none;
             padding:13px 16px; border-radius:12px; border:none; background:#345372; color:#FFF;
             font-size:15px; font-weight:700; cursor:pointer; }
           .btn-sec { background:#132131; border:1px solid #28425C; margin-top:10px; font-size:13.5px; font-weight:600; }
-          .divider { text-align:center; color:#64748B; font-size:12px; margin:18px 0 14px; }
-          label { display:block; color:#94A3B8; font-size:12px; margin:10px 0 4px; }
-          input { width:100%; box-sizing:border-box; padding:11px 12px; border-radius:10px; border:1px solid #28425C;
-            background:#132131; color:#FFF; font-size:15px; }
-          input.code { font-family:monospace; letter-spacing:4px; text-align:center; font-size:18px; }
-          .note { color:#64748B; font-size:11.5px; margin-top:14px; line-height:1.45; }
+          .divider { text-align:center; color:#64748B; font-size:12px; margin:18px 0 0; line-height:1.5; }
           .hidden { display:none; }
         </style>
         </head>
         <body>
           <div class="box">
             <h1 id="tvTitle">Sign in to ${escapeHtml(deviceName)}</h1>
-            ${if (!successMsg.isNullOrBlank()) """<div class="ok">${escapeHtml(successMsg)}</div>""" else ""}
-            ${if (!errorMsg.isNullOrBlank()) """<div class="err">${escapeHtml(errorMsg)}</div>""" else ""}
-            ${if (isActive && successMsg.isNullOrBlank()) """
-            <div class="sub" id="introText">If Quern is installed and signed in on this phone, open it to approve this TV with end-to-end encryption — no password typing needed.</div>
+            ${if (isActive) """
+            <div class="sub" id="introText">Open Quern on this phone to approve this TV with end-to-end encryption — no password typing needed.</div>
             <a id="openAppBtn" class="btn" href="#">Open in Quern</a>
-            <div class="divider">App not opening? Open this page in Chrome from your camera's browser menu, then tap Open in Quern. You can also sign in below.</div>
-            <button type="button" id="toggleFallbackBtn" class="btn btn-sec" onclick="document.getElementById('fallbackForm').classList.toggle('hidden')">Sign in with email &amp; password</button>
-            <form id="fallbackForm" class="${if (expandFallback) "" else "hidden"}" method="POST" action="/link-fallback">
-              <input type="hidden" name="s" id="sessionField" value="${escapeHtml(initialSessionId)}"/>
-              <label>6-digit code shown on TV</label>
-              <input class="code" name="code6" inputmode="numeric" maxlength="7" placeholder="000 000" autocomplete="off" required/>
-              <label>Quern account email</label>
-              <input name="email" type="email" autocomplete="email" placeholder="you@example.com" required/>
-              <label>Password</label>
-              <input name="password" type="password" autocomplete="current-password" minlength="${AccountCrypto.MIN_PASSWORD_LENGTH}" required/>
-              <button type="submit" class="btn" style="margin-top:14px">Sign In TV</button>
-            </form>
-            <div class="note">Email sign-in below sends your credentials over local Wi-Fi without HTTPS. Use the Quern app option for encrypted device linking.</div>
-            """ else if (successMsg.isNullOrBlank()) """
+            <div class="divider">App not opening? Open this page in Chrome from your camera's browser menu, then tap Open in Quern, or use Settings &rarr; Account &rarr; Link a TV in the Quern app.</div>
+            """ else """
             <div class="sub">The sign-in QR code is no longer active on this TV. Open Settings &rarr; Accounts &amp; Sync on your TV to show a new QR code.</div>
             <a class="btn btn-sec" href="/#account">Open TV Companion</a>
-            """ else ""}
+            """}
           </div>
           <script>
             (function () {
@@ -940,34 +1001,21 @@ class TvWebCompanionServer(
                 var titleEl = document.getElementById('tvTitle');
                 if (titleEl) titleEl.textContent = 'Sign in to ' + n;
               }
-              var sf = document.getElementById('sessionField');
-              if (sf && s) sf.value = s;
-              var isFallback = location.search.indexOf('fallback=1') !== -1;
-              if (isFallback) {
-                var ff0 = document.getElementById('fallbackForm');
-                if (ff0) ff0.classList.remove('hidden');
-                var intro = document.getElementById('introText');
-                if (intro) intro.textContent = 'If Quern did not open, try Chrome or sign in here. Enter the 6-digit code shown on your TV and your Quern account below.';
-              }
               var btn = document.getElementById('openAppBtn');
               if (btn && pk && s) {
-                var qs = 'host=' + encodeURIComponent(location.origin)
+                var qs = 'v=2&host=' + encodeURIComponent(location.origin)
                   + '&pk=' + encodeURIComponent(pk)
                   + '&s=' + encodeURIComponent(s)
                   + '&n=' + encodeURIComponent(n);
-                var fallbackUrl = location.origin + '/link?fallback=1' + location.hash;
                 var isAndroid = /Android/i.test(navigator.userAgent || '');
                 if (isAndroid) {
                   btn.href = 'intent://link?' + qs
-                    + '#Intent;scheme=quern;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;package=com.quern.app;'
-                    + 'S.browser_fallback_url=' + encodeURIComponent(fallbackUrl) + ';end';
+                    + '#Intent;scheme=quern;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;package=com.quern.app;end';
                 } else {
                   btn.href = 'quern://link?' + qs;
                 }
               } else if (btn) {
                 btn.classList.add('hidden');
-                var ff = document.getElementById('fallbackForm');
-                if (ff) ff.classList.remove('hidden');
               }
             })();
           </script>
@@ -1019,7 +1067,7 @@ class TvWebCompanionServer(
         "/server", "/server-remove" -> "servers"
         "/profile-switch", "/profile-create" -> "profiles"
         "/tv-settings" -> "settings"
-        "/stremio-sync", "/nuvio-import" -> "import"
+        "/stremio-sync", "/json-import" -> "import"
         "/sync-account", "/sync-import" -> "account"
         else -> "overview"
     }
@@ -1141,9 +1189,9 @@ class TvWebCompanionServer(
             val authKey = form["auth_key"].orEmpty()
             cloudSyncManager.syncFromStremio(email, password, authKey).fold({ it }, { "Error: ${it.message}" })
         }
-        "/nuvio-import" -> {
+        "/json-import" -> {
             val data = form["data"].orEmpty()
-            cloudSyncManager.importFromNuvio(data).fold({ it }, { "Error: ${it.message}" })
+            cloudSyncManager.importJsonBackup(data).fold({ it }, { "Error: ${it.message}" })
         }
         else -> "Saved."
     }
@@ -1650,7 +1698,7 @@ class TvWebCompanionServer(
                   <h3>Bulk Import Addons &amp; JSON Backup</h3>
                   <span class="badge">JSON Backup / Manifest List</span>
                 </div>
-                <form method="POST" action="/nuvio-import">
+                <form method="POST" action="/json-import">
                   $pairField
                   <input type="hidden" name="tab" value="import"/>
                   <label class="field-label">Paste an Exported JSON Backup, Backup URL, or Multiple manifest.json Links</label>
@@ -1922,5 +1970,6 @@ class TvWebCompanionServer(
 
     companion object {
         private const val TAG = "TvCompanion"
+        private const val MAX_CONCURRENT_CLIENTS = 16
     }
 }

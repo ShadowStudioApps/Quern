@@ -25,6 +25,14 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
+-keep,includedescriptorclasses class com.quern.app.data.update.**$$serializer { *; }
+-keepclassmembers class com.quern.app.data.update.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.quern.app.data.update.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
 # OkHttp / Media3 / Room safe rules
 -dontwarn okhttp3.**
 -dontwarn okio.**

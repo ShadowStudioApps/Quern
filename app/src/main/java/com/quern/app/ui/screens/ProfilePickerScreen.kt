@@ -1,12 +1,17 @@
 package com.quern.app.ui.screens
 
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalWindowInfo
+import com.quern.app.ui.components.QuernFocusTextButton
+import com.quern.app.ui.components.QuernAlertDialog
+import com.quern.app.data.local.PinHasher
+import com.quern.app.data.local.PinMigrationState
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
@@ -33,10 +38,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,11 +70,9 @@ import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LumaTextSecondary
 import com.quern.app.ui.theme.qString
 
-private const val MAX_PROFILES = 6
-
 /** "+" tile after the profiles: opens the create-profile dialog. Same size and focus style as a profile. */
 @Composable
-private fun AddProfileTile(avatarSize: Dp = 132.dp, onClick: () -> Unit) {
+private fun AddProfileTile(avatarSize: Dp = 132.dp, focusRequester: FocusRequester, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val scale = animateFloatAsState(
         targetValue = if (focused) 1.1f else 1f,
@@ -81,6 +87,7 @@ private fun AddProfileTile(avatarSize: Dp = 132.dp, onClick: () -> Unit) {
                 scaleY = scale.value
                 alpha = if (focused) 1f else 0.7f
             }
+            .focusRequester(focusRequester)
             .tvClickable(onFocusChangedState = { focused = it }, onClick = onClick)
             .padding(8.dp)
     ) {
@@ -121,6 +128,25 @@ private fun AddProfileTile(avatarSize: Dp = 132.dp, onClick: () -> Unit) {
     }
 }
 
+@Composable
+private fun ProfilePickerBackdrop(
+    profiles: List<UserProfile>,
+    activeProfileId: String,
+    focusedProfileIdFlow: StateFlow<String>,
+    palette: com.quern.app.ui.theme.QuernPalette
+) {
+    val focusedProfileId by focusedProfileIdFlow.collectAsState()
+    val focusedProfile = remember(profiles, focusedProfileId, activeProfileId) {
+        profiles.firstOrNull { it.id == focusedProfileId }
+            ?: profiles.firstOrNull { it.id == activeProfileId }
+            ?: profiles.firstOrNull()
+    }
+    ProfileBackgroundLayer(
+        profile = focusedProfile,
+        palette = palette
+    )
+}
+
 /**
  * Full-screen "Who's watching?" picker shown at launch and from the rail's profile button.
  * Locked profiles go through the existing PIN keypad (with its attempt lockout) before switching.
@@ -132,31 +158,44 @@ fun ProfilePickerScreen(
     isAr: Boolean,
     onProfileChosen: (String) -> Unit,
     onDismiss: () -> Unit,
-    onCreateProfile: (UserProfile) -> Unit
+    onCreateProfile: (UserProfile) -> Unit,
+    pinMigrationState: PinMigrationState = PinMigrationState.DONE,
+    onRetryPinMigration: () -> Unit = {},
+    onClearProfilePin: (String) -> Unit = {}
 ) {
     val palette = LocalQuernPalette.current
     val activeFocus = remember { FocusRequester() }
-    var pinTarget by remember { mutableStateOf<UserProfile?>(null) }
+    var pinTargetId by remember { mutableStateOf<String?>(null) }
+    val pinTarget = profiles.firstOrNull { it.id == pinTargetId }
+    var forgotPin by remember { mutableStateOf(false) }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+
     var showCreate by remember { mutableStateOf(false) }
-    var focusedProfileId by remember(activeProfileId) { mutableStateOf(activeProfileId) }
-    val focusedProfile = remember(profiles, focusedProfileId, activeProfileId) {
-        profiles.firstOrNull { it.id == focusedProfileId }
-            ?: profiles.firstOrNull { it.id == activeProfileId }
-            ?: profiles.firstOrNull()
-    }
+    val focusedProfileIdFlow = remember { MutableStateFlow(activeProfileId) }
+    LaunchedEffect(activeProfileId) { focusedProfileIdFlow.value = activeProfileId }
     val scope = rememberCoroutineScope()
+    var dialogOpener by remember { mutableStateOf<FocusRequester?>(null) }
 
     // BACK keeps the current profile and closes the picker.
     BackHandler(enabled = pinTarget == null && !showCreate) { onDismiss() }
 
-    LaunchedEffect(Unit) { runCatching { activeFocus.requestFocus() } }
+    LaunchedEffect(windowFocused, pinTargetId, showCreate) {
+        if (windowFocused && pinTargetId == null && !showCreate) {
+            withFrameNanos { }
+            runCatching { (dialogOpener ?: activeFocus).requestFocus() }
+                .onFailure { runCatching { activeFocus.requestFocus() } }
+            dialogOpener = null
+        }
+    }
 
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
-        ProfileBackgroundLayer(
-            profile = focusedProfile,
+        ProfilePickerBackdrop(
+            profiles = profiles,
+            activeProfileId = activeProfileId,
+            focusedProfileIdFlow = focusedProfileIdFlow,
             palette = palette
         )
 
@@ -192,6 +231,7 @@ fun ProfilePickerScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 profiles.forEach { profile ->
+                    val profileFocus = remember(profile.id) { FocusRequester() }
                     var focused by remember { mutableStateOf(false) }
                     val scale = animateFloatAsState(
                         targetValue = if (focused) 1.07f else 1f,
@@ -202,7 +242,7 @@ fun ProfilePickerScreen(
                     Box(
                         modifier = Modifier
                             .size(width = tileWidth, height = tileHeight)
-                            .then(if (profile.id == activeProfileId) Modifier.focusRequester(activeFocus) else Modifier)
+                            .focusRequester(if (profile.id == activeProfileId) activeFocus else profileFocus)
                             .graphicsLayer {
                                 scaleX = scale.value
                                 scaleY = scale.value
@@ -217,10 +257,13 @@ fun ProfilePickerScreen(
                             .tvClickable(
                                 onFocusChangedState = { isF ->
                                     focused = isF
-                                    if (isF) focusedProfileId = profile.id
+                                    if (isF) focusedProfileIdFlow.value = profile.id
                                 },
                                 onClick = {
-                                    if (profile.isLocked) pinTarget = profile else onProfileChosen(profile.id)
+                                    if (profile.isLocked && profile.id != activeProfileId) {
+                                        dialogOpener = profileFocus
+                                        pinTargetId = profile.id
+                                    } else onProfileChosen(profile.id)
                                 }
                             ),
                         contentAlignment = Alignment.Center
@@ -279,7 +322,11 @@ fun ProfilePickerScreen(
                     }
                 }
                 if (profiles.size < MAX_PROFILES) {
-                    AddProfileTile(avatarSize = avatarSize, onClick = { showCreate = true })
+                    val addFocus = remember { FocusRequester() }
+                    AddProfileTile(avatarSize = avatarSize, focusRequester = addFocus, onClick = {
+                        dialogOpener = addFocus
+                        showCreate = true
+                    })
                 }
             }
         }
@@ -287,7 +334,6 @@ fun ProfilePickerScreen(
 
     if (showCreate) {
         CreateProfileDialog(
-            isAr = isAr,
             onDismiss = { showCreate = false },
             onCreate = { name, colorHex, pin, avatarKey, avatarUrl ->
                 showCreate = false
@@ -297,17 +343,53 @@ fun ProfilePickerScreen(
     }
 
     pinTarget?.let { target ->
-        PinKeypadDialog(
-            profileId = target.id,
-            title = target.name,
-            subtitle = qString(R.string.profile_picker_pin_subtitle),
-            expectedPinHash = target.pinCode,
-            isAr = isAr,
-            onDismiss = { pinTarget = null },
-            onPinAccepted = {
-                pinTarget = null
-                onProfileChosen(target.id)
+        when {
+            forgotPin -> ForgotProfilePinDialog(
+                target = target,
+                isAr = isAr,
+                onDismiss = {
+                    forgotPin = false
+                    pinTargetId = null
+                },
+                onConfirm = {
+                    onClearProfilePin(target.id)
+                    forgotPin = false
+                    pinTargetId = null
+                }
+            )
+            pinMigrationState == PinMigrationState.MIGRATING || !PinHasher.isHashed(target.pinCode) -> {
+                val migrating = pinMigrationState == PinMigrationState.MIGRATING
+                QuernAlertDialog(
+                    onDismissRequest = { pinTargetId = null },
+                    title = { Text(qString(R.string.profile_picker_pin_subtitle)) },
+                    text = { Text(qString(if (migrating) R.string.profile_pin_migration_pending else R.string.profile_pin_migration_retry)) },
+                    confirmButton = {
+                        QuernFocusTextButton(
+                            onClick = if (migrating) ({ pinTargetId = null }) else onRetryPinMigration
+                        ) {
+                            Text(qString(if (migrating) R.string.common_cancel else R.string.profile_pin_retry_button))
+                        }
+                    },
+                    dismissButton = if (migrating) null else ({
+                        QuernFocusTextButton(onClick = { pinTargetId = null }) {
+                            Text(qString(R.string.common_cancel))
+                        }
+                    })
+                )
             }
-        )
+            else -> PinKeypadDialog(
+                profileId = target.id,
+                title = target.name,
+                subtitle = qString(R.string.profile_picker_pin_subtitle),
+                expectedPinHash = target.pinCode,
+                isAr = isAr,
+                onForgotPin = { forgotPin = true },
+                onDismiss = { pinTargetId = null },
+                onPinAccepted = {
+                    pinTargetId = null
+                    onProfileChosen(target.id)
+                }
+            )
+        }
     }
 }

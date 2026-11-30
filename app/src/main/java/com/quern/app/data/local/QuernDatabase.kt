@@ -117,6 +117,9 @@ interface WatchHistoryDao {
     @Query("DELETE FROM watch_history WHERE profileId = :profileId AND contentId = :contentId")
     suspend fun delete(profileId: String, contentId: String)
 
+    @Query("SELECT contentId FROM watch_history WHERE profileId = :profileId")
+    suspend fun getContentIdsForProfile(profileId: String): List<String>
+
     @Query("DELETE FROM watch_history WHERE profileId = :profileId")
     suspend fun deleteAllForProfile(profileId: String)
 
@@ -141,6 +144,9 @@ interface FavoriteDao {
 
     @Query("DELETE FROM favorites WHERE profileId = :profileId AND contentId = :contentId")
     suspend fun delete(profileId: String, contentId: String)
+
+    @Query("SELECT contentId FROM favorites WHERE profileId = :profileId")
+    suspend fun getContentIdsForProfile(profileId: String): List<String>
 
     @Query("DELETE FROM favorites WHERE profileId = :profileId")
     suspend fun deleteAllForProfile(profileId: String)

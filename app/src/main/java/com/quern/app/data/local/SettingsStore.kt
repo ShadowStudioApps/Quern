@@ -44,9 +44,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 /**
@@ -87,6 +88,7 @@ private data class NonSecretSettingsSnapshot(
     val autoPlayNext: Boolean = true,
     val nextEpisodeCountdownSec: Int = 10,
     val hiddenCatalogKeys: List<String> = emptyList(),
+    val homeRowOrder: List<String> = emptyList(),
     val updateChannel: String = UpdateChannel.STABLE.name,
     val showWhatsNewAfterUpdate: Boolean = true,
 )
@@ -204,27 +206,6 @@ class SettingsStore(context: Context) {
     fun applyPreset(preset: QuernDevicePreset) {
         update { curr ->
             when (preset) {
-                QuernDevicePreset.TV -> curr.copy(
-                    uiModeOverride = UiModeOverride.TV,
-                    navigationStyle = NavigationStyle.SIDEBAR_LEFT,
-                    showHeroBanner = true,
-                    showPosterLabels = true,
-                    cardSize = CardSizePreset.STANDARD,
-                    cardCorner = CardCornerPreset.ROUNDED,
-                    fontScale = FontScalePreset.STANDARD,
-                    bufferProfile = BufferProfile.BALANCED,
-                    amoledPureBlack = true
-                )
-                QuernDevicePreset.PHONE -> curr.copy(
-                    uiModeOverride = UiModeOverride.PHONE,
-                    navigationStyle = NavigationStyle.TOP_BAR,
-                    showHeroBanner = true,
-                    showPosterLabels = true,
-                    cardSize = CardSizePreset.COMPACT,
-                    cardCorner = CardCornerPreset.ROUNDED,
-                    fontScale = FontScalePreset.STANDARD,
-                    bufferProfile = BufferProfile.BALANCED
-                )
                 QuernDevicePreset.LOW_END -> curr.copy(
                     showHeroBanner = false,
                     showPosterLabels = true,
@@ -248,12 +229,79 @@ class SettingsStore(context: Context) {
         return JsonObject(all.filterKeys { it !in SYNC_EXCLUDED_KEYS })
     }
 
-    /** Applies a remote `settings` section. Unknown keys are ignored; unknown enum values keep the current value. */
+    /**
+     * Applies a remote `settings` section defensively per field. Unknown keys, null values,
+     * mismatched JSON types, and unknown enum values are ignored while keeping the current value
+     * so one bad/future field can never abort account sync.
+     */
     fun applySyncSettingsValues(values: JsonObject) {
-        val current = syncJson.encodeToJsonElement(buildSnapshot()).jsonObject
-        val incoming = values.filterKeys { it in current && it !in SYNC_EXCLUDED_KEYS }
-        val snap = syncJson.decodeFromJsonElement<NonSecretSettingsSnapshot>(JsonObject(current + incoming))
-        applySnapshot(snap)
+        fun str(key: String): String? = (values[key] as? JsonPrimitive)?.contentOrNull
+        fun bool(key: String): Boolean? = (values[key] as? JsonPrimitive)?.booleanOrNull
+        fun int(key: String): Int? = (values[key] as? JsonPrimitive)?.intOrNull
+        fun long(key: String): Long? = (values[key] as? JsonPrimitive)?.longOrNull
+        fun float(key: String): Float? = (values[key] as? JsonPrimitive)?.floatOrNull
+
+        update { curr ->
+            curr.copy(
+                language = str("language")
+                    ?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() }
+                    ?: curr.language,
+                theme = str("theme")
+                    ?.let { runCatching { AppThemePreset.valueOf(it) }.getOrNull() }
+                    ?: curr.theme,
+                amoledPureBlack = bool("amoledPureBlack") ?: curr.amoledPureBlack,
+                accentColor = str("accentColor")
+                    ?.let { runCatching { AccentColorChoice.valueOf(it) }.getOrNull() }
+                    ?: curr.accentColor,
+                fontChoice = str("fontChoice")
+                    ?.let { runCatching { AppFontChoice.valueOf(it) }.getOrNull() }
+                    ?: curr.fontChoice,
+                showHeroBanner = bool("showHeroBanner") ?: curr.showHeroBanner,
+                showPosterLabels = bool("showPosterLabels") ?: curr.showPosterLabels,
+                hideUnreleasedContent = bool("hideUnreleasedContent") ?: curr.hideUnreleasedContent,
+                showContinueWatching = bool("showContinueWatching") ?: curr.showContinueWatching,
+                continueWatchingSort = str("continueWatchingSort")
+                    ?.let { runCatching { ContinueWatchingSort.valueOf(it) }.getOrNull() }
+                    ?: curr.continueWatchingSort,
+                continueWatchingAction = str("continueWatchingAction")
+                    ?.let { runCatching { ContinueWatchingAction.valueOf(it) }.getOrNull() }
+                    ?: curr.continueWatchingAction,
+                cardShape = str("cardShape")
+                    ?.let { runCatching { CardShapePreset.valueOf(it) }.getOrNull() }
+                    ?: curr.cardShape,
+                cardCorner = str("cardCorner")
+                    ?.let { runCatching { CardCornerPreset.valueOf(it) }.getOrNull() }
+                    ?: curr.cardCorner,
+                audioVolumeBoostEnabled = bool("audioVolumeBoostEnabled") ?: curr.audioVolumeBoostEnabled,
+                defaultPlaybackSpeed = float("defaultPlaybackSpeed")
+                    ?.takeIf { it.isFinite() }
+                    ?.coerceIn(0.5f, 2.5f)
+                    ?: curr.defaultPlaybackSpeed,
+                defaultAspectMode = str("defaultAspectMode")
+                    ?.let { runCatching { DefaultAspectMode.valueOf(it) }.getOrNull() }
+                    ?: curr.defaultAspectMode,
+                subtitleLanguage = str("subtitleLanguage")
+                    ?.let { runCatching { SubtitleLanguage.valueOf(it) }.getOrNull() }
+                    ?: curr.subtitleLanguage,
+                subtitleSize = str("subtitleSize")
+                    ?.let { runCatching { SubtitleSize.valueOf(it) }.getOrNull() }
+                    ?: curr.subtitleSize,
+                subtitleColorHex = long("subtitleColorHex") ?: curr.subtitleColorHex,
+                audioLanguage = str("audioLanguage")
+                    ?.let { runCatching { AudioLanguage.valueOf(it) }.getOrNull() }
+                    ?: curr.audioLanguage,
+                skipIntroEnabled = bool("skipIntroEnabled") ?: curr.skipIntroEnabled,
+                skipOutroEnabled = bool("skipOutroEnabled") ?: curr.skipOutroEnabled,
+                autoPlayNext = bool("autoPlayNext") ?: curr.autoPlayNext,
+                nextEpisodeCountdownSec = int("nextEpisodeCountdownSec")
+                    ?.coerceIn(3, 30)
+                    ?: curr.nextEpisodeCountdownSec,
+                updateChannel = str("updateChannel")
+                    ?.let { runCatching { UpdateChannel.valueOf(it) }.getOrNull() }
+                    ?: curr.updateChannel,
+                showWhatsNewAfterUpdate = bool("showWhatsNewAfterUpdate") ?: curr.showWhatsNewAfterUpdate
+            )
+        }
     }
 
     /**
@@ -282,11 +330,11 @@ class SettingsStore(context: Context) {
      * unknown enum values keep the current value.
      */
     fun applySyncDeviceSettingsValues(values: JsonObject) {
-        fun str(key: String): String? = values[key]?.jsonPrimitive?.contentOrNull
+        fun str(key: String): String? = (values[key] as? JsonPrimitive)?.contentOrNull
         val rawEngine = str("playerEngine")
         update { curr ->
             val nextEngine = when {
-                values["preferExternalPlayer"]?.jsonPrimitive?.booleanOrNull == true -> PlayerEngine.EXTERNAL
+                (values["preferExternalPlayer"] as? JsonPrimitive)?.booleanOrNull == true -> PlayerEngine.EXTERNAL
                 rawEngine == null -> curr.playerEngine
                 rawEngine == "MPV" -> PlayerEngine.EXTERNAL
                 else -> runCatching { PlayerEngine.valueOf(rawEngine) }.getOrDefault(curr.playerEngine)
@@ -318,7 +366,7 @@ class SettingsStore(context: Context) {
                 uiModeOverride = str("uiModeOverride")
                     ?.let { runCatching { UiModeOverride.valueOf(it) }.getOrNull() }
                     ?: curr.uiModeOverride,
-                screenScalePercent = values["screenScalePercent"]?.jsonPrimitive?.intOrNull
+                screenScalePercent = (values["screenScalePercent"] as? JsonPrimitive)?.intOrNull
                     ?.coerceIn(75, 100)
                     ?: curr.screenScalePercent,
                 matchFrameRate = (values["matchFrameRate"] as? JsonPrimitive)?.booleanOrNull
@@ -367,6 +415,7 @@ class SettingsStore(context: Context) {
             autoPlayNext = s.autoPlayNext,
             nextEpisodeCountdownSec = s.nextEpisodeCountdownSec,
             hiddenCatalogKeys = s.hiddenCatalogKeys.toList(),
+            homeRowOrder = s.homeRowOrder,
             updateChannel = s.updateChannel.name,
             showWhatsNewAfterUpdate = s.showWhatsNewAfterUpdate,
         )
@@ -382,9 +431,13 @@ class SettingsStore(context: Context) {
             cleaned.startsWith("{") -> cleaned
             else -> error("Invalid settings code format (expected QUERN-CFG-1:...)")
         }
-        val values = json.parseToJsonElement(payload).jsonObject
+        val values = json.parseToJsonElement(payload) as? JsonObject
+            ?: error("Invalid settings JSON object")
         val snap = json.decodeFromJsonElement<NonSecretSettingsSnapshot>(values)
-        applySnapshot(snap, legacyExternal = values["preferExternalPlayer"]?.jsonPrimitive?.booleanOrNull == true)
+        applySnapshot(
+            snap,
+            legacyExternal = (values["preferExternalPlayer"] as? JsonPrimitive)?.booleanOrNull == true
+        )
         "Settings imported successfully (secrets untouched)."
     }
 
@@ -427,6 +480,7 @@ class SettingsStore(context: Context) {
                 autoPlayNext = snap.autoPlayNext,
                 nextEpisodeCountdownSec = snap.nextEpisodeCountdownSec.coerceIn(3, 30),
                 hiddenCatalogKeys = snap.hiddenCatalogKeys.toSet(),
+                homeRowOrder = snap.homeRowOrder.filter { it.isNotBlank() }.distinct(),
                 updateChannel = runCatching { UpdateChannel.valueOf(snap.updateChannel) }.getOrDefault(curr.updateChannel),
                 showWhatsNewAfterUpdate = snap.showWhatsNewAfterUpdate,
             )
@@ -502,6 +556,11 @@ class SettingsStore(context: Context) {
             ?.let { runCatching { UiModeOverride.valueOf(it) }.getOrNull() } ?: defaults.uiModeOverride
         val screenScalePercent = prefs.getInt("screen_scale_pct", defaults.screenScalePercent).coerceIn(75, 100)
         val hiddenCatalogs = prefs.getStringSet("hidden_catalog_keys", emptySet())?.toSet() ?: emptySet()
+        val homeRowOrder = prefs.getString("home_row_order_json", null)
+            ?.let { runCatching { json.decodeFromString<List<String>>(it) }.getOrNull() }
+            ?.filter { it.isNotBlank() }
+            ?.distinct()
+            ?: emptyList()
         val updateChannel = prefs.getString("update_channel", defaults.updateChannel.name)
             ?.let { runCatching { UpdateChannel.valueOf(it) }.getOrNull() } ?: defaults.updateChannel
         val showWhatsNewAfter = prefs.getBoolean("show_whats_new_after_update", defaults.showWhatsNewAfterUpdate)
@@ -547,6 +606,7 @@ class SettingsStore(context: Context) {
             screenScalePercent = screenScalePercent,
             matchFrameRate = prefs.getBoolean("match_frame_rate", defaultMatchFrameRate),
             hiddenCatalogKeys = hiddenCatalogs,
+            homeRowOrder = homeRowOrder,
             updateChannel = updateChannel,
             showWhatsNewAfterUpdate = showWhatsNewAfter,
             activeProfileId = profileId,
@@ -556,6 +616,7 @@ class SettingsStore(context: Context) {
 
     private fun save(s: AppSettings) {
         val profilesJson = json.encodeToString(s.profiles)
+        val homeRowOrderJson = json.encodeToString(s.homeRowOrder)
         prefs.edit()
             .putString("lang", s.language.name)
             .putString("theme", s.theme.name)
@@ -592,6 +653,7 @@ class SettingsStore(context: Context) {
             .putInt("screen_scale_pct", s.screenScalePercent)
             .putBoolean("match_frame_rate", s.matchFrameRate)
             .putStringSet("hidden_catalog_keys", s.hiddenCatalogKeys)
+            .putString("home_row_order_json", homeRowOrderJson)
             .putString("update_channel", s.updateChannel.name)
             .putBoolean("show_whats_new_after_update", s.showWhatsNewAfterUpdate)
             .putString("profile_id", s.activeProfileId)
@@ -604,6 +666,7 @@ class SettingsStore(context: Context) {
         val SYNC_EXCLUDED_KEYS = setOf(
             "version",
             "hiddenCatalogKeys",
+            "homeRowOrder",
             "navigationStyle",
             "cardSize",
             "fontScale",

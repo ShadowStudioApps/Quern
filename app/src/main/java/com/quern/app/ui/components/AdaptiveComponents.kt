@@ -1,5 +1,16 @@
 package com.quern.app.ui.components
 
+import com.quern.app.R
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalFocusManager
+import com.quern.app.ui.theme.qString
 import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
@@ -29,12 +40,12 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -62,6 +73,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,16 +85,13 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -106,7 +115,6 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
 import com.quern.app.domain.model.CardCornerPreset
 import com.quern.app.domain.model.CardShapePreset
 import com.quern.app.domain.model.CardSizePreset
@@ -125,7 +133,6 @@ import com.quern.app.ui.theme.LumaGlassFillStrong
 import com.quern.app.ui.theme.LumaGreen
 import com.quern.app.ui.theme.LumaTextPrimary
 import com.quern.app.ui.theme.LumaTextSecondary
-import com.quern.app.ui.theme.glossySheen
 import kotlin.math.abs
 
 private val PillShape = RoundedCornerShape(999.dp)
@@ -271,9 +278,6 @@ object QuernHomeSpacing {
         if (isTv) 24.dp else 14.dp
 
     /** Uniform horizontal gap between sibling cards in Continue Watching and poster rows. */
-    fun cardHorizontalGap(isTv: Boolean): Dp =
-        if (isTv) 15.dp else 10.dp
-
     fun cardHorizontalGap(layout: QuernLayoutClass): Dp = when (layout) {
         QuernLayoutClass.TV -> 15.dp
         QuernLayoutClass.WIDE -> 12.dp
@@ -323,6 +327,42 @@ fun currentQuernLayout(override: UiModeOverride = UiModeOverride.AUTO): QuernLay
 }
 
 @Composable
+internal fun compactTouchTarget(): Modifier =
+    if (LocalQuernLayout.current == QuernLayoutClass.COMPACT) {
+        Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+    } else {
+        Modifier
+    }
+
+@Composable
+internal fun QuernFocusTextButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit
+) {
+    val isTv = LocalQuernLayout.current == QuernLayoutClass.TV
+    val palette = LocalQuernPalette.current
+    var focused by remember { mutableStateOf(false) }
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.then(
+            if (isTv) Modifier.onFocusChanged { focused = it.isFocused }.drawBehind {
+                if (focused) {
+                    drawRoundRect(
+                        color = palette.focusRing,
+                        cornerRadius = CornerRadius(size.height / 2f),
+                        style = Stroke(width = 2.dp.toPx())
+                    )
+                }
+            } else Modifier
+        ).then(compactTouchTarget()),
+        content = content
+    )
+}
+
+@Composable
 fun QuernAlertDialog(
     onDismissRequest: () -> Unit,
     confirmButton: @Composable () -> Unit,
@@ -346,6 +386,16 @@ fun QuernAlertDialog(
     ) {
         val effectiveDensity = scaledDensity ?: LocalDensity.current
         CompositionLocalProvider(LocalDensity provides effectiveDensity) {
+            val isTv = LocalQuernLayout.current == QuernLayoutClass.TV
+            val focusManager = LocalFocusManager.current
+            val windowFocused = LocalWindowInfo.current.isWindowFocused
+            var hasDialogFocus by remember { mutableStateOf(false) }
+            LaunchedEffect(isTv, windowFocused) {
+                if (isTv && windowFocused) {
+                    withFrameNanos { }
+                    if (!hasDialogFocus) focusManager.moveFocus(FocusDirection.Next)
+                }
+            }
             val defaultWidthMod = if (LocalQuernLayout.current == QuernLayoutClass.COMPACT) {
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp)
             } else if (properties.usePlatformDefaultWidth) {
@@ -357,7 +407,10 @@ fun QuernAlertDialog(
                 color = containerColor,
                 shape = AlertDialogDefaults.shape,
                 tonalElevation = AlertDialogDefaults.TonalElevation,
-                modifier = defaultWidthMod.then(modifier)
+                modifier = defaultWidthMod.then(modifier).then(
+                    if (isTv) Modifier.onFocusChanged { hasDialogFocus = it.hasFocus }.focusGroup()
+                    else Modifier
+                )
             ) {
                 Column(modifier = Modifier.padding(24.dp)) {
                     if (title != null) {
@@ -469,6 +522,7 @@ fun LumaHeroBanner(
     activeProgress: WatchProgress? = null,
     onResumeDirect: ((WatchProgress) -> Unit)? = null,
     onHeroFocused: (() -> Unit)? = null,
+    primaryCtaFocus: FocusRequester = remember { FocusRequester() },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -478,7 +532,6 @@ fun LumaHeroBanner(
     val railInset = if (isTv) LocalTvRailInset.current else 0.dp
     val startPad = QuernHomeSpacing.contentStartPadding(isTv, railInset)
     val endPad = QuernHomeSpacing.contentEndPadding(isTv)
-    val primaryCtaFocus = remember { FocusRequester() }
     val contentFocusMemory = LocalContentFocusMemory.current
     var primaryCtaAttached by remember { mutableStateOf(false) }
     if (isTv && contentFocusMemory != null) {
@@ -498,7 +551,7 @@ fun LumaHeroBanner(
             }
         }
     }
-    val isAr = strings.watchNow == "شاهد الآن"
+    val isAr = LocalLayoutDirection.current == LayoutDirection.Rtl
     val viewDetailsLabel = if (isAr) "عرض التفاصيل" else "View Details"
     val heroTextShadow = remember {
         Shadow(color = Color.Black.copy(alpha = 0.68f), offset = Offset(0f, 1.5f), blurRadius = 5f)
@@ -624,7 +677,7 @@ fun LumaHeroBanner(
                                 color = if (refFocused) palette.focusRing else LumaGlassBorder
                             ),
                             modifier = Modifier
-                                .size(30.dp)
+                                .then(compactTouchTarget()).size(30.dp)
                                 .focusProperties { down = primaryCtaFocus }
                                 .clip(CircleShape)
                                 .tvClickable(
@@ -635,7 +688,7 @@ fun LumaHeroBanner(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     Icons.Default.Refresh,
-                                    contentDescription = "Refresh",
+                                    contentDescription = qString(R.string.a11y_refresh),
                                     tint = if (refFocused) palette.onAccent else Color.White,
                                     modifier = Modifier.size(15.dp)
                                 )
@@ -1098,6 +1151,14 @@ fun LumaMediaCarouselRow(
     onPreloadNextItems: ((List<MediaItem>) -> Unit)? = null,
     firstItemFocusRequester: FocusRequester? = null,
     onFirstItemAttachedChanged: ((Boolean) -> Unit)? = null,
+    initialScrollIndex: Int = 0,
+    initialScrollOffset: Int = 0,
+    onSaveScroll: ((Int, Int) -> Unit)? = null,
+    onItemSelectedKey: ((String, Int) -> Unit)? = null,
+    restoreItemKey: String? = null,
+    restoreItemIndex: Int = 0,
+    restoreNonce: Int = 0,
+    onRestoreConsumed: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalQuernPalette.current
@@ -1142,8 +1203,41 @@ fun LumaMediaCarouselRow(
 
         val uniqueItems = remember(row.items) { row.items.distinctBy { "${it.type}_${it.id}" } }
         val cardGap = QuernHomeSpacing.cardHorizontalGap(LocalQuernLayout.current)
+        val rowListState = remember(row.id) {
+            LazyListState(
+                firstVisibleItemIndex = initialScrollIndex.coerceAtLeast(0),
+                firstVisibleItemScrollOffset = initialScrollOffset.coerceAtLeast(0)
+            )
+        }
+        DisposableEffect(row.id, rowListState) {
+            onDispose {
+                onSaveScroll?.invoke(rowListState.firstVisibleItemIndex, rowListState.firstVisibleItemScrollOffset)
+            }
+        }
+        val resolvedRestoreIndex = if (restoreItemKey != null && uniqueItems.isNotEmpty()) {
+            val exact = uniqueItems.indexOfFirst { "${row.id}_${it.type}_${it.id}" == restoreItemKey }
+            if (exact >= 0) exact else restoreItemIndex.coerceIn(0, uniqueItems.lastIndex)
+        } else -1
+        val restoreRequester = remember(row.id) { FocusRequester() }
+        LaunchedEffect(restoreNonce, resolvedRestoreIndex, restoreItemKey) {
+            if (isTv && restoreItemKey != null && resolvedRestoreIndex >= 0) {
+                withFrameNanos { }
+                val alreadyVisible = rowListState.layoutInfo.visibleItemsInfo.any { it.index == resolvedRestoreIndex }
+                if (!alreadyVisible) {
+                    rowListState.scrollToItem(resolvedRestoreIndex)
+                    withFrameNanos { }
+                }
+                val ok = runCatching { restoreRequester.requestFocus(); true }.getOrDefault(false)
+                if (!ok) {
+                    withFrameNanos { }
+                    runCatching { restoreRequester.requestFocus() }
+                }
+                onRestoreConsumed?.invoke()
+            }
+        }
         HomeEdgeScrolling(isTv, startPad + cardGap, endPad + cardGap, horizontal = true) {
             LazyRow(
+                state = rowListState,
                 contentPadding = PaddingValues(
                     start = startPad,
                     end = endPad,
@@ -1157,7 +1251,9 @@ fun LumaMediaCarouselRow(
                     key = { _, item -> "${row.id}_${item.type}_${item.id}" },
                     contentType = { _, _ -> "poster" }
                 ) { index, item ->
+                    val itemKey = "${row.id}_${item.type}_${item.id}"
                     val isFirst = index == 0
+                    val isRestoreTarget = index == resolvedRestoreIndex
                     if (isFirst && firstItemFocusRequester != null && onFirstItemAttachedChanged != null) {
                         DisposableEffect(row.id, item.id) {
                             onDispose { onFirstItemAttachedChanged(false) }
@@ -1165,14 +1261,19 @@ fun LumaMediaCarouselRow(
                     }
                     LumaPosterCard(
                         item = item,
-                        isTv = isTv,
                         cardSize = cardSize,
                         cardShape = cardShape,
                         cardCorner = cardCorner,
                         showPosterLabels = showPosterLabels,
-                        onClick = { onItemClick(item) },
-                        onFocused = if (onItemFocused != null || onPreloadNextItems != null) {
+                        onClick = {
+                            onSaveScroll?.invoke(rowListState.firstVisibleItemIndex, rowListState.firstVisibleItemScrollOffset)
+                            onItemSelectedKey?.invoke(itemKey, index)
+                            onItemClick(item)
+                        },
+                        onFocused = if (onItemFocused != null || onPreloadNextItems != null || onItemSelectedKey != null || onSaveScroll != null) {
                             {
+                                onSaveScroll?.invoke(rowListState.firstVisibleItemIndex, rowListState.firstVisibleItemScrollOffset)
+                                onItemSelectedKey?.invoke(itemKey, index)
                                 onItemFocused?.invoke(item, index)
                                 if (onPreloadNextItems != null) {
                                     val nextTwo = buildList(2) {
@@ -1183,13 +1284,17 @@ fun LumaMediaCarouselRow(
                                 }
                             }
                         } else null,
-                        modifier = if (isFirst && firstItemFocusRequester != null) {
-                            Modifier
-                                .focusRequester(firstItemFocusRequester)
-                                .onGloballyPositioned { coords ->
-                                    onFirstItemAttachedChanged?.invoke(coords.isAttached)
-                                }
-                        } else Modifier
+                        modifier = Modifier
+                            .then(
+                                if (isFirst && firstItemFocusRequester != null) {
+                                    Modifier
+                                        .focusRequester(firstItemFocusRequester)
+                                        .onGloballyPositioned { coords ->
+                                            onFirstItemAttachedChanged?.invoke(coords.isAttached)
+                                        }
+                                } else Modifier
+                            )
+                            .then(if (isRestoreTarget) Modifier.focusRequester(restoreRequester) else Modifier)
                     )
                 }
             }
@@ -1200,7 +1305,6 @@ fun LumaMediaCarouselRow(
 @Composable
 fun LumaPosterCard(
     item: MediaItem,
-    isTv: Boolean,
     cardSize: CardSizePreset = CardSizePreset.STANDARD,
     cardShape: CardShapePreset = CardShapePreset.PORTRAIT,
     cardCorner: CardCornerPreset = CardCornerPreset.ROUNDED,
@@ -1373,7 +1477,7 @@ fun LumaPosterCard(
             }
         }
 
-        if (showPosterLabels || LocalQuernLayout.current == QuernLayoutClass.COMPACT) {
+        if (showPosterLabels) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

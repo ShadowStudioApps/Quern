@@ -35,6 +35,7 @@
     <application
         android:name=".QuernApplication"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:banner="@drawable/prism_tv_banner_glossy"
         android:icon="@mipmap/ic_launcher_amoled"
         android:roundIcon="@mipmap/ic_launcher_amoled"

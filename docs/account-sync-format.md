@@ -29,9 +29,9 @@ One row per `(user_id, section)`. `payload` is JSON (or an encrypted payload whe
 
 | Section | Encrypted | Content |
 |---|---|---|
-| `addons` | yes | Installed addons, order, enabled flag, hidden catalogs. Manifest URLs often contain personal tokens. |
+| `addons` | yes | Installed addons, order, enabled flag, hidden catalogs, and custom Home row order. Manifest URLs often contain personal tokens. |
 | `secrets` | yes | Debrid API keys, media servers (with passwords and tokens), TMDB key, Trakt tokens, profile PIN hashes. |
-| `settings` | no | Shared entries of `AppSettings` across all devices (excludes `profiles`, `activeProfileId`, `hiddenCatalogKeys`, and the per-device-class keys in `settings_tv` / `settings_phone`). `hiddenCatalogKeys` travels in `addons`. |
+| `settings` | no | Shared entries of `AppSettings` across all devices (excludes `profiles`, `activeProfileId`, `hiddenCatalogKeys`, `homeRowOrder`, and the per-device-class keys in `settings_tv` / `settings_phone`). `hiddenCatalogKeys` and `homeRowOrder` travel in `addons`. |
 | `settings_tv` | no | Per-device-class settings shared across Android TV devices only (`navigationStyle`, `cardSize`, `fontScale`, `bufferProfile`, `playerEngine`, `preferredExternalPlayerPackage`, `appIcon`, `uiModeOverride`, `screenScalePercent`, `matchFrameRate`). Read and written only by TV hardware. |
 | `settings_phone` | no | Same keys and schema as `settings_tv`, shared across phones/tablets only. Read and written only by non-TV hardware so a phone never overwrites a TV's layout. |
 | `profiles` | no | Profile ids, names, avatar colours (no PINs). `activeProfileId` stays local per device. |
@@ -46,10 +46,11 @@ One row per `(user_id, section)`. `payload` is JSON (or an encrypted payload whe
   "addons": [
     { "manifestUrl": "https://…/manifest.json", "name": "…", "enabled": true, "order": 0 }
   ],
-  "hiddenCatalogKeys": ["<addonId>:<type>:<catalogId>"]
+  "hiddenCatalogKeys": ["<addonId>_<type>_<catalogId>"],
+  "homeRowOrder": ["<addonId>_<type>_<catalogId>", "tmdb_trending_movies", "server_<serverId>_latest"]
 }
 ```
-`manifestJson` isn't synced: each device fetches the manifest itself.
+`manifestJson` isn't synced: each device fetches the manifest itself. `homeRowOrder` is an optional ordered array of Home row keys (addon catalog keys, `tmdb_*`, and `server_<serverId>_<library>`); empty means default order, unknown or missing keys are skipped, and older snapshots that omit it keep the device's local order.
 
 ### `secrets`
 ```json
@@ -129,55 +130,69 @@ Items are per profile: `(profileId, contentId)` is the key. `favorites` items al
 - Each device keeps its own `device_<id>` row up to date and never writes another device's row.
 - **Sign-out** on Android asks for confirmation, then flushes pending changes across every section this device owns. If the server is unreachable, the credentials are stale, or a changed section conflicts, the user can cancel or confirm losing unsynced edits on this device. After confirmation and any save, Android clears its local account data, including the current device class's settings (including interface size), storage for all profiles, secrets, tombstones, and sync revisions and hashes. It keeps the installation's device ID. The next sign-in restores server sections without merging in the default placeholder profile. "Delete account" calls `rpc/quern_delete_my_account`, which removes the user and every row, then clears the same local data.
 
-## Device linking
+## Device linking (v2 — one-scan relay + LAN fallback)
 
-Signing in on an Android TV without typing an email or password uses an ephemeral, end-to-end encrypted LAN handshake between a signed-in phone (or, later, a signed-in `quern.pages.dev` browser session) and the TV's local companion server.
+Signing in on an Android TV without typing an email, password, or 6-digit code uses an ephemeral, end-to-end encrypted handshake between a signed-in phone and the TV. The primary transport is a short-lived Supabase relay table (`public.quern_device_links` in `sync/supabase_schema.sql`), so it works on any network including mobile data; local Wi-Fi NSD (`_quern-link._tcp`) and manual LAN address entry remain available as a same-Wi-Fi fallback using the same v2 one-tap crypto.
 
 ### Goals and security properties
 
-- In the native-app handshake, the password and derived credentials never travel in plaintext over the LAN, and the confirmation code is only entered in the phone UI. No credentials or confirmation code appear in URLs or logs.
-- A photo of the TV's QR code contains **nothing secret** (only the TV's ephemeral public key, random session id, and device name).
-- Each device keeps its own Supabase session (own rotating refresh token): the phone sends `{ email, authSecret, encKey }` inside the encrypted envelope, and the TV calls Supabase `POST /auth/v1/token?grant_type=password` with `authSecret` to obtain its own independent session.
+- The password and derived credentials never travel in plaintext; the Supabase relay only ever sees AES-256-GCM ciphertext (`envelope`), which is cleared to `NULL` as soon as the TV fetches it once.
+- A photo of the TV's QR code contains **nothing secret** (only `v=2`, random 128-bit `session_id`, ephemeral EC P-256 SPKI public key, and URL-encoded TV display name).
+- Each device keeps its own Supabase session (own rotating refresh token): the phone sends `{ "v": 1, "email", "authSecret", "encKey" }` inside the encrypted envelope, and the TV calls Supabase `POST /auth/v1/token?grant_type=password` with `authSecret` to obtain its own independent session.
 - On the phone, `authSecret` is stored alongside `encKey` in Android Keystore-backed `SecureVault` (AES-256-GCM) and cleared on sign-out.
+- Single-use, 5-minute TTL, TV rate-limited to 1 active session at a time, and tokens, keys, envelopes, and session ids are never logged.
 
-### Handshake steps
+### Supabase relay table (`public.quern_device_links`)
 
-1. **TV opens the QR** (while signed out on Settings → Accounts & Sync):
-   - Generates an ephemeral EC P-256 key pair (`secp256r1`), a 128-bit random `sessionId` (base64url, 22 chars), and a random 6-digit confirmation code `code6` (`000000`–`999999`).
-   - Displays the QR encoding:
+| Column | Type | Notes |
+|---|---|---|
+| `session_id` | `text primary key` | Random 128-bit base64url (22 chars). |
+| `tv_public_key` | `text not null` | Ephemeral EC P-256 X.509 SPKI base64url. |
+| `tv_name` | `text not null` | Friendly TV name shown on the phone confirm sheet. |
+| `created_at` | `timestamptz` | Default `now()`. |
+| `expires_at` | `timestamptz` | Default `now() + interval '5 minutes'`. |
+| `envelope` | `text null` | Sealed v2 JSON envelope; set once by the phone and wiped to `null` when consumed. |
+| `approved_by` | `uuid null` | Set to `auth.uid()` on approval. |
+| `consumed` | `boolean` | Default `false`; flipped to `true` once the TV polls and receives `envelope`. |
+
+RLS and RPCs (no direct `SELECT`/`UPDATE`/`DELETE` grants for `anon` or `authenticated`, so nobody can list rows):
+- `anon` may `INSERT` into `public.quern_device_links` (`Prefer: return=minimal`) only when `envelope is null`, `approved_by is null`, `consumed = false`, and `expires_at <= now() + interval '5 minutes'`.
+- `quern_link_poll(p_session text)` (`SECURITY DEFINER`, `anon`): runs expired-row cleanup, checks exact `session_id`, returns `{ "status": "pending" | "expired" | "consumed" }` or `{ "status": "approved", "envelope": "..." }` once while atomically setting `consumed = true, envelope = null`.
+- `quern_link_cancel(p_session text)` (`SECURITY DEFINER`, `anon`): deletes an unapproved, unconsumed row by exact `session_id` when the TV closes or refreshes the QR.
+- `quern_link_approve(p_session text, p_envelope text)` (`SECURITY DEFINER`, `authenticated`): runs cleanup, locks the row by exact `session_id`, writes `envelope` + `approved_by = auth.uid()` once on a non-expired, unapproved row, and returns `'approved'`, `'already_used'`, or `'expired'`.
+- `quern_link_status(p_session text)` (`SECURITY DEFINER`, `authenticated`): lets the approving user poll whether `consumed` flipped to `true` (`'pending'`, `'consumed'`, or `'expired'`).
+
+### Handshake steps (v2)
+
+1. **TV opens the QR** (while signed out on Home empty state or Settings → Accounts & Sync):
+   - Generates an ephemeral EC P-256 key pair (`secp256r1`) and a 128-bit random `sessionId` (base64url, 22 chars).
+   - Inserts the relay row into `public.quern_device_links` (5-minute TTL) and displays a high-contrast QR encoding:
      ```text
-     http://<tv-ip>:8787/link#pk=<tvPublicKeySpkiB64Url>&s=<sessionId>&n=<urlEncodedDeviceName>
+     quern://link?v=2&s=<sessionId>&pk=<tvPublicKeySpkiB64Url>&n=<urlEncodedDeviceName>
      ```
-     and shows `code6` (`XXX XXX`) and the base LAN URL (`http://<tv-ip>:8787`) next to the QR.
-   - Advertises the active link session on the local Wi-Fi via Android NSD (`android.net.nsd`, service type `_quern-link._tcp`, port `8787`, TXT attributes `v=1`, `n=<deviceName>`, `s=<sessionId>`, `pk=<tvPublicKeySpkiB64Url>` — nothing secret) and exposes `GET /api/link/discover` returning the same public `{ active, v, deviceName, s, pk, expiresInSec }` fields for manual address entry when mDNS is blocked.
-   - Session TTL is **5 minutes** and auto-refreshes when expired. Both NSD advertising and the `/api/link/*` endpoints are active **only** while the QR is actually on screen; closing, locking, or completing the session immediately unregisters NSD and wipes the ephemeral private key.
-2. **Phone discovers or scans the TV**:
-   - **From inside the signed-in phone app ("Link a TV" in Settings → Accounts & Sync)**:
-     - Discovers TVs on the LAN via NSD (`_quern-link._tcp`) and lists them by name.
-     - Offers **"Scan QR"** (CameraX + ZXing in-memory Y-plane decoder, shown only on non-TV hardware with `FEATURE_CAMERA_ANY`, requesting `CAMERA` permission on tap and releasing the camera immediately on close) which parses `http://<tv-ip>:8787/link#pk=...&s=...&n=...` directly without opening a browser.
-     - After ~8 seconds with no TV found (or on demand), shows a manual **"TV address"** field (`http://<tv-ip>:8787`) that queries `GET /api/link/discover`.
-   - **From the system camera app**:
-     - The TV's `GET /link` page reads the URL fragment in JS and offers **"Open in Quern"** via an Android `intent://link?host=...&pk=...&s=...&n=...#Intent;scheme=quern;package=com.quern.app;S.browser_fallback_url=...;end` link (handled by `MainActivity`'s `quern://link` intent filter on non-TV hardware).
-     - If the app does not open, the page suggests opening it in Chrome and offers a browser email + password + 6-digit code form. The form sends those fields to the TV over local HTTP without transport encryption (`POST /link-fallback`, enforcing the same 5-minute TTL, active-QR gate, single-use rule, and 5-attempt lockout).
-3. **Phone confirms and encrypts**:
-   - The app validates that `host` is a private LAN origin (`10/8`, `172.16/12`, `192.168/16`, `169.254/16`, `127/8`, `localhost`, or `*.local`), queries `GET /api/link/info?s=<sessionId>`, and shows `"Sign in TV '<device name>'?"` asking for the 6-digit code shown on the TV.
-   - On **Allow**, the phone generates its own ephemeral EC P-256 key pair, computes `sharedSecret = ECDH(phonePriv, tvPub)`, and derives a 32-byte AES-256-GCM key with HKDF-SHA256 (RFC 5869):
-     - `salt = UTF-8("quern-link-v1:" + sessionId + ":" + code6)`
-     - `info = UTF-8("quern-link-aes256gcm-v1:" + tvPublicKeyB64 + ":" + phonePublicKeyB64)`
-     - `aad  = UTF-8("quern-link-v1:" + sessionId)`
-   - Encrypts `{ "v": 1, "email": "...", "authSecret": "...", "encKey": "<base64url 32 bytes>" }` with AES-256-GCM (random 12-byte IV, 128-bit tag) and POSTs to `POST http://<tv-ip>:8787/api/link/complete`:
+   - Also advertises `_quern-link._tcp` via Android NSD (`v=2`, `n`, `s`, `pk`) and exposes `GET /api/link/discover` as a same-Wi-Fi fallback.
+   - Polls `rpc/quern_link_poll` every 2 s while visible on screen, stopping immediately on dispose or background (`ON_STOP`), and auto-refreshes every 5 minutes.
+2. **Phone scans the QR (works on mobile data) or discovers the TV on Wi-Fi**:
+   - Scanning `quern://link?v=2&...` with the phone camera or the in-app CameraX + ZXing scanner (`Settings → Accounts & Sync → Link a TV`) opens the one-tap confirm sheet: `"Sign in to <TV name>?"` + warning + `[Allow]` / `[Cancel]` (no 6-digit code to type).
+   - If the phone is signed out, Quern navigates to the Account sign-in screen first and automatically returns to the confirm sheet once signed in.
+   - Same-Wi-Fi NSD discovery and manual `http://<tv-ip>:8787` entry in `PhoneLinkTvDialog` feed the same one-tap confirm sheet.
+3. **Phone encrypts and approves**:
+   - Generates an ephemeral EC P-256 key pair, computes `sharedSecret = ECDH(phonePriv, tvPub)`, and derives a 32-byte AES-256-GCM key with HKDF-SHA256 (RFC 5869):
+     - `salt = UTF-8("quern-link-v2:" + sessionId)`
+     - `info = UTF-8("quern-link-aes256gcm-v2:" + tvPublicKeyB64 + ":" + phonePublicKeyB64)`
+     - `aad  = UTF-8("quern-link-v2:" + sessionId + ":" + tvPublicKeyB64 + ":" + normalizedTvName)`
+   - Encrypts `{ "v": 1, "email": "...", "authSecret": "...", "encKey": "<base64url 32 bytes>" }` with AES-256-GCM (random 12-byte IV, 128-bit tag) into the JSON envelope:
      ```json
      {
+       "v": 2,
        "s": "<sessionId>",
        "pk": "<phonePublicKeySpkiB64Url>",
        "iv": "<base64url 12 bytes>",
        "ct": "<base64url ciphertext + 16-byte tag>"
      }
      ```
-4. **TV verifies, signs in, and wipes**:
-   - Checks the session is active, unexpired, unlocked, unused, and matches `sessionId` (constant-time).
-   - Derives the same HKDF-SHA256 key using its ephemeral private key and displayed `code6`, and attempts AES-256-GCM decryption.
-   - A wrong 6-digit code fails AEAD authentication (`403 wrong_code`); **5 wrong attempts lock the session** (`423 locked`) and wipe the ephemeral key.
-   - On success, the TV **immediately marks the session completed and wipes the ephemeral key** (single-use; any replay returns `409 already_used`), calls Supabase password grant with `authSecret` for its own session, stores `encKey` and `authSecret` in `SecureVault`, closes the QR, and starts the initial sync (showing "Who's watching?" if multiple profiles are pulled).
+   - For relay QRs, calls `rpc/quern_link_approve(p_session, p_envelope)` and polls `rpc/quern_link_status(p_session)` for ~20 s until the TV consumes the envelope (`"TV signed in"`). For LAN fallback, POSTs the same v2 envelope directly to `POST http://<tv-ip>:8787/api/link/complete`.
+4. **TV decrypts, signs in, and wipes**:
+   - Opens the v2 envelope with its ephemeral private key, matching `sessionId`, `tvPublicKeyB64`, and `tvName` AAD, immediately wipes the ephemeral key pair and stops NSD/polling, calls Supabase password grant with `authSecret`, stores `encKey` and `authSecret` in `SecureVault`, shows `"Signed in"`, and triggers the initial account sync so Home fills automatically.
 
-Reference: `app/src/main/java/com/quern/app/data/sync/DeviceLinkCrypto.kt`, `DeviceLinkClient.kt`, and `data/companion/TvWebCompanionServer.kt`. All primitives (`P-256` SPKI, `ECDH`, `HKDF-SHA256`, `AES-256-GCM`) map 1:1 to browser WebCrypto for the future `quern.pages.dev` phone-browser flow.
+Reference: `app/src/main/java/com/quern/app/data/sync/DeviceLinkCrypto.kt`, `DeviceLinkClient.kt`, and `data/companion/TvWebCompanionServer.kt`. All primitives (`P-256` SPKI, `ECDH`, `HKDF-SHA256`, `AES-256-GCM`) map 1:1 to browser WebCrypto.

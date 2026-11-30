@@ -41,6 +41,11 @@ class AppContainer(context: Context) {
         .followSslRedirects(true)
         .build()
 
+    /** Bounded callTimeout for short auth/sync API calls (leaves [httpClient] uncapped for APK downloads). */
+    val apiHttpClient: OkHttpClient = httpClient.newBuilder()
+        .callTimeout(30, TimeUnit.SECONDS)
+        .build()
+
     val vault: SecureVault = SecureVault(context)
     val settingsStore: SettingsStore = SettingsStore(context)
     // Rows saved before profiles were separated move to the profile that is active at upgrade time.
@@ -89,6 +94,7 @@ class AppContainer(context: Context) {
         serverManager = serverManager,
         tmdbClient = tmdbClient,
         traktClient = traktClient,
+        database = database,
         historyDao = database.watchHistoryDao(),
         favoriteDao = database.favoriteDao(),
         tombstoneDao = database.tombstoneDao(),
@@ -99,7 +105,7 @@ class AppContainer(context: Context) {
 
     /** Quern account on Shadow Studio's server (sign up / sign in / session / encryption key). */
     val quernAccount = QuernAccount(
-        httpClient = httpClient,
+        httpClient = apiHttpClient,
         json = json,
         vault = vault
     )

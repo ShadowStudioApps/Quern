@@ -35,13 +35,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.quern.app.ui.components.QuernFocusTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,6 +51,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -73,6 +74,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.quern.app.R
 import com.quern.app.domain.model.UserProfile
+import com.quern.app.ui.DialogFocusReturnEffect
 import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LumaGreen
 import com.quern.app.ui.theme.LumaTextPrimary
@@ -449,7 +451,7 @@ fun ProfileAvatarGrid(
             modifier = Modifier.fillMaxWidth()
         ) {
             itemsIndexed(AvatarPickerTab.entries, key = { _, tab -> tab.name }) { _, tab ->
-                AvatarGroupTabPill(
+                ProfileOptionPill(
                     label = qString(tab.labelRes),
                     selected = activeTab == tab,
                     isCompact = isCompact,
@@ -529,7 +531,7 @@ fun ProfileAvatarGrid(
                                 )
                             }
                             if (chosen) {
-                                AvatarSelectedBadge(
+                                SelectedCheckBadge(
                                     modifier = Modifier.align(Alignment.BottomEnd),
                                     badgeSize = (itemSize * 0.32f).coerceIn(18.dp, 24.dp)
                                 )
@@ -541,13 +543,33 @@ fun ProfileAvatarGrid(
         }
 
         if (onApplyCustomUrl != null) {
-            CustomAvatarUrlCard(
-                profileName = profileName,
-                colorHex = colorHex,
+            CustomHttpsImageUrlCard(
+                titleRes = R.string.profile_avatar_custom_url_title,
+                placeholderRes = R.string.profile_avatar_custom_url_placeholder,
                 currentUrl = validCustomUrl,
                 isTv = isTv,
                 isCompact = isCompact,
-                onApplyUrl = onApplyCustomUrl
+                onApplyUrl = onApplyCustomUrl,
+                modifier = Modifier.padding(top = 4.dp),
+                leadingPreview = {
+                    if (validCustomUrl != null) {
+                        AvatarDisc(
+                            avatar = null,
+                            customUrl = validCustomUrl,
+                            fallbackColor = colorHex,
+                            initials = profileInitials(profileName.ifBlank { "Q" }),
+                            size = 42.dp,
+                            fontSizeSp = 15f
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Link,
+                            contentDescription = null,
+                            tint = LumaTextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             )
         }
     }
@@ -656,7 +678,7 @@ private fun MonogramTabContent(
                         )
                     }
                     if (chosen) {
-                        AvatarSelectedBadge(
+                        SelectedCheckBadge(
                             modifier = Modifier.align(Alignment.BottomEnd),
                             badgeSize = 20.dp
                         )
@@ -668,26 +690,28 @@ private fun MonogramTabContent(
 }
 
 @Composable
-private fun CustomAvatarUrlCard(
-    profileName: String,
-    colorHex: Long,
+internal fun CustomHttpsImageUrlCard(
+    @StringRes titleRes: Int,
+    @StringRes placeholderRes: Int,
     currentUrl: String?,
     isTv: Boolean,
     isCompact: Boolean,
-    onApplyUrl: (String?) -> Unit
+    onApplyUrl: (String?) -> Unit,
+    modifier: Modifier = Modifier,
+    leadingPreview: @Composable () -> Unit
 ) {
     val palette = LocalQuernPalette.current
     var draft by remember(currentUrl) { mutableStateOf(currentUrl.orEmpty()) }
     var showError by remember { mutableStateOf(false) }
     var showTvInputDialog by remember { mutableStateOf(false) }
+    val tvRowFocus = remember { FocusRequester() }
+    DialogFocusReturnEffect(isOpen = showTvInputDialog, isTv = isTv, openerFocus = tvRowFocus)
 
     Surface(
         color = palette.surface,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, palette.border),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp)
+        modifier = modifier.fillMaxWidth()
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -698,26 +722,10 @@ private fun CustomAvatarUrlCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                if (currentUrl != null) {
-                    AvatarDisc(
-                        avatar = null,
-                        customUrl = currentUrl,
-                        fallbackColor = colorHex,
-                        initials = profileInitials(profileName.ifBlank { "Q" }),
-                        size = 42.dp,
-                        fontSizeSp = 15f
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Filled.Link,
-                        contentDescription = null,
-                        tint = LumaTextSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                leadingPreview()
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = qString(R.string.profile_avatar_custom_url_title),
+                        text = qString(titleRes),
                         color = LumaTextPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold
@@ -742,6 +750,7 @@ private fun CustomAvatarUrlCard(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .focusRequester(tvRowFocus)
                         .clip(RoundedCornerShape(10.dp))
                         .tvClickable(
                             onFocusChangedState = { rowFocused = it },
@@ -767,13 +776,13 @@ private fun CustomAvatarUrlCard(
                         )
                         if (currentUrl != null) {
                             Spacer(Modifier.width(8.dp))
-                            AvatarSelectedBadge(badgeSize = 18.dp)
+                            SelectedCheckBadge(badgeSize = 18.dp)
                         }
                     }
                 }
                 if (currentUrl != null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AvatarGroupTabPill(
+                        ProfileOptionPill(
                             label = qString(R.string.profile_avatar_custom_url_clear),
                             selected = false,
                             isCompact = isCompact,
@@ -794,7 +803,7 @@ private fun CustomAvatarUrlCard(
                     },
                     placeholder = {
                         Text(
-                            text = qString(R.string.profile_avatar_custom_url_placeholder),
+                            text = qString(placeholderRes),
                             color = LumaTextSecondary,
                             fontSize = 12.sp
                         )
@@ -835,7 +844,7 @@ private fun CustomAvatarUrlCard(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AvatarGroupTabPill(
+                    ProfileOptionPill(
                         label = qString(R.string.profile_avatar_custom_url_apply),
                         selected = true,
                         isCompact = isCompact,
@@ -850,7 +859,7 @@ private fun CustomAvatarUrlCard(
                         }
                     )
                     if (currentUrl != null || draft.isNotBlank()) {
-                        AvatarGroupTabPill(
+                        ProfileOptionPill(
                             label = qString(R.string.profile_avatar_custom_url_clear),
                             selected = false,
                             isCompact = isCompact,
@@ -867,12 +876,12 @@ private fun CustomAvatarUrlCard(
     }
 
     if (showTvInputDialog) {
-        AlertDialog(
+        QuernAlertDialog(
             onDismissRequest = { showTvInputDialog = false },
             containerColor = palette.surfaceElevated,
             title = {
                 Text(
-                    text = qString(R.string.profile_avatar_custom_url_title),
+                    text = qString(titleRes),
                     color = Color.White,
                     fontWeight = FontWeight.Bold
                 )
@@ -887,7 +896,7 @@ private fun CustomAvatarUrlCard(
                         },
                         placeholder = {
                             Text(
-                                text = qString(R.string.profile_avatar_custom_url_placeholder),
+                                text = qString(placeholderRes),
                                 color = LumaTextSecondary,
                                 fontSize = 12.sp
                             )
@@ -952,9 +961,10 @@ private fun CustomAvatarUrlCard(
 }
 
 @Composable
-private fun AvatarSelectedBadge(
+internal fun SelectedCheckBadge(
     modifier: Modifier = Modifier,
-    badgeSize: Dp = 20.dp
+    badgeSize: Dp = 20.dp,
+    contentDescription: String? = null
 ) {
     Box(
         modifier = modifier
@@ -966,7 +976,7 @@ private fun AvatarSelectedBadge(
     ) {
         Icon(
             imageVector = Icons.Filled.Check,
-            contentDescription = null,
+            contentDescription = contentDescription,
             tint = Color.Black,
             modifier = Modifier.size(badgeSize * 0.62f)
         )
@@ -974,7 +984,7 @@ private fun AvatarSelectedBadge(
 }
 
 @Composable
-private fun AvatarGroupTabPill(
+internal fun ProfileOptionPill(
     label: String,
     selected: Boolean,
     isCompact: Boolean,

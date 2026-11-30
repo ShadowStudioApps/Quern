@@ -1,5 +1,6 @@
 package com.quern.app.ui.screens
 
+import com.quern.app.ui.components.compactTouchTarget
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -39,15 +41,13 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import com.quern.app.ui.components.QuernAlertDialog as AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.quern.app.ui.components.QuernFocusTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,12 +56,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,6 +71,7 @@ import com.quern.app.R
 import com.quern.app.data.addons.AddonHealthResult
 import com.quern.app.data.companion.CompanionSessionState
 import com.quern.app.domain.model.InstalledAddon
+import com.quern.app.ui.DialogFocusReturnEffect
 import com.quern.app.ui.components.LumaBadgeChip
 import com.quern.app.ui.components.QuernCompanionSignInCard
 import com.quern.app.ui.components.isTvHardware
@@ -81,7 +83,6 @@ import com.quern.app.ui.theme.LumaRed
 import com.quern.app.ui.theme.LumaTextPrimary
 import com.quern.app.ui.theme.LumaTextSecondary
 import com.quern.app.ui.theme.frostedSheen
-import com.quern.app.ui.theme.glossySheen
 import com.quern.app.ui.theme.qString
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -95,6 +96,7 @@ fun AddonsScreen(
     onBindCompanionServer: () -> Unit = {},
     onUnbindCompanionServer: () -> Unit = {},
     hiddenCatalogKeys: Set<String> = emptySet(),
+    hasCustomHomeRowOrder: Boolean = false,
     healthMap: Map<String, AddonHealthResult> = emptyMap(),
     checkingUrls: Set<String> = emptySet(),
     isRefreshingAddons: Boolean = false,
@@ -106,13 +108,16 @@ fun AddonsScreen(
     onCheckHealth: (String) -> Unit = {},
     onCheckAllHealth: () -> Unit = {},
     onRefreshAddons: () -> Unit = {},
-    onToggleCatalogVisibility: (String) -> Unit = {}
+    onToggleCatalogVisibility: (String) -> Unit = {},
+    listState: LazyListState = rememberLazyListState()
 ) {
     val palette = LocalQuernPalette.current
     val isTvDevice = isTvHardware(LocalContext.current)
     var manifestUrlInput by remember { mutableStateOf("") }
     var isInstalling by remember { mutableStateOf(false) }
     var showQrDialog by remember { mutableStateOf(false) }
+    val qrBtnFocus = remember { FocusRequester() }
+    DialogFocusReturnEffect(isOpen = showQrDialog, isTv = isTv, openerFocus = qrBtnFocus)
 
     if (isTv) {
         // Spacious full-width TV workspace (no cramped 3rd column — QR setup opens cleanly in a modal!)
@@ -141,7 +146,8 @@ fun AddonsScreen(
                 },
                 onCheckAllHealth = onCheckAllHealth,
                 onRefreshAddons = onRefreshAddons,
-                onOpenQrSetup = if (isTvDevice) { { showQrDialog = true } } else null
+                onOpenQrSetup = if (isTvDevice) { { showQrDialog = true } } else null,
+                qrBtnFocusRequester = qrBtnFocus
             )
 
             Text(
@@ -152,10 +158,20 @@ fun AddonsScreen(
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
 
+            if (hasCustomHomeRowOrder && addons.isNotEmpty()) {
+                Text(
+                    text = qString(R.string.addons_custom_row_order_note),
+                    color = LumaTextSecondary,
+                    fontSize = 11.5.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+
             if (addons.isEmpty()) {
                 EmptyAddonsBanner()
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
@@ -262,6 +278,14 @@ fun AddonsScreen(
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold
                     )
+                    if (hasCustomHomeRowOrder && addons.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = qString(R.string.addons_custom_row_order_note),
+                            color = LumaTextSecondary,
+                            fontSize = 11.5.sp
+                        )
+                    }
                 }
 
                 if (addons.isEmpty()) {
@@ -329,10 +353,15 @@ private fun AddonUrlInstallerCard(
     onInstallUrl: (String) -> Unit,
     onCheckAllHealth: () -> Unit,
     onRefreshAddons: () -> Unit = {},
-    onOpenQrSetup: (() -> Unit)? = null
+    onOpenQrSetup: (() -> Unit)? = null,
+    qrBtnFocusRequester: FocusRequester? = null
 ) {
     val palette = LocalQuernPalette.current
     var showUrlDialog by remember { mutableStateOf(false) }
+    val urlBoxFocus = remember { FocusRequester() }
+    val urlBtnFocus = remember { FocusRequester() }
+    var lastUrlOpener by remember { mutableStateOf<FocusRequester?>(null) }
+    DialogFocusReturnEffect(isOpen = showUrlDialog, isTv = isTv, openerFocus = lastUrlOpener)
 
     Surface(
         color = palette.glassSurface,
@@ -353,10 +382,14 @@ private fun AddonUrlInstallerCard(
                     border = if (urlBoxFocused) BorderStroke(2.dp, palette.focusRing) else null,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .focusRequester(urlBoxFocus)
                         .clip(RoundedCornerShape(14.dp))
                         .tvClickable(
                             onFocusChangedState = { urlBoxFocused = it },
-                            onClick = { showUrlDialog = true }
+                            onClick = {
+                                lastUrlOpener = urlBoxFocus
+                                showUrlDialog = true
+                            }
                         )
                 ) {
                     Row(
@@ -410,10 +443,12 @@ private fun AddonUrlInstallerCard(
                     isLoading = isInstalling,
                     accent = palette.accent,
                     enabled = !isInstalling && (isTv || manifestUrlInput.isNotBlank()),
+                    modifier = Modifier.focusRequester(urlBtnFocus),
                     onClick = {
                         if (manifestUrlInput.isNotBlank()) {
                             onInstallUrl(manifestUrlInput)
                         } else if (isTv) {
+                            lastUrlOpener = urlBtnFocus
                             showUrlDialog = true
                         }
                     }
@@ -426,6 +461,7 @@ private fun AddonUrlInstallerCard(
                         isLoading = false,
                         accent = palette.focusRing,
                         enabled = true,
+                        modifier = if (qrBtnFocusRequester != null) Modifier.focusRequester(qrBtnFocusRequester) else Modifier,
                         onClick = onOpenQrSetup
                     )
                 }
@@ -513,6 +549,7 @@ private fun AddonActionPill(
     accent: Color,
     enabled: Boolean,
     isLoading: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val palette = LocalQuernPalette.current
@@ -535,7 +572,7 @@ private fun AddonActionPill(
         color = bg,
         shape = RoundedCornerShape(999.dp),
         border = if (focused) BorderStroke(2.dp, palette.focusRing) else null,
-        modifier = Modifier
+        modifier = modifier.then(compactTouchTarget())
             .clip(RoundedCornerShape(999.dp))
             .tvClickable(
                 enabled = enabled,
@@ -826,7 +863,7 @@ private fun AddonIconAction(
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .then(compactTouchTarget()).size(34.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(
                 when {

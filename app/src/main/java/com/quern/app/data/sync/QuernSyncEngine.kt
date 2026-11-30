@@ -10,6 +10,17 @@ import com.quern.app.data.addons.AddonRepository
 import com.quern.app.data.debrid.DebridManager
 import com.quern.app.data.KIND_FAVORITE
 import com.quern.app.data.KIND_PROGRESS
+import com.quern.app.data.arrOrNull
+import com.quern.app.data.asJsonArrayOrNull
+import com.quern.app.data.asJsonObjectOrNull
+import com.quern.app.data.asJsonPrimitiveOrNull
+import com.quern.app.data.boolOrNull
+import com.quern.app.data.intOrNull
+import com.quern.app.data.longOrNull
+import com.quern.app.data.objOrNull
+import com.quern.app.data.runSuspendCatching
+import com.quern.app.data.strOrEmpty
+import com.quern.app.data.strOrNull
 import com.quern.app.data.local.AddonDao
 import com.quern.app.data.local.QuernDatabase
 import com.quern.app.data.local.FavoriteDao
@@ -24,7 +35,6 @@ import com.quern.app.data.local.SettingsStore
 import com.quern.app.data.metadata.TmdbClient
 import com.quern.app.data.metadata.TraktClient
 import com.quern.app.data.servers.MediaServerManager
-import com.quern.app.domain.model.AppSettings
 import com.quern.app.domain.model.DebridServiceType
 import com.quern.app.domain.model.MediaServerConfig
 import com.quern.app.domain.model.MediaServerType
@@ -65,15 +75,9 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -133,7 +137,6 @@ class QuernSyncEngine(
         FAVORITES("favorites", false),
         PROGRESS("progress", true);
 
-        val perItem: Boolean get() = this == FAVORITES || this == PROGRESS
         val isDeviceSettings: Boolean get() = this == SETTINGS_TV || this == SETTINGS_PHONE
     }
 
@@ -167,11 +170,23 @@ class QuernSyncEngine(
     /** Emits after addons or hidden catalogs changed because of the server, so Home can reload. */
     val addonsApplied: SharedFlow<Unit> = _addonsApplied.asSharedFlow()
 
+    private val _secretsApplied = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    /** Emits after synced secrets (TMDB, Trakt, Debrid, servers) were applied or cleared. */
+    val secretsApplied: SharedFlow<Unit> = _secretsApplied.asSharedFlow()
+
     private val _profilesAppliedCount = MutableStateFlow(0)
     /** Increments after a sync pull applies `profiles` (and any accompanying `secrets` PINs). */
     val profilesAppliedCount: StateFlow<Int> = _profilesAppliedCount.asStateFlow()
 
+    private val _accountResetPending = MutableStateFlow(vault.getString(KEY_RESET_PENDING).isNotBlank())
+    /** True while a sign-out/delete local cleanup failed or was interrupted and has not yet completed. */
+    val accountResetPending: StateFlow<Boolean> = _accountResetPending.asStateFlow()
+
     private var started = false
+
+    init {
+        account.ensurePendingResetCleared = { finishPendingAccountReset() }
+    }
 
     /** Call once at app start. Follows the account: syncs while signed in, idles while signed out. */
     fun start() {
@@ -186,7 +201,12 @@ class QuernSyncEngine(
                         _status.value = SyncStatus()
                         return@collectLatest
                     }
+                    if (hasPendingAccountReset() && !finishPendingAccountReset()) {
+                        _status.value = SyncStatus(lastError = AccountError.SERVER)
+                        return@collectLatest
+                    }
                     lock.withLock {
+                        if (hasPendingAccountReset()) return@collectLatest
                         if (account.state.value.userId == userId && vault.getString(KEY_SYNC_USER) != userId) {
                             resetSyncState(userId)
                         }
@@ -201,14 +221,13 @@ class QuernSyncEngine(
                         }
                         launch {
                             merge(
-                                settingsStore.settings.map { Unit },
-                                addonDao.observeAll().map { Unit },
+                                settingsStore.settings.drop(1).map { Unit },
+                                addonDao.observeAll().drop(1).map { Unit },
                                 // Debrid keys, servers, TMDB and Trakt live in the vault.
                                 vault.changes.filter { key -> SECRET_KEY_PREFIXES.any(key::startsWith) }.map { Unit },
-                                favoriteDao.observeAllRows().map { Unit },
-                                tombstoneDao.observeAll().map { Unit }
+                                favoriteDao.observeAllRows().drop(1).map { Unit },
+                                tombstoneDao.observeAll().drop(1).map { Unit }
                             )
-                                .drop(1)
                                 .debounce(PUSH_DEBOUNCE_MS)
                                 .collect { pushChangesNow() }
                         }
@@ -226,6 +245,10 @@ class QuernSyncEngine(
 
     /** App came back to the foreground. */
     fun onForeground() {
+        if (hasPendingAccountReset()) {
+            scope.launch { finishPendingAccountReset() }
+            return
+        }
         if (account.state.value.isSignedIn) scope.launch { syncNow() }
     }
 
@@ -242,8 +265,11 @@ class QuernSyncEngine(
             }
             withContext(NonCancellable) {
                 vault.commitStrings(mapOf(KEY_RESET_PENDING to "true"))
-                account.signOut()
-                clearLocalAccountData()
+                _accountResetPending.value = true
+                val sessionCleared = runSuspendCatching { account.signOut() }
+                    .onFailure { Log.w(TAG, "Sign-out session clear failed: ${it.javaClass.simpleName}") }
+                    .isSuccess
+                clearLocalAccountData(sessionCleared = sessionCleared)
             }
             AccountUiMessage.SignedOut
         }
@@ -254,32 +280,69 @@ class QuernSyncEngine(
             withContext(NonCancellable) {
                 account.deleteAccount().onSuccess {
                     vault.commitStrings(mapOf(KEY_RESET_PENDING to "true"))
-                    account.forgetSession()
-                    clearLocalAccountData()
+                    _accountResetPending.value = true
+                    val sessionCleared = runSuspendCatching { account.forgetSession() }
+                        .onFailure { Log.w(TAG, "Delete-account session clear failed: ${it.javaClass.simpleName}") }
+                        .isSuccess
+                    clearLocalAccountData(sessionCleared = sessionCleared)
                 }
             }
         }
     }
 
-    fun hasPendingAccountReset(): Boolean = vault.getString(KEY_RESET_PENDING).isNotBlank()
+    fun hasPendingAccountReset(): Boolean =
+        _accountResetPending.value || vault.getString(KEY_RESET_PENDING).isNotBlank()
 
-    /** Also run at startup if a process death interrupted the local reset. */
-    suspend fun finishPendingAccountReset() = withContext(Dispatchers.IO) {
-        if (hasPendingAccountReset()) {
-            account.forgetSession()
-            clearLocalAccountData()
+    /**
+     * Retries interrupted or failed local account cleanup without crashing startup.
+     * Keeps [KEY_RESET_PENDING] durable until Room, debrid, settings, session, and vault cleanup
+     * all succeed. Returns true when no cleanup remains pending.
+     */
+    suspend fun finishPendingAccountReset(): Boolean = withContext(Dispatchers.IO) {
+        lock.withLock {
+            if (!hasPendingAccountReset()) return@withLock true
+            val sessionCleared = runSuspendCatching { account.forgetSession() }
+                .onFailure { Log.w(TAG, "Pending reset forgetSession failed: ${it.javaClass.simpleName}") }
+                .isSuccess
+            clearLocalAccountData(sessionCleared = sessionCleared)
         }
     }
 
-    private fun clearLocalAccountData() {
-        database.clearAllTables()
-        debridManager.applySyncedKeys(emptyMap())
-        settingsStore.reset()
-        vault.commitStrings(mapOf(KEY_RESTORE_PENDING to "true"))
-        // Finish by atomically removing credentials, metadata and the reset marker.
-        vault.commitRemoveExcept(setOf(QuernAccount.KEY_DEVICE_ID, KEY_RESTORE_PENDING))
+    private fun clearLocalAccountData(sessionCleared: Boolean = true): Boolean {
+        val roomCleared = runCatching { database.clearAllTables() }
+            .onFailure { Log.w(TAG, "Failed to clear Room tables: ${it.javaClass.simpleName}") }
+            .isSuccess
+        val debridCleared = runCatching { debridManager.applySyncedKeys(emptyMap()) }
+            .onFailure { Log.w(TAG, "Failed to clear debrid state: ${it.javaClass.simpleName}") }
+            .isSuccess
+        val settingsCleared = runCatching { settingsStore.reset() }
+            .onFailure { Log.w(TAG, "Failed to reset SettingsStore: ${it.javaClass.simpleName}") }
+            .isSuccess
+        val prerequisitesOk = sessionCleared && roomCleared && debridCleared && settingsCleared
+        val vaultCleared = if (prerequisitesOk) {
+            runCatching {
+                vault.commitStrings(mapOf(KEY_RESTORE_PENDING to "true"))
+                // Only clear the reset marker atomically once every local cleanup step has succeeded.
+                vault.commitRemoveExcept(setOf(QuernAccount.KEY_DEVICE_ID, KEY_RESTORE_PENDING))
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to commit vault reset; retaining pending marker: ${err.javaClass.simpleName}")
+            }.isSuccess
+        } else {
+            // Scrub stale credentials/secrets if vault is healthy, while keeping KEY_RESET_PENDING durable.
+            runCatching {
+                vault.commitStrings(mapOf(KEY_RESET_PENDING to "true", KEY_RESTORE_PENDING to "true"))
+                vault.commitRemoveExcept(setOf(QuernAccount.KEY_DEVICE_ID, KEY_RESET_PENDING, KEY_RESTORE_PENDING))
+            }.onFailure { err ->
+                Log.w(TAG, "Failed partial vault scrub while retaining pending marker: ${err.javaClass.simpleName}")
+            }
+            false
+        }
+        val completed = prerequisitesOk && vaultCleared
+        _accountResetPending.value = !completed
         _status.value = SyncStatus()
         _addonsApplied.tryEmit(Unit)
+        _secretsApplied.tryEmit(Unit)
+        return completed
     }
 
     /** Pull everything newer from the server, then upload local changes and refresh this device's row. */
@@ -289,6 +352,9 @@ class QuernSyncEngine(
             val session = account.state.value
             if (!session.isSignedIn || hasPendingAccountReset()) return
             val userId = session.userId
+            if (vault.getString(KEY_SYNC_USER) != userId) {
+                resetSyncState(userId)
+            }
             _status.value = _status.value.copy(running = true)
             val error = runStep {
                 pullAll()
@@ -355,7 +421,8 @@ class QuernSyncEngine(
             revisionsMs = SystemClock.elapsedRealtime() - started
             val stale = activeSections.filter { section ->
                 val remote = revisions[section.key] ?: return@filter false
-                remote.revision > lastRevision(section)
+                remote.revision > lastRevision(section) ||
+                    (section == Section.ADDONS && isAddonsPullIncomplete())
             }
             if (stale.isEmpty()) return
 
@@ -391,6 +458,7 @@ class QuernSyncEngine(
             // Row is gone on the server (e.g. account data deleted): upload again from scratch.
             setLastRevision(s, 0L)
             setLocalHash(s, "")
+            if (s == Section.ADDONS) clearAddonsRecovery()
             return
         }
         applyRow(s, row)
@@ -411,7 +479,7 @@ class QuernSyncEngine(
         } else {
             text
         }
-        val obj = runCatching { json.parseToJsonElement(plain).jsonObject }.getOrNull() ?: return
+        val obj = runCatching { json.parseToJsonElement(plain).asJsonObjectOrNull() }.getOrNull() ?: return
         // First time this device meets the account: keep what it already has next to the server copy.
         val firstLink = lastRevision(s) == 0L && localHash(s).isBlank() &&
             vault.getString(KEY_RESTORE_PENDING).isBlank()
@@ -419,14 +487,38 @@ class QuernSyncEngine(
         var needsUpload = firstLink && s != Section.SETTINGS && !s.isDeviceSettings
         when (s) {
             Section.ADDONS -> {
-                applyAddons(obj, union = firstLink)
+                val result = applyAddons(
+                    obj = obj,
+                    union = firstLink,
+                    userId = account.state.value.userId
+                )
                 _addonsApplied.tryEmit(Unit)
+                if (!result.allResolved) {
+                    // At least one remote addon manifest failed to fetch transiently: keep the old
+                    // revision so the next sync retries it, and keep durable recovery state active.
+                    Log.w(TAG, "Addons pull incomplete at revision ${row.revision}; deferring revision advance")
+                    return
+                }
+                if (result.needsUpload) needsUpload = true
+                val nextHash = if (needsUpload) "" else hash(buildLocal(s))
+                vault.commitStrings(
+                    mapOf(
+                        KEY_REV + s.key to row.revision.toString(),
+                        KEY_HASH + s.key to nextHash,
+                        KEY_ADDONS_RECOVERY to ""
+                    )
+                )
+                Log.i(TAG, "Applied ${s.key} revision ${row.revision}")
+                return
             }
-            Section.SETTINGS -> obj["values"]?.jsonObject?.let(settingsStore::applySyncSettingsValues)
+            Section.SETTINGS -> obj.objOrNull("values")?.let(settingsStore::applySyncSettingsValues)
             Section.SETTINGS_TV, Section.SETTINGS_PHONE ->
-                obj["values"]?.jsonObject?.let(settingsStore::applySyncDeviceSettingsValues)
+                obj.objOrNull("values")?.let(settingsStore::applySyncDeviceSettingsValues)
             Section.PROFILES -> applyProfiles(obj, union = firstLink)
-            Section.SECRETS -> applySecrets(obj, union = firstLink)
+            Section.SECRETS -> {
+                applySecrets(obj, union = firstLink)
+                _secretsApplied.tryEmit(Unit)
+            }
             Section.FAVORITES, Section.PROGRESS -> needsUpload = mergeItems(s, obj)
         }
 
@@ -490,8 +582,8 @@ class QuernSyncEngine(
                             mediaType = r.str("mediaType").ifBlank { "movie" },
                             posterUrl = r.strOrNull("posterUrl"),
                             backdropUrl = r.strOrNull("backdropUrl"),
-                            positionMs = r["positionMs"]?.jsonPrimitive?.longOrNull ?: 0L,
-                            durationMs = r["durationMs"]?.jsonPrimitive?.longOrNull ?: 0L,
+                            positionMs = r.longOrNull("positionMs") ?: 0L,
+                            durationMs = r.longOrNull("durationMs") ?: 0L,
                             episodeId = r.strOrNull("episodeId"),
                             episodeLabel = r.strOrNull("episodeLabel"),
                             lastStreamUrl = existing?.lastStreamUrl,
@@ -505,18 +597,17 @@ class QuernSyncEngine(
     }
 
     private fun itemsByKey(obj: JsonObject): Map<Pair<String, String>, JsonObject> =
-        obj["items"]?.jsonArray.orEmpty()
+        obj.arrOrNull("items").orEmpty()
             .mapNotNull { it as? JsonObject }
             .mapNotNull { o ->
-                val pid = o.str("profileId").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                val cid = o.str("contentId").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val pid = o.strOrEmpty("profileId").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val cid = o.strOrEmpty("contentId").takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 (pid to cid) to o
             }
             .toMap()
 
-    private fun JsonObject.updatedAt(): Long = this["updatedAt"]?.jsonPrimitive?.longOrNull ?: 0L
-    private fun JsonObject.isDeleted(): Boolean = this["deleted"]?.jsonPrimitive?.booleanOrNull == true
-    private fun JsonObject.strOrNull(name: String): String? = this[name]?.jsonPrimitive?.contentOrNull
+    private fun JsonObject.updatedAt(): Long = this.longOrNull("updatedAt") ?: 0L
+    private fun JsonObject.isDeleted(): Boolean = this.boolOrNull("deleted") == true
 
     /**
      * An encrypted row this device can't read was written with another password's key.
@@ -539,9 +630,9 @@ class QuernSyncEngine(
 
     private suspend fun applySecrets(obj: JsonObject, union: Boolean) {
         // Debrid: whole map, blank/missing = removed (union keeps keys only this device has).
-        val remoteDebrid = obj["debrid"]?.jsonObject.orEmpty().mapNotNull { (name, value) ->
+        val remoteDebrid = obj.objOrNull("debrid").orEmpty().mapNotNull { (name, value) ->
             val type = runCatching { DebridServiceType.valueOf(name) }.getOrNull() ?: return@mapNotNull null
-            type to value.jsonPrimitive.contentOrNull.orEmpty()
+            type to value.asJsonPrimitiveOrNull()?.contentOrNull.orEmpty()
         }.toMap().filterValues { it.isNotBlank() }
         val debrid = if (union) {
             DebridServiceType.entries.associateWith { debridManager.getApiKey(it) }.filterValues { it.isNotBlank() } + remoteDebrid
@@ -549,10 +640,10 @@ class QuernSyncEngine(
             remoteDebrid
         }
         debridManager.applySyncedKeys(debrid)
-        scope.launch { runCatching { debridManager.refreshAllStatuses() } }
+        scope.launch { runSuspendCatching { debridManager.refreshAllStatuses() } }
 
         // Media servers, by id.
-        val remoteServers = obj["servers"]?.jsonArray.orEmpty().mapNotNull { el ->
+        val remoteServers = obj.arrOrNull("servers").orEmpty().mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
             val id = o.str("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val type = runCatching { MediaServerType.valueOf(o.str("type")) }.getOrNull() ?: return@mapNotNull null
@@ -565,7 +656,7 @@ class QuernSyncEngine(
                 username = o.str("username"),
                 password = o.str("password"),
                 userId = o.str("userId"),
-                enabled = o["enabled"]?.jsonPrimitive?.booleanOrNull ?: true
+                enabled = o.boolOrNull("enabled") ?: true
             )
         }
         val localServers = serverManager.getAllServers()
@@ -578,7 +669,7 @@ class QuernSyncEngine(
         }
 
         // TMDB.
-        obj["tmdb"]?.jsonObject?.let { t ->
+        obj.objOrNull("tmdb")?.let { t ->
             val apiKey = t.str("apiKey")
             if (!(union && apiKey.isBlank())) {
                 tmdbClient.saveConfig(TmdbConfig(apiKey = apiKey, language = t.str("language").ifBlank { "en-US" }))
@@ -586,7 +677,7 @@ class QuernSyncEngine(
         }
 
         // Trakt.
-        obj["trakt"]?.jsonObject?.let { t ->
+        obj.objOrNull("trakt")?.let { t ->
             val state = TraktAuthState(
                 clientId = t.str("clientId"),
                 clientSecret = t.str("clientSecret"),
@@ -600,8 +691,8 @@ class QuernSyncEngine(
         }
 
         // Profile PIN hashes. Only accept real hashes, never a plaintext PIN.
-        val pins = obj["profilePins"]?.jsonObject.orEmpty()
-            .mapValues { it.value.jsonPrimitive.contentOrNull }
+        val pins = obj.objOrNull("profilePins").orEmpty()
+            .mapValues { it.value.asJsonPrimitiveOrNull()?.contentOrNull }
             .filterValues { PinHasher.isHashed(it) }
         settingsStore.update { cur ->
             cur.copy(profiles = cur.profiles.map { p ->
@@ -611,25 +702,72 @@ class QuernSyncEngine(
         }
     }
 
-    private fun JsonObject.str(name: String): String = this[name]?.jsonPrimitive?.contentOrNull.orEmpty()
+    private fun JsonObject.str(name: String): String = this.strOrEmpty(name)
 
-    private suspend fun applyAddons(obj: JsonObject, union: Boolean) {
-        val remote = obj["addons"]?.jsonArray.orEmpty()
+    private data class AddonsRecoveryState(
+        val userId: String,
+        val inProgress: Boolean,
+        val pendingUrls: List<String>,
+        val appliedRemoteUrls: List<String>,
+        val baselineHash: String?,
+        val localEdited: Boolean
+    )
+
+    private data class ApplyAddonsResult(
+        val allResolved: Boolean,
+        val needsUpload: Boolean
+    )
+
+    /**
+     * Reconciles remote addons against local Room storage.
+     * When any remote manifest fails transiently, persists account-scoped recovery state BEFORE
+     * mutating Room/Settings so recovery survives process death, distinguishes user removals from
+     * never-downloaded remote manifests, and guards uploads until reconciliation completes.
+     */
+    private suspend fun applyAddons(
+        obj: JsonObject,
+        union: Boolean,
+        userId: String
+    ): ApplyAddonsResult {
+        val remote = obj.arrOrNull("addons").orEmpty()
             .mapNotNull { it as? JsonObject }
             .mapNotNull { a ->
-                val url = a["manifestUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                Triple(url, a["enabled"]?.jsonPrimitive?.booleanOrNull ?: true, a["order"]?.jsonPrimitive?.intOrNull ?: Int.MAX_VALUE)
+                val rawUrl = a.strOrNull("manifestUrl")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val url = addonRepository.normalizeManifestUrl(rawUrl)
+                Triple(url, a.boolOrNull("enabled") ?: true, a.intOrNull("order") ?: Int.MAX_VALUE)
             }
             .sortedBy { it.third }
-        val hidden = obj["hiddenCatalogKeys"]?.jsonArray.orEmpty()
-            .mapNotNull { it.jsonPrimitive.contentOrNull }
+        val hidden = obj.arrOrNull("hiddenCatalogKeys").orEmpty()
+            .mapNotNull { it.asJsonPrimitiveOrNull()?.contentOrNull }
             .toSet()
+        val hasRemoteRowOrder = obj.containsKey("homeRowOrder")
+        val remoteRowOrder = obj.arrOrNull("homeRowOrder").orEmpty()
+            .mapNotNull { it.asJsonPrimitiveOrNull()?.contentOrNull?.takeIf { s -> s.isNotBlank() } }
+            .distinct()
 
-        val installed = addonDao.getAll().map { it.manifestUrl }.toMutableSet()
-        val missingUrls = remote.map { it.first }.distinct().filterNot { it in installed }
+        val existingRecovery = currentAddonsRecovery(userId)
+        val initialLocal = addonDao.getAll()
+        val initialLocalUrls = initialLocal.map { it.manifestUrl }
+        val installed = initialLocalUrls.toMutableSet()
+
+        val existingPending = existingRecovery?.pendingUrls?.toSet().orEmpty()
+        val existingApplied = existingRecovery?.appliedRemoteUrls?.toSet().orEmpty()
+        val hasLocalEdits = existingRecovery != null && (
+            existingRecovery.localEdited ||
+                (existingRecovery.baselineHash != null && hash(buildLocal(Section.ADDONS)) != existingRecovery.baselineHash) ||
+                existingApplied.any { it !in installed }
+            )
+
+        // Fetch only remote addons not installed locally that were NEVER successfully applied yet
+        // (or are still pending). Skip URLs in existingApplied that the user explicitly removed.
+        val toFetch = remote.map { it.first }.distinct().filter { url ->
+            url !in installed && (existingRecovery == null || url in existingPending || url !in existingApplied)
+        }
+        val alreadyInstalledRemote = remote.map { it.first }.distinct().filter { it in installed }
+
         val fetched = coroutineScope {
             val limiter = Semaphore(6)
-            missingUrls.associateWith { url ->
+            toFetch.associateWith { url ->
                 async {
                     limiter.withPermit {
                         try {
@@ -644,37 +782,117 @@ class QuernSyncEngine(
             }.mapValues { (_, task) -> task.await() }
         }
 
-        // Persist in remote order and keep the normalized URL used by Room.
+        val failedUrls = LinkedHashSet<String>()
+        val fetchedUrls = LinkedHashSet<String>()
+        for (url in toFetch) {
+            if (fetched[url] != null) fetchedUrls += url else failedUrls += url
+        }
+
+        // Always persist an account-scoped in-progress checkpoint BEFORE the first Room or Settings
+        // mutation, including when every manifest fetch succeeded. If this commit fails, abort before
+        // mutating Room or Settings so partial state can never become visible unguarded.
+        if (userId.isNotBlank()) {
+            persistAddonsRecovery(
+                AddonsRecoveryState(
+                    userId = userId,
+                    inProgress = true,
+                    pendingUrls = (failedUrls + fetchedUrls).toList(),
+                    appliedRemoteUrls = (existingApplied + alreadyInstalledRemote).distinct(),
+                    baselineHash = existingRecovery?.baselineHash,
+                    localEdited = hasLocalEdits
+                )
+            )
+        }
+
+        // Persist fetched manifests and track what succeeded vs failed.
         val resolved = LinkedHashMap<String, Boolean>()
+        val newlyInstalled = LinkedHashMap<String, Boolean>()
         for ((url, enabled, _) in remote) {
-            val stored = if (url in installed) {
-                url
-            } else {
-                fetched[url]?.let { manifest ->
-                    try {
-                        addonRepository.storeFetchedAddon(manifest).manifestUrl.also { installed += it }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        null
+            when {
+                url in installed -> resolved[url] = enabled
+                url in toFetch -> {
+                    val saved = fetched[url]?.let { manifest ->
+                        try {
+                            addonRepository.storeFetchedAddon(manifest).manifestUrl.also {
+                                installed += it
+                                newlyInstalled[it] = enabled
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                    if (saved != null) {
+                        resolved[saved] = enabled
+                    } else {
+                        failedUrls += url
                     }
                 }
+                // Otherwise: URL was already applied before recovery and removed locally -> do not reinstall.
             }
-            if (stored != null) resolved[stored] = enabled
         }
-        val local = addonDao.getAll()
-        if (!union) {
-            local.filter { it.manifestUrl !in resolved }.forEach { addonDao.delete(it.manifestUrl) }
+
+        if (hasLocalEdits) {
+            // Preserve local additions, removals, enabled flags, relative order, hidden catalogs,
+            // and homeRowOrder while integrating any remote addons that recovered on retry.
+            newlyInstalled.forEach { (url, enabled) ->
+                addonDao.setEnabled(url, enabled)
+            }
+            val finalOrder = initialLocalUrls + newlyInstalled.keys.filterNot { it in initialLocalUrls }
+            finalOrder.forEachIndexed { index, url ->
+                addonDao.setPriority(url, index)
+            }
+        } else {
+            val local = addonDao.getAll()
+            if (!union) {
+                local.filter { it.manifestUrl !in resolved }.forEach { addonDao.delete(it.manifestUrl) }
+            }
+            val order = resolved.keys.toList() +
+                if (union) local.map { it.manifestUrl }.filter { it !in resolved } else emptyList()
+            order.forEachIndexed { index, url ->
+                addonDao.setPriority(url, index)
+                resolved[url]?.let { addonDao.setEnabled(url, it) }
+            }
+            settingsStore.update { cur ->
+                val nextRowOrder = when {
+                    union -> (remoteRowOrder + cur.homeRowOrder).distinct()
+                    hasRemoteRowOrder -> remoteRowOrder
+                    else -> cur.homeRowOrder
+                }
+                cur.copy(
+                    hiddenCatalogKeys = if (union) cur.hiddenCatalogKeys + hidden else hidden,
+                    homeRowOrder = nextRowOrder
+                )
+            }
         }
-        val order = resolved.keys.toList() +
-            if (union) local.map { it.manifestUrl }.filter { it !in resolved } else emptyList()
-        order.forEachIndexed { index, url ->
-            addonDao.setPriority(url, index)
-            resolved[url]?.let { addonDao.setEnabled(url, it) }
+
+        if (failedUrls.isNotEmpty()) {
+            if (userId.isNotBlank()) {
+                val appliedNow = (existingApplied + alreadyInstalledRemote + newlyInstalled.keys - failedUrls).distinct()
+                val updatedBaseline = if (hasLocalEdits) {
+                    existingRecovery?.baselineHash
+                } else {
+                    hash(buildLocal(Section.ADDONS))
+                }
+                persistAddonsRecovery(
+                    AddonsRecoveryState(
+                        userId = userId,
+                        inProgress = false,
+                        pendingUrls = failedUrls.toList(),
+                        appliedRemoteUrls = appliedNow,
+                        baselineHash = updatedBaseline,
+                        localEdited = hasLocalEdits
+                    )
+                )
+            }
+            return ApplyAddonsResult(allResolved = false, needsUpload = false)
         }
-        settingsStore.update { cur ->
-            cur.copy(hiddenCatalogKeys = if (union) cur.hiddenCatalogKeys + hidden else hidden)
-        }
+
+        return ApplyAddonsResult(
+            allResolved = true,
+            needsUpload = union || hasLocalEdits
+        )
     }
 
     private fun sanitizeHttpsImageUrl(raw: String?): String? {
@@ -683,19 +901,19 @@ class QuernSyncEngine(
     }
 
     private fun applyProfiles(obj: JsonObject, union: Boolean) {
-        val remote = obj["profiles"]?.jsonArray.orEmpty()
+        val remote = obj.arrOrNull("profiles").orEmpty()
             .mapNotNull { it as? JsonObject }
             .mapNotNull { p ->
-                val id = p["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                val name = p["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val id = p.strOrNull("id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val name = p.strOrNull("name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 UserProfile(
                     id = id,
                     name = name.take(40),
-                    avatarColorHex = p["avatarColorHex"]?.jsonPrimitive?.longOrNull ?: 0xFF345372L,
-                    avatarKey = p["avatarKey"]?.jsonPrimitive?.contentOrNull,
-                    avatarUrl = sanitizeHttpsImageUrl(p["avatarUrl"]?.jsonPrimitive?.contentOrNull),
-                    backgroundKey = p["backgroundKey"]?.jsonPrimitive?.contentOrNull?.take(32),
-                    backgroundUrl = sanitizeHttpsImageUrl(p["backgroundUrl"]?.jsonPrimitive?.contentOrNull)
+                    avatarColorHex = p.longOrNull("avatarColorHex") ?: 0xFF345372L,
+                    avatarKey = p.strOrNull("avatarKey"),
+                    avatarUrl = sanitizeHttpsImageUrl(p.strOrNull("avatarUrl")),
+                    backgroundKey = p.strOrNull("backgroundKey")?.take(32),
+                    backgroundUrl = sanitizeHttpsImageUrl(p.strOrNull("backgroundUrl"))
                 )
             }
             .distinctBy { it.id }
@@ -723,6 +941,13 @@ class QuernSyncEngine(
     // ---------------------------------------------------------------- push
 
     private suspend fun pushIfChanged(s: Section, requireSaved: Boolean = false) {
+        if (s == Section.ADDONS && isAddonsPullIncomplete()) {
+            if (requireSaved) {
+                throw AccountException(AccountError.SERVER, "Addons pull incomplete; cannot confirm addon changes are saved")
+            }
+            Log.w(TAG, "Skipping addons push while previous pull was incomplete")
+            return
+        }
         if (s.encrypted && _status.value.keyMismatch) {
             if (requireSaved) throw AccountException(AccountError.WRONG_CREDENTIALS, "Cannot save encrypted data")
             return
@@ -782,9 +1007,11 @@ class QuernSyncEngine(
             val text = resp.body?.string().orEmpty()
             if (resp.code == 409) throw ConflictException()
             if (!resp.isSuccessful) throw httpError(resp.code)
-            val row = runCatching { json.parseToJsonElement(text).jsonArray.firstOrNull()?.jsonObject }.getOrNull()
+            val row = runCatching {
+                json.parseToJsonElement(text).asJsonArrayOrNull()?.firstOrNull()?.asJsonObjectOrNull()
+            }.getOrNull()
                 ?: throw ConflictException() // PATCH matched nothing: the revision moved on
-            return row["revision"]?.jsonPrimitive?.longOrNull ?: (lastRev + 1)
+            return row.longOrNull("revision") ?: (lastRev + 1)
         }
     }
 
@@ -831,6 +1058,7 @@ class QuernSyncEngine(
                     }
                 })
                 put("hiddenCatalogKeys", JsonArray(settingsStore.settings.value.hiddenCatalogKeys.sorted().map { JsonPrimitive(it) }))
+                put("homeRowOrder", JsonArray(settingsStore.settings.value.homeRowOrder.map { JsonPrimitive(it) }))
             }
         }
         Section.SETTINGS -> buildJsonObject {
@@ -988,14 +1216,15 @@ class QuernSyncEngine(
         }.use { resp ->
             val text = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw httpError(resp.code)
-            json.parseToJsonElement(text).jsonArray.mapNotNull { el ->
+            val arr = runCatching { json.parseToJsonElement(text).asJsonArrayOrNull() }.getOrNull().orEmpty()
+            arr.mapNotNull { el ->
                 val o = el as? JsonObject ?: return@mapNotNull null
                 RemoteRow(
-                    section = o["section"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null,
-                    revision = o["revision"]?.jsonPrimitive?.longOrNull ?: 0L,
-                    encrypted = o["encrypted"]?.jsonPrimitive?.booleanOrNull ?: false,
-                    payload = o["payload"]?.jsonPrimitive?.contentOrNull,
-                    updatedAtMs = QuernAccount.parseServerTime(o["updated_at"]?.jsonPrimitive?.contentOrNull)
+                    section = o.strOrNull("section") ?: return@mapNotNull null,
+                    revision = o.longOrNull("revision") ?: 0L,
+                    encrypted = o.boolOrNull("encrypted") ?: false,
+                    payload = o.strOrNull("payload"),
+                    updatedAtMs = QuernAccount.parseServerTime(o.strOrNull("updated_at"))
                 )
             }
         }
@@ -1017,10 +1246,57 @@ class QuernSyncEngine(
             vault.remove(KEY_REV + it.key)
             vault.remove(KEY_HASH + it.key)
         }
+        vault.remove(KEY_ADDONS_RECOVERY)
         vault.remove(KEY_LAST_SYNC)
         vault.putString(KEY_SYNC_USER, userId)
         _status.value = SyncStatus()
     }
+
+    private fun serializeAddonsRecovery(state: AddonsRecoveryState): String = buildJsonObject {
+        put("userId", state.userId)
+        put("inProgress", state.inProgress)
+        put("pendingUrls", buildJsonArray { state.pendingUrls.distinct().forEach { add(JsonPrimitive(it)) } })
+        put("appliedRemoteUrls", buildJsonArray { state.appliedRemoteUrls.distinct().forEach { add(JsonPrimitive(it)) } })
+        state.baselineHash?.let { put("baselineHash", it) }
+        put("localEdited", state.localEdited)
+    }.toString()
+
+    private fun currentAddonsRecovery(userId: String = account.state.value.userId): AddonsRecoveryState? {
+        if (userId.isBlank()) return null
+        val raw = vault.getString(KEY_ADDONS_RECOVERY)
+        if (raw.isBlank()) return null
+        val obj = runCatching { json.parseToJsonElement(raw).asJsonObjectOrNull() }.getOrNull() ?: return null
+        val owner = obj.strOrNull("userId")?.takeIf { it.isNotBlank() } ?: return null
+        if (owner != userId) return null
+        val inProgress = obj.boolOrNull("inProgress") ?: false
+        val pending = obj.arrOrNull("pendingUrls").orEmpty()
+            .mapNotNull { it.asJsonPrimitiveOrNull()?.contentOrNull?.takeIf { s -> s.isNotBlank() } }
+            .distinct()
+        if (!inProgress && pending.isEmpty()) return null
+        val applied = obj.arrOrNull("appliedRemoteUrls").orEmpty()
+            .mapNotNull { it.asJsonPrimitiveOrNull()?.contentOrNull?.takeIf { s -> s.isNotBlank() } }
+            .distinct()
+        return AddonsRecoveryState(
+            userId = owner,
+            inProgress = inProgress,
+            pendingUrls = pending,
+            appliedRemoteUrls = applied,
+            baselineHash = obj.strOrNull("baselineHash")?.takeIf { it.isNotBlank() },
+            localEdited = obj.boolOrNull("localEdited") ?: false
+        )
+    }
+
+    private fun persistAddonsRecovery(state: AddonsRecoveryState) {
+        vault.commitStrings(mapOf(KEY_ADDONS_RECOVERY to serializeAddonsRecovery(state)))
+    }
+
+    private fun clearAddonsRecovery() {
+        if (vault.getString(KEY_ADDONS_RECOVERY).isNotBlank()) {
+            vault.commitStrings(mapOf(KEY_ADDONS_RECOVERY to ""))
+        }
+    }
+
+    private fun isAddonsPullIncomplete(): Boolean = currentAddonsRecovery() != null
 
     private fun lastRevision(s: Section): Long = vault.getString(KEY_REV + s.key).toLongOrNull() ?: 0L
     private fun setLastRevision(s: Section, rev: Long) = vault.putString(KEY_REV + s.key, rev.toString())
@@ -1052,7 +1328,8 @@ class QuernSyncEngine(
 
         private const val KEY_REV = "sync_rev_"
         private const val KEY_HASH = "sync_hash_"
-        private const val KEY_RESET_PENDING = "account_reset_pending"
+        internal const val KEY_ADDONS_RECOVERY = "sync_addons_recovery"
+        internal const val KEY_RESET_PENDING = "account_reset_pending"
         private const val KEY_RESTORE_PENDING = "account_restore_pending"
         private const val KEY_SYNC_USER = "sync_user"
         private const val KEY_LAST_SYNC = "sync_last_at"

@@ -65,7 +65,7 @@ class TvLinkNsdAdvertiser(
             serviceType = QUERN_LINK_NSD_SERVICE_TYPE
             setPort(port)
             runCatching {
-                setAttribute("v", "1")
+                setAttribute("v", "2")
                 setAttribute("n", cleanName)
                 setAttribute("s", sessionId)
                 setAttribute("pk", publicKeyB64)
@@ -279,7 +279,7 @@ class TvLinkNsdDiscovery(
         // Deduplicate by tvOrigin, keeping the freshest resolved entry last.
         val dedup = LinkedHashMap<String, PendingDeviceLink>()
         for (entry in byServiceName.values) {
-            dedup[entry.tvOrigin] = entry
+            dedup[entry.tvOrigin ?: entry.sessionId] = entry
         }
         _discoveredTvs.value = dedup.values.toList()
     }

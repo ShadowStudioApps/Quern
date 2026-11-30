@@ -37,17 +37,13 @@ import java.util.Locale
 val LumaBackground = Color(0xFF000000)
 val LumaSurface = Color(0xFF0A121B)
 val LumaSurfaceElevated = Color(0xFF132131)
-val LumaSurfaceHighlight = Color(0xFF1E3249)
 
 val LumaGlassFill = Color(0x18FFFFFF)
 val LumaGlassFillStrong = Color(0x24FFFFFF)
 val LumaGlassBorder = Color.Transparent
-val LumaGlassBorderSubtle = Color.Transparent
 
 val LumaAccent = Color(0xFF3B5F85)
-val LumaAccentSoft = Color(0xFF8EC3F0)
 val LumaCyan = Color(0xFFD8DCE3)
-val LumaTeal = Color(0xFF2DD4BF)
 val LumaGreen = Color(0xFF10B981)
 val LumaAmber = Color(0xFFFBBF24)
 val LumaRose = Color(0xFFF43F5E)
@@ -55,12 +51,7 @@ val LumaRed = Color(0xFFEF4444)
 
 val LumaTextPrimary = Color(0xFFF8FAFC)
 val LumaTextSecondary = Color(0xFFA1A8B6)
-val LumaTextMuted = Color(0xFF64748B)
 val LumaBorder = Color.Transparent
-
-val QuernPrimaryGradient = Brush.horizontalGradient(
-    colors = listOf(Color(0xFF345372), Color(0xFF70A4D6))
-)
 
 val QuernGlassBorderBrush = Brush.linearGradient(
     colors = listOf(Color(0x30FFFFFF), Color(0x0AFFFFFF))
@@ -164,7 +155,6 @@ val LocalQuernPalette = staticCompositionLocalOf {
 }
 
 val LocalQuernAccent = staticCompositionLocalOf { Color(0xFF345372) }
-val LocalQuernThemePreset = staticCompositionLocalOf { AppThemePreset.GLOSSY_BLACK }
 /** Effective root-scaled + font-scaled Density so Dialog windows can re-apply it. */
 val LocalQuernScaledDensity = staticCompositionLocalOf<Density?> { null }
 val LocalQuernResources = staticCompositionLocalOf<Resources?> { null }
@@ -317,7 +307,6 @@ fun QuernTheme(
     CompositionLocalProvider(
         LocalQuernPalette provides palette,
         LocalQuernAccent provides palette.accent,
-        LocalQuernThemePreset provides themePreset,
         LocalQuernStrings provides stringsFor(effectiveLang),
         LocalQuernResources provides localizedResources,
         LocalLayoutDirection provides layoutDir,

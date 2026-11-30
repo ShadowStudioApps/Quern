@@ -1,5 +1,6 @@
 package com.quern.app.data.debrid
 
+import com.quern.app.data.runSuspendCatching
 import com.quern.app.domain.model.DebridAccountStatus
 import com.quern.app.domain.model.DebridCloudItem
 import com.quern.app.domain.model.DebridServiceType
@@ -28,7 +29,7 @@ class PremiumizeClient(
 
     override suspend fun validateApiKey(apiKey: String): DebridAccountStatus = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext DebridAccountStatus(serviceType, false)
-        runCatching {
+        runSuspendCatching {
             val req = Request.Builder()
                 .url("$BASE_URL/account/info?apikey=$apiKey")
                 .build()
@@ -52,7 +53,7 @@ class PremiumizeClient(
     override suspend fun checkCachedHashes(apiKey: String, hashes: List<String>): Set<String> =
         withContext(Dispatchers.IO) {
             if (apiKey.isBlank() || hashes.isEmpty()) return@withContext emptySet()
-            runCatching {
+            runSuspendCatching {
                 val urlBuilder = "$BASE_URL/cache/check".toHttpUrl().newBuilder()
                     .addQueryParameter("apikey", apiKey)
                 val target = hashes.take(40)
@@ -74,7 +75,7 @@ class PremiumizeClient(
         fileIdx: Int?
     ): String? = withContext(Dispatchers.IO) {
         if (apiKey.isBlank() || infoHash.isBlank()) return@withContext null
-        runCatching {
+        runSuspendCatching {
             val body = FormBody.Builder()
                 .add("apikey", apiKey)
                 .add("src", "magnet:?xt=urn:btih:$infoHash")
@@ -102,7 +103,7 @@ class PremiumizeClient(
 
     override suspend fun unrestrictLink(apiKey: String, link: String): String? = withContext(Dispatchers.IO) {
         if (apiKey.isBlank() || link.isBlank()) return@withContext null
-        runCatching {
+        runSuspendCatching {
             val body = FormBody.Builder()
                 .add("apikey", apiKey)
                 .add("src", link)
@@ -122,7 +123,7 @@ class PremiumizeClient(
     override suspend fun getCloudLibrary(apiKey: String): List<DebridCloudItem> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext emptyList()
         val items = mutableListOf<DebridCloudItem>()
-        runCatching {
+        runSuspendCatching {
             val req = Request.Builder()
                 .url("$BASE_URL/item/listall?apikey=$apiKey")
                 .build()
@@ -150,7 +151,7 @@ class PremiumizeClient(
 
     override suspend fun getCloudItemStreamUrl(apiKey: String, item: DebridCloudItem): String? =
         withContext(Dispatchers.IO) {
-            runCatching {
+            runSuspendCatching {
                 val req = Request.Builder()
                     .url("$BASE_URL/item/details?apikey=$apiKey&id=${item.id}")
                     .build()

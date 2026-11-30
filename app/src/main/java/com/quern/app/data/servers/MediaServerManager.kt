@@ -1,6 +1,7 @@
 package com.quern.app.data.servers
 
 import com.quern.app.data.local.MediaServerDao
+import com.quern.app.data.runSuspendCatching
 import com.quern.app.data.local.MediaServerEntity
 import com.quern.app.data.local.SecureVault
 import com.quern.app.domain.model.CatalogRow
@@ -75,18 +76,22 @@ class MediaServerManager(
         dao.delete(id)
     }
 
+    suspend fun getEnabledServers(): List<MediaServerConfig> =
+        getAllServers().filter { it.enabled }
+
+    suspend fun getCatalogRowsForServer(server: MediaServerConfig): List<CatalogRow> =
+        runSuspendCatching { clientFor(server.type).getCatalogRows(server) }.getOrDefault(emptyList())
+
     suspend fun getAllCatalogRows(): List<CatalogRow> = coroutineScope {
-        getAllServers().filter { it.enabled }.map { srv ->
-            async {
-                runCatching { clientFor(srv.type).getCatalogRows(srv) }.getOrDefault(emptyList())
-            }
+        getEnabledServers().map { srv ->
+            async { getCatalogRowsForServer(srv) }
         }.awaitAll().flatten()
     }
 
     suspend fun searchAll(query: String): List<MediaItem> = coroutineScope {
         getAllServers().filter { it.enabled }.map { srv ->
             async {
-                runCatching { clientFor(srv.type).search(srv, query) }.getOrDefault(emptyList())
+                runSuspendCatching { clientFor(srv.type).search(srv, query) }.getOrDefault(emptyList())
             }
         }.awaitAll().flatten()
     }

@@ -46,9 +46,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -62,19 +60,17 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -106,7 +102,6 @@ import com.quern.app.ui.theme.LumaGlassBorder
 import com.quern.app.ui.theme.LumaGlassFillStrong
 import com.quern.app.ui.theme.LumaGreen
 import com.quern.app.ui.theme.LumaRose
-import com.quern.app.ui.theme.LumaTextPrimary
 import com.quern.app.ui.theme.LumaTextSecondary
 import com.quern.app.ui.theme.qString
 import kotlinx.coroutines.delay
@@ -128,6 +123,7 @@ fun DetailScreen(
     onPlayBestSource: (startOver: Boolean, onNoPlayableSource: () -> Unit) -> Unit = { _, onNoPlayableSource ->
         onNoPlayableSource()
     },
+    onCastClick: (String) -> Unit = {},
     onDebugTestFailover: ((onNoPlayableSource: () -> Unit) -> Unit)? = null
 ) {
     val palette = LocalQuernPalette.current
@@ -209,7 +205,7 @@ fun DetailScreen(
         formatRuntimeReadable(detail.runtime)
     }
 
-    // Transparent root: falls back to QuernApp's SoftGlowBackground when artworkUrl is null.
+    // Transparent root: falls back to QuernApp's ProfileBackgroundLayer when artworkUrl is null.
     Box(modifier = Modifier.fillMaxSize()) {
         // Blurred ambient title backdrop (48x27 bilinear stretch + dark veil + vignette) behind both stages.
         AmbientBlurredBackdrop(imageUrl = artworkUrl)
@@ -240,15 +236,20 @@ fun DetailScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.horizontalGradient(
-                                    colorStops = arrayOf(
-                                        0.0f to Color.Black.copy(alpha = 0.20f),
-                                        0.45f to Color.Black.copy(alpha = 0.28f),
-                                        1.0f to Color.Black.copy(alpha = 0.54f)
+                            .drawBehind {
+                                val rtl = layoutDirection == LayoutDirection.Rtl
+                                drawRect(
+                                    Brush.horizontalGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to Color.Black.copy(alpha = 0.20f),
+                                            0.45f to Color.Black.copy(alpha = 0.28f),
+                                            1.0f to Color.Black.copy(alpha = 0.54f)
+                                        ),
+                                        startX = if (rtl) size.width else 0f,
+                                        endX = if (rtl) 0f else size.width
                                     )
                                 )
-                            )
+                            }
                     )
 
                     if (isTv) {
@@ -688,8 +689,21 @@ fun DetailScreen(
                                                         .height(106.dp)
                                                         .background(Color(0xFF151923))
                                                 ) {
+                                                    val epThumbUrl = ep.thumbnailUrl ?: item.backdropUrl
+                                                    val epContext = LocalContext.current
+                                                    val epDensity = LocalDensity.current
+                                                    val epThumbW = with(epDensity) { (if (isTv) 210.dp else 176.dp).toPx().roundToInt().coerceAtLeast(160) }
+                                                    val epThumbH = with(epDensity) { 106.dp.toPx().roundToInt().coerceAtLeast(90) }
+                                                    val epThumbReq = remember(epThumbUrl, epThumbW, epThumbH) {
+                                                        ImageRequest.Builder(epContext)
+                                                            .data(epThumbUrl)
+                                                            .size(epThumbW, epThumbH)
+                                                            .precision(Precision.INEXACT)
+                                                            .crossfade(false)
+                                                            .build()
+                                                    }
                                                     AsyncImage(
-                                                        model = ep.thumbnailUrl ?: item.backdropUrl,
+                                                        model = epThumbReq,
                                                         contentDescription = ep.title,
                                                         contentScale = ContentScale.Crop,
                                                         modifier = Modifier.fillMaxSize()
@@ -749,7 +763,7 @@ fun DetailScreen(
                                                     .width(80.dp)
                                                     .tvClickable(
                                                         onFocusChangedState = { castFocused = it },
-                                                        onClick = {}
+                                                        onClick = { onCastClick(actor) }
                                                     )
                                             ) {
                                                 Box(

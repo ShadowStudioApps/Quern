@@ -2,6 +2,8 @@
 
 package com.quern.app.ui
 
+import com.quern.app.ui.screens.clearProfilePin
+import com.quern.app.ui.screens.addAndActivateProfile
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -12,7 +14,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.border
@@ -41,14 +42,12 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -67,8 +66,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
-import com.quern.app.ui.components.SoftGlowBackground
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.focus.focusProperties
@@ -103,6 +100,7 @@ import com.quern.app.ui.components.ContentFocusMemory
 import com.quern.app.ui.components.DeviceLinkApproveDialog
 import com.quern.app.ui.components.LocalContentFocusMemory
 import com.quern.app.ui.components.LocalTvRailInset
+import com.quern.app.ui.components.QuernAlertDialog
 import com.quern.app.ui.components.QuernBrandMark
 import com.quern.app.ui.components.WhatsNewDialog
 import com.quern.app.ui.components.currentQuernLayout
@@ -116,6 +114,7 @@ import com.quern.app.ui.screens.HomeScreen
 import com.quern.app.ui.screens.LibraryScreen
 import com.quern.app.ui.screens.SearchScreen
 import com.quern.app.ui.screens.SettingsGroup
+import com.quern.app.ui.screens.SettingsSubPage
 import com.quern.app.ui.screens.AccountUi
 import com.quern.app.ui.screens.TvDeviceLinkQrPanel
 import com.quern.app.ui.screens.HomeEmptyTvQr
@@ -135,7 +134,6 @@ import com.quern.app.ui.theme.LocalQuernStrings
 import com.quern.app.ui.theme.LumaGreen
 import com.quern.app.ui.theme.LumaTextPrimary
 import com.quern.app.ui.theme.LumaTextSecondary
-import com.quern.app.ui.theme.QuernGlassBorderBrush
 import com.quern.app.ui.theme.QuernTheme
 import com.quern.app.ui.theme.glossySheen
 import com.quern.app.ui.theme.qString
@@ -193,14 +191,29 @@ fun QuernApp(
         val toastMessage by viewModel.toastMessage.collectAsState()
 
         var currentTab by remember { mutableStateOf(QuernTab.HOME) }
+        val screenMemory = remember { ScreenMemory() }
         var railFocusSyncSignal by remember { mutableIntStateOf(0) }
         var settingsInitialGroup by remember { mutableStateOf(SettingsGroup.ADDONS) }
+        var settingsInitialSubPage by remember { mutableStateOf(SettingsSubPage.NONE) }
+        var settingsNavNonce by remember { mutableIntStateOf(0) }
         var showingDetail by remember { mutableStateOf(false) }
+        var wasPlaying by remember { mutableStateOf(false) }
         // "Who's watching?" at launch when there is more than one profile; also opened from the rail
         // or after the first account sync pulls multiple profiles onto a new device.
         var profilePickerOpen by rememberSaveable { mutableStateOf(settings.profiles.size > 1) }
         var profilePickerShownThisLaunch by rememberSaveable { mutableStateOf(profilePickerOpen) }
         val profilesAppliedCount by viewModel.profilesAppliedCount.collectAsState()
+
+        LaunchedEffect(activePlayback) {
+            if (activePlayback != null) {
+                wasPlaying = true
+            } else if (wasPlaying) {
+                wasPlaying = false
+                if (!showingDetail) {
+                    screenMemory.requestRestoreForTab(currentTab)
+                }
+            }
+        }
 
         LaunchedEffect(profilesAppliedCount, settings.profiles.size, activePlayback) {
             if (profilesAppliedCount > 0 && settings.profiles.size > 1 && !profilePickerShownThisLaunch && activePlayback == null) {
@@ -212,7 +225,9 @@ fun QuernApp(
         val snackbarHostState = remember { SnackbarHostState() }
 
         BackHandler(enabled = showingDetail) {
+            viewModel.cancelBestSourceSearch()
             showingDetail = false
+            screenMemory.requestRestoreForTab(currentTab)
         }
         BackHandler(enabled = !showingDetail && currentTab != QuernTab.HOME) {
             currentTab = QuernTab.HOME
@@ -226,32 +241,154 @@ fun QuernApp(
             }
         }
 
+        var confirmDeepLinkAddonUrl by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(pendingDeepLinkAddonUrl) {
             if (!pendingDeepLinkAddonUrl.isNullOrBlank()) {
-                currentTab = QuernTab.SETTINGS
-                viewModel.installAddon(pendingDeepLinkAddonUrl)
+                confirmDeepLinkAddonUrl = viewModel.normalizeAddonManifestUrl(pendingDeepLinkAddonUrl)
                 onDeepLinkConsumed()
             }
         }
+        confirmDeepLinkAddonUrl?.let { manifestUrl ->
+            val confirmFocus = remember { FocusRequester() }
+            val isCompactDialog = LocalQuernLayout.current == QuernLayoutClass.COMPACT
+            LaunchedEffect(manifestUrl) {
+                if (isTv) {
+                    withFrameNanos { }
+                    runCatching { confirmFocus.requestFocus() }
+                }
+            }
+            QuernAlertDialog(
+                onDismissRequest = { confirmDeepLinkAddonUrl = null },
+                containerColor = palette.surfaceElevated,
+                title = {
+                    Text(
+                        text = qString(R.string.addon_deeplink_confirm_title),
+                        color = LumaTextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Text(
+                        text = qString(R.string.addon_deeplink_confirm_body, manifestUrl),
+                        color = LumaTextSecondary,
+                        fontSize = 13.sp
+                    )
+                },
+                confirmButton = {
+                    var focused by remember { mutableStateOf(false) }
+                    Surface(
+                        color = if (focused) palette.accent else palette.accent.copy(alpha = 0.8f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = if (focused) androidx.compose.foundation.BorderStroke(2.dp, palette.focusRing) else null,
+                        modifier = Modifier
+                            .focusRequester(confirmFocus)
+                            .then(if (isCompactDialog) Modifier.sizeIn(minHeight = 48.dp) else Modifier)
+                            .clip(RoundedCornerShape(999.dp))
+                            .tvClickable(
+                                onFocusChangedState = { focused = it },
+                                onClick = {
+                                    confirmDeepLinkAddonUrl = null
+                                    settingsInitialGroup = SettingsGroup.ADDONS
+                                    settingsInitialSubPage = SettingsSubPage.NONE
+                                    settingsNavNonce += 1
+                                    currentTab = QuernTab.SETTINGS
+                                    viewModel.installAddon(manifestUrl)
+                                }
+                            )
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = if (isCompactDialog) 12.dp else 8.dp)
+                        ) {
+                            Text(
+                                text = qString(R.string.addon_deeplink_confirm_install),
+                                color = palette.onAccent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                },
+                dismissButton = {
+                    var focused by remember { mutableStateOf(false) }
+                    Surface(
+                        color = if (focused) palette.accent else palette.surface,
+                        shape = RoundedCornerShape(999.dp),
+                        border = if (focused) androidx.compose.foundation.BorderStroke(2.dp, palette.focusRing) else null,
+                        modifier = Modifier
+                            .then(if (isCompactDialog) Modifier.sizeIn(minHeight = 48.dp) else Modifier)
+                            .clip(RoundedCornerShape(999.dp))
+                            .tvClickable(
+                                onFocusChangedState = { focused = it },
+                                onClick = { confirmDeepLinkAddonUrl = null }
+                            )
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = if (isCompactDialog) 12.dp else 8.dp)
+                        ) {
+                            Text(
+                                text = qString(R.string.common_cancel),
+                                color = if (focused) palette.onAccent else LumaTextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            )
+        }
+
+        val linkAccountState by viewModel.accountState.collectAsState()
+        val canApproveLink = remember(linkAccountState) { viewModel.canApproveDeviceLink() }
+        var redirectedSignInSession by remember { mutableStateOf<String?>(null) }
 
         if (pendingDeviceLink != null && !isTvHardware(context)) {
-            val linkAccountState by viewModel.accountState.collectAsState()
-            DeviceLinkApproveDialog(
-                request = pendingDeviceLink,
-                accountState = linkAccountState,
-                canApprove = viewModel.canApproveDeviceLink(),
-                httpClient = okHttpClient,
-                onApprove = { req, code6 ->
-                    viewModel.approveDeviceLink(req, code6, okHttpClient)
-                },
-                onOpenAccountSettings = {
-                    profilePickerOpen = false
-                    settingsInitialGroup = SettingsGroup.ACCOUNTS_SYNC
-                    showingDetail = false
-                    currentTab = QuernTab.SETTINGS
-                },
-                onDismiss = onDeviceLinkDismissed
-            )
+            if (!linkAccountState.isSignedIn || !canApproveLink) {
+                // Signed-out phone scanned a TV QR: open the Account sign-in screen automatically
+                // without dropping pendingDeviceLink so the confirm sheet returns as soon as sign-in finishes.
+                LaunchedEffect(pendingDeviceLink.sessionId, linkAccountState.isSignedIn, canApproveLink) {
+                    if (redirectedSignInSession != pendingDeviceLink.sessionId) {
+                        redirectedSignInSession = pendingDeviceLink.sessionId
+                        profilePickerOpen = false
+                        showingDetail = false
+                        settingsInitialGroup = SettingsGroup.ACCOUNTS_SYNC
+                        settingsInitialSubPage = SettingsSubPage.ACCOUNT
+                        settingsNavNonce += 1
+                        currentTab = QuernTab.SETTINGS
+                    }
+                }
+            } else {
+                LaunchedEffect(pendingDeviceLink.sessionId) {
+                    redirectedSignInSession = null
+                }
+                DeviceLinkApproveDialog(
+                    request = pendingDeviceLink,
+                    accountState = linkAccountState,
+                    canApprove = canApproveLink,
+                    httpClient = okHttpClient,
+                    onApprove = { req ->
+                        viewModel.approveDeviceLink(req, okHttpClient)
+                    },
+                    onPollConsumed = { sessionId ->
+                        viewModel.pollDeviceLinkConsumed(sessionId)
+                    },
+                    onOpenAccountSettings = {
+                        profilePickerOpen = false
+                        showingDetail = false
+                        settingsInitialGroup = SettingsGroup.ACCOUNTS_SYNC
+                        settingsInitialSubPage = SettingsSubPage.ACCOUNT
+                        settingsNavNonce += 1
+                        currentTab = QuernTab.SETTINGS
+                    },
+                    onDismiss = {
+                        redirectedSignInSession = null
+                        onDeviceLinkDismissed()
+                    }
+                )
+            }
+        } else {
+            redirectedSignInSession = null
         }
 
         if (profilePickerOpen && activePlayback == null) {
@@ -261,6 +398,7 @@ fun QuernApp(
                 isAr = settings.effectiveLanguage == AppLanguage.ARABIC,
                 onProfileChosen = { id ->
                     if (id != settings.activeProfileId) {
+                        screenMemory.resetOnProfileSwitch()
                         viewModel.updateSettings { it.copy(activeProfileId = id) }
                     }
                     currentTab = QuernTab.HOME
@@ -269,8 +407,12 @@ fun QuernApp(
                 },
                 onDismiss = { profilePickerOpen = false },
                 onCreateProfile = { profile ->
-                    viewModel.updateSettings { it.copy(profiles = it.profiles + profile) }
-                }
+                    viewModel.updateSettings { it.addAndActivateProfile(profile) }
+                    screenMemory.resetOnProfileSwitch()
+                },
+                pinMigrationState = pinMigrationState,
+                onRetryPinMigration = viewModel::retryPinMigrationIfNeeded,
+                onClearProfilePin = { id -> viewModel.updateSettings { it.clearProfilePin(id) } }
             )
             return@QuernTheme
         }
@@ -319,10 +461,20 @@ fun QuernApp(
                 onStartDeviceLink = { name -> viewModel.startDeviceLink(name) },
                 onStopDeviceLink = { viewModel.stopDeviceLink() },
                 onRefreshDeviceLink = { name -> viewModel.refreshDeviceLink(name) },
-                canApproveLink = viewModel.canApproveDeviceLink(),
+                canApproveLink = canApproveLink,
                 httpClient = okHttpClient,
-                onApproveDeviceLink = { req, code6 ->
-                    viewModel.approveDeviceLink(req, code6, okHttpClient)
+                onApproveDeviceLink = { req ->
+                    viewModel.approveDeviceLink(req, okHttpClient)
+                },
+                onPollDeviceLinkConsumed = { sessionId ->
+                    viewModel.pollDeviceLinkConsumed(sessionId)
+                },
+                pendingLinkTvName = if (!isTvHardware(context) && (!linkAccountState.isSignedIn || !canApproveLink)) {
+                    pendingDeviceLink?.deviceName
+                } else null,
+                onCancelPendingLink = {
+                    redirectedSignInSession = null
+                    onDeviceLinkDismissed()
                 }
             )
         }
@@ -347,6 +499,7 @@ fun QuernApp(
                         onBack = {
                             viewModel.cancelBestSourceSearch()
                             showingDetail = false
+                            screenMemory.requestRestoreForTab(currentTab)
                         },
                         onToggleFavorite = { item -> viewModel.toggleFavorite(item, isFav) },
                         onSelectSeason = { viewModel.selectSeason(it) },
@@ -354,6 +507,14 @@ fun QuernApp(
                         onPlayStream = { viewModel.playStream(it) },
                         onPlayBestSource = { startOver, onNoPlayable ->
                             viewModel.playBestSource(startOver = startOver, onNoPlayableSource = onNoPlayable)
+                        },
+                        onCastClick = { personName ->
+                            viewModel.cancelBestSourceSearch()
+                            showingDetail = false
+                            screenMemory.searchPendingRestore = null
+                            viewModel.updateSearchQuery(personName)
+                            viewModel.performSearch()
+                            currentTab = QuernTab.SEARCH
                         },
                         onDebugTestFailover = if (com.quern.app.BuildConfig.DEBUG) {
                             val fixtureId = context.resources.getIdentifier("debug_failover_url", "string", context.packageName)
@@ -421,10 +582,14 @@ fun QuernApp(
                                 onResolveHeroMeta = { item -> viewModel.resolveHeroMeta(item) },
                                 onOpenAddons = {
                                     settingsInitialGroup = SettingsGroup.ADDONS
+                                    settingsInitialSubPage = SettingsSubPage.NONE
+                                    settingsNavNonce += 1
                                     currentTab = QuernTab.SETTINGS
                                 },
                                 onOpenServers = {
                                     settingsInitialGroup = SettingsGroup.SERVICES
+                                    settingsInitialSubPage = SettingsSubPage.NONE
+                                    settingsNavNonce += 1
                                     currentTab = QuernTab.SETTINGS
                                 },
                                 onRefresh = { viewModel.refreshHome() },
@@ -453,6 +618,8 @@ fun QuernApp(
                                             },
                                             onOpenAddons = {
                                                 settingsInitialGroup = SettingsGroup.ADDONS
+                                                settingsInitialSubPage = SettingsSubPage.NONE
+                                                settingsNavNonce += 1
                                                 currentTab = QuernTab.SETTINGS
                                             }
                                         )
@@ -470,10 +637,13 @@ fun QuernApp(
                                 updateBannerRelease = if (updateState.showHomeBanner) updateState.available else null,
                                 onOpenUpdate = {
                                     settingsInitialGroup = SettingsGroup.SYSTEM
+                                    settingsInitialSubPage = SettingsSubPage.NONE
+                                    settingsNavNonce += 1
                                     currentTab = QuernTab.SETTINGS
                                 },
                                 onDismissUpdate = { viewModel.dismissUpdateBanner() },
-                                hasCustomProfileBackground = settings.activeProfile.hasCustomBackground()
+                                hasCustomProfileBackground = settings.activeProfile.hasCustomBackground(),
+                                screenMemory = screenMemory
                             )
                         }
 
@@ -487,6 +657,10 @@ fun QuernApp(
                                 isSearching = isSearching,
                                 isTv = isTv,
                                 cardSize = settings.cardSize,
+                                showPosterLabels = settings.showPosterLabels,
+                                cardShape = settings.cardShape,
+                                cardCorner = settings.cardCorner,
+                                screenMemory = screenMemory,
                                 onQueryChange = { viewModel.updateSearchQuery(it) },
                                 onSearchSubmit = { viewModel.performSearch() },
                                 onItemClick = openItemDetail
@@ -507,6 +681,10 @@ fun QuernApp(
                                 webDavEntries = webDavEntries,
                                 isTv = isTv,
                                 cardSize = settings.cardSize,
+                                showPosterLabels = settings.showPosterLabels,
+                                cardShape = settings.cardShape,
+                                cardCorner = settings.cardCorner,
+                                screenMemory = screenMemory,
                                 onItemClick = openItemDetail,
                                 onRefreshCloud = { viewModel.refreshCloudLibrary() },
                                 onPlayCloudItem = { viewModel.playCloudItem(it) },
@@ -547,12 +725,15 @@ fun QuernApp(
                                 traktDeviceCode = traktDeviceCode,
                                 isTv = isTv,
                                 initialGroup = settingsInitialGroup,
+                                initialSubPage = settingsInitialSubPage,
+                                navigationNonce = settingsNavNonce,
+                                screenMemory = screenMemory,
                                 addonHealthMap = addonHealthMap,
                                 checkingHealthUrls = checkingHealthUrls,
                                 isRefreshingAddons = isRefreshingAddons,
                                 onUpdateSettings = { viewModel.updateSettings(it) },
                                 onSyncStremio = { email, pass -> viewModel.syncFromStremio(email, pass) },
-                                onImportNuvio = { raw -> viewModel.importFromNuvio(raw) },
+                                onImportJsonBackup = { raw -> viewModel.importJsonBackup(raw) },
                                 onInstallAddon = { url, done -> viewModel.installAddon(url) { done() } },
                                 onToggleAddon = { url, enabled -> viewModel.toggleAddonEnabled(url, enabled) },
                                 onMoveAddonUp = { url -> viewModel.moveAddonUp(url) },
@@ -588,7 +769,7 @@ fun QuernApp(
                                 onClearCache = {
                                     context.imageLoader.memoryCache?.clear()
                                     context.imageLoader.diskCache?.clear()
-                                    viewModel.showToast("Cache cleared!")
+                                    viewModel.showLocalizedToast(R.string.toast_cache_cleared)
                                 },
                                 updateState = updateState,
                                 onCheckForUpdates = { viewModel.checkForUpdatesManual() },
@@ -631,6 +812,9 @@ fun QuernApp(
                                 QuernTvTopNavBar(
                                     currentTab = currentTab,
                                     hasSettingsUpdateDot = updateState.showSettingsDot,
+                                    focusSyncSignal = railFocusSyncSignal,
+                                    requestInitialFocus = !screenMemory.initialRailFocused && !screenMemory.hasPendingRestore(currentTab),
+                                    onInitialFocusDone = { screenMemory.initialRailFocused = true },
                                     onSelectTab = { currentTab = it }
                                 )
                             }
@@ -732,6 +916,8 @@ fun QuernApp(
                                     },
                                     hasSettingsUpdateDot = updateState.showSettingsDot,
                                     focusSyncSignal = railFocusSyncSignal,
+                                    requestInitialFocus = !screenMemory.initialRailFocused && !screenMemory.hasPendingRestore(currentTab),
+                                    onInitialFocusDone = { screenMemory.initialRailFocused = true },
                                     onRailFocusChanged = { collapsedRailFocused = it },
                                     onExitToContent = { contentFocusMemory.restore() },
                                     onSelectTab = { currentTab = it }
@@ -824,12 +1010,23 @@ private fun tabLabel(tab: QuernTab): String {
 fun QuernTvTopNavBar(
     currentTab: QuernTab,
     hasSettingsUpdateDot: Boolean = false,
+    focusSyncSignal: Int = 0,
+    requestInitialFocus: Boolean = true,
+    onInitialFocusDone: () -> Unit = {},
     onSelectTab: (QuernTab) -> Unit
 ) {
     val palette = LocalQuernPalette.current
-    val firstFocus = remember { FocusRequester() }
+    val tabRequesters = remember { QuernTab.entries.associateWith { FocusRequester() } }
     LaunchedEffect(Unit) {
-        runCatching { firstFocus.requestFocus() }
+        if (requestInitialFocus) {
+            runCatching { tabRequesters[currentTab]?.requestFocus() }
+            onInitialFocusDone()
+        }
+    }
+    LaunchedEffect(focusSyncSignal) {
+        if (focusSyncSignal > 0) {
+            runCatching { tabRequesters[currentTab]?.requestFocus() }
+        }
     }
 
     Row(
@@ -889,7 +1086,7 @@ fun QuernTvTopNavBar(
                     Row(
                         modifier = Modifier
                             .graphicsLayer { scaleX = scale; scaleY = scale }
-                            .then(if (tab == QuernTab.HOME) Modifier.focusRequester(firstFocus) else Modifier)
+                            .focusRequester(tabRequesters.getValue(tab))
                             .clip(RoundedCornerShape(999.dp))
                             .background(bg)
                             .border(
@@ -997,7 +1194,10 @@ fun QuernFloatingPhoneDock(
                                 text = label,
                                 color = palette.onAccent,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -1027,6 +1227,8 @@ fun QuernTvNavigationRail(
     onOpenProfiles: (() -> Unit)? = null,
     hasSettingsUpdateDot: Boolean = false,
     focusSyncSignal: Int = 0,
+    requestInitialFocus: Boolean = true,
+    onInitialFocusDone: () -> Unit = {},
     onRailFocusChanged: ((Boolean) -> Unit)? = null,
     onExitToContent: (() -> Boolean)? = null,
     onSelectTab: (QuernTab) -> Unit
@@ -1059,7 +1261,10 @@ fun QuernTvNavigationRail(
     )
 
     LaunchedEffect(Unit) {
-        runCatching { firstItemFocusRequester.requestFocus() }
+        if (requestInitialFocus) {
+            runCatching { firstItemFocusRequester.requestFocus() }
+            onInitialFocusDone()
+        }
     }
 
     // Keep rail focus aligned with the active tab when switching tabs programmatically (e.g. BACK to Home).

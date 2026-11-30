@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
 import com.quern.app.data.debrid.DebridManager
+import com.quern.app.data.runSuspendCatching
 import com.quern.app.data.local.AddonDao
 import com.quern.app.data.local.AddonEntity
 import com.quern.app.domain.model.AddonManifest
@@ -16,6 +17,8 @@ import com.quern.app.domain.model.MediaType
 import com.quern.app.domain.model.SourceOrigin
 import com.quern.app.domain.model.StreamSource
 import com.quern.app.domain.model.SubtitleTrack
+import com.quern.app.domain.model.applyHomeRowOrder
+import com.quern.app.domain.model.formatCatalogBaseTitle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -72,7 +75,13 @@ class AddonRepository(
     suspend fun getEnabledAddons(): List<InstalledAddon> =
         dao.getAll().filter { it.enabled }.mapNotNull { it.toInstalledAddon() }
 
-    suspend fun installAddon(rawManifestUrl: String): Result<InstalledAddon> = runCatching {
+    suspend fun getAllAddonIds(): Set<String> =
+        dao.getAll().map { it.addonId }.toSet()
+
+    fun normalizeManifestUrl(rawUrl: String): String =
+        client.normalizeManifestUrl(rawUrl).first
+
+    suspend fun installAddon(rawManifestUrl: String): Result<InstalledAddon> = runSuspendCatching {
         storeFetchedAddon(fetchAddonManifest(rawManifestUrl))
     }
 
@@ -180,7 +189,7 @@ class AddonRepository(
                     entities.map { entity ->
                         async {
                             entity to withTimeoutOrNull(MANIFEST_REFRESH_TIMEOUT_MS) {
-                                runCatching { client.fetchManifest(entity.manifestUrl) }.getOrNull()
+                                runSuspendCatching { client.fetchManifest(entity.manifestUrl) }.getOrNull()
                             }
                         }
                     }.awaitAll()
@@ -245,11 +254,14 @@ class AddonRepository(
 
     /**
      * Builds the ordered list of all Home-eligible catalogs across enabled addons:
-     * 1. Addon priority order (Settings > Addons order)
-     * 2. Manifest catalog order inside each addon (configure-page order)
-     * No per-addon or total cap.
+     * 1. Default order: addon priority (Settings > Addons) then manifest catalog order.
+     * 2. Effective order: keys in [homeRowOrder] first (skipping missing/hidden), then remaining rows
+     *    in default order. No per-addon or total cap.
      */
-    suspend fun planHomeCatalogSpecs(hiddenCatalogKeys: Set<String> = emptySet()): List<HomeCatalogSpec> {
+    suspend fun planHomeCatalogSpecs(
+        hiddenCatalogKeys: Set<String> = emptySet(),
+        homeRowOrder: List<String> = emptyList()
+    ): List<HomeCatalogSpec> {
         val enabled = getEnabledAddons()
         val usedRowIds = HashSet<String>()
         val specs = ArrayList<HomeCatalogSpec>()
@@ -276,8 +288,9 @@ class AddonRepository(
             }
         }
 
-        Log.i(TAG, "Planned ${specs.size} Home catalog(s)")
-        return specs
+        val ordered = applyHomeRowOrder(specs, homeRowOrder) { it.rowId }
+        Log.i(TAG, "Planned ${ordered.size} Home catalog(s) (customOrder=${homeRowOrder.isNotEmpty()})")
+        return ordered
     }
 
     suspend fun fetchCatalogSpecRow(spec: HomeCatalogSpec): CatalogRow? {
@@ -318,27 +331,8 @@ class AddonRepository(
         addonName: String,
         optionLabel: String? = null
     ): String {
-        val cleanType = when (type.lowercase()) {
-            "movie", "movies" -> "Movies"
-            "series", "tv", "show", "shows" -> "Series"
-            else -> type.replaceFirstChar { it.uppercase() }
-        }
-        val normalized = rawName.trim().lowercase()
-        val catalogTitle = when {
-            normalized == "top" || normalized == "popular" -> "Popular $cleanType"
-            normalized == "featured" -> "Featured $cleanType"
-            normalized == "imdbrating" || normalized.contains("rating") -> "Top Rated $cleanType"
-            normalized == "new" || normalized == "year" -> "New $cleanType"
-            normalized.contains("movie") || normalized.contains("series") -> rawName.trim()
-            else -> "${rawName.trim().replaceFirstChar { it.uppercase() }} $cleanType"
-        }
-        val withOption = if (!optionLabel.isNullOrBlank()) {
-            "$catalogTitle · $optionLabel"
-        } else {
-            catalogTitle
-        }
-        val isCoreMeta = addonName.contains("cinemeta", ignoreCase = true)
-        return if (isCoreMeta) withOption else "$withOption • $addonName"
+        val withOption = formatCatalogBaseTitle(rawName = rawName, type = type, optionLabel = optionLabel)
+        return "$withOption • $addonName"
     }
 
     suspend fun searchCatalogs(query: String): List<MediaItem> = coroutineScope {

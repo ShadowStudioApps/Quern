@@ -13,9 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,6 +40,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -78,6 +78,7 @@ fun QuernCompanionSignInCard(
     modifier: Modifier = Modifier,
     titleRes: Int = R.string.companion_card_title
 ) {
+    if (!isTvHardware(LocalContext.current)) return
     val palette = LocalQuernPalette.current
     var nowMs by remember(session.shortCode, session.expiresAtMs) { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -331,10 +332,12 @@ fun QuernCompanionSignInCard(
                             }
                         }
 
-                        CompanionRefreshButton(
-                            highlight = isExpired,
-                            onClick = onRefreshSession
-                        )
+                        if (!isExpired) {
+                            CompanionRefreshButton(
+                                highlight = false,
+                                onClick = onRefreshSession
+                            )
+                        }
                     }
                 }
             }
@@ -349,17 +352,6 @@ private fun CompanionStatusBadge(
     countdownText: String
 ) {
     val palette = LocalQuernPalette.current
-    val pulse = rememberInfiniteTransition(label = "companionPulse")
-    val dotAlpha by pulse.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "statusDotAlpha"
-    )
-
     val badgeColor = when {
         isConnected -> LumaGreen
         isExpired -> LumaRed
@@ -386,13 +378,7 @@ private fun CompanionStatusBadge(
             } else if (isExpired) {
                 Icon(Icons.Default.Schedule, null, tint = LumaRed, modifier = Modifier.size(13.dp))
             } else {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .alpha(dotAlpha)
-                        .clip(CircleShape)
-                        .background(badgeColor)
-                )
+                PulsingStatusDot(color = badgeColor)
             }
             Text(
                 text = label,
@@ -404,6 +390,27 @@ private fun CompanionStatusBadge(
             )
         }
     }
+}
+
+@Composable
+private fun PulsingStatusDot(color: Color) {
+    val pulse = rememberInfiniteTransition(label = "companionPulse")
+    val dotAlphaState = pulse.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "statusDotAlpha"
+    )
+    Box(
+        modifier = Modifier
+            .size(8.dp)
+            .graphicsLayer { alpha = dotAlphaState.value }
+            .clip(CircleShape)
+            .background(color)
+    )
 }
 
 @Composable
