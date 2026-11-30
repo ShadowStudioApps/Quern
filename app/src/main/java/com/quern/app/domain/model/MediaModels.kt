@@ -77,7 +77,8 @@ data class MediaDetail(
     val cast: List<String> = emptyList(),
     val director: List<String> = emptyList(),
     val trailerUrl: String? = null,
-    val episodes: List<Episode> = emptyList()
+    val episodes: List<Episode> = emptyList(),
+    val castPersonIds: Map<String, Int> = emptyMap()
 ) {
     val seasons: List<Int>
         get() = episodes.map { it.seasonNumber }.distinct().sorted()
@@ -139,7 +140,8 @@ data class CatalogRow(
     val id: String,
     val title: String,
     val origin: SourceOrigin,
-    val items: List<MediaItem>
+    val items: List<MediaItem>,
+    val sourceName: String? = null
 )
 
 @Immutable
@@ -159,3 +161,10 @@ data class WatchProgress(
     val progressFraction: Float
         get() = if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
 }
+
+private val homeEpisodeTagPattern = Regex("""^S[0-9]+\s*E[0-9]+(?=\s*(?:[•·]|$))""", RegexOption.IGNORE_CASE)
+
+internal fun WatchProgress.homeEpisodeTag(): String? =
+    if (type == MediaType.SERIES) {
+        episodeLabel?.trim()?.let { homeEpisodeTagPattern.find(it)?.value }
+    } else null

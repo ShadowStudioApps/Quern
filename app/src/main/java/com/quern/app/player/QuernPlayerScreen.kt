@@ -365,9 +365,10 @@ fun QuernPlayerScreen(
     // Preserved track preferences and subtitle sync offset across automatic/manual source switches
     var trackPref by remember(request.sessionId) { mutableStateOf(TrackPreferenceState()) }
     var pendingTrackReapply by remember(request.sessionId) { mutableStateOf(false) }
-    val subtitleOffsetRef = remember(request.sessionId) { AtomicLong(0L) }
-    var subtitleOffsetMs by remember(request.sessionId) { mutableLongStateOf(0L) }
-    var appliedSubtitleOffsetMs by remember(request.sessionId) { mutableLongStateOf(0L) }
+    val seekStepMs = settings.seekStepSeconds.coerceIn(5, 30) * 1000L
+    val subtitleOffsetRef = remember(request.sessionId) { AtomicLong(settings.defaultSubtitleOffsetMs) }
+    var subtitleOffsetMs by remember(request.sessionId) { mutableLongStateOf(settings.defaultSubtitleOffsetMs) }
+    var appliedSubtitleOffsetMs by remember(request.sessionId) { mutableLongStateOf(settings.defaultSubtitleOffsetMs) }
 
     var introDismissed by remember(request.sessionId) { mutableStateOf(false) }
     var nextEpisodeCancelled by remember(request.sessionId) { mutableStateOf(false) }
@@ -980,13 +981,13 @@ fun QuernPlayerScreen(
                         return@onPreviewKeyEvent true
                     }
                     KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                        exoPlayer.seekTo((exoPlayer.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L)))
-                        seekToast = "+10s"
+                        exoPlayer.seekTo((exoPlayer.currentPosition + seekStepMs).coerceAtMost(durationMs.coerceAtLeast(0L)))
+                        seekToast = "+${seekStepMs / 1000}s"
                         return@onPreviewKeyEvent true
                     }
                     KeyEvent.KEYCODE_MEDIA_REWIND -> {
-                        exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
-                        seekToast = "-10s"
+                        exoPlayer.seekTo((exoPlayer.currentPosition - seekStepMs).coerceAtLeast(0L))
+                        seekToast = "-${seekStepMs / 1000}s"
                         return@onPreviewKeyEvent true
                     }
                 }
@@ -1001,13 +1002,13 @@ fun QuernPlayerScreen(
                 // When HUD is hidden (pure watching mode):
                 when (code) {
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        exoPlayer.seekTo((exoPlayer.currentPosition + 10_000L).coerceAtMost(durationMs.coerceAtLeast(0L)))
-                        seekToast = "+10s"
+                        exoPlayer.seekTo((exoPlayer.currentPosition + seekStepMs).coerceAtMost(durationMs.coerceAtLeast(0L)))
+                        seekToast = "+${seekStepMs / 1000}s"
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
-                        seekToast = "-10s"
+                        exoPlayer.seekTo((exoPlayer.currentPosition - seekStepMs).coerceAtLeast(0L))
+                        seekToast = "-${seekStepMs / 1000}s"
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
@@ -1051,7 +1052,7 @@ fun QuernPlayerScreen(
                         setStyle(
                             CaptionStyleCompat(
                                 settings.subtitleColorHex.toInt(),
-                                AndroidColor.argb(140, 0, 0, 0),
+                                settings.subtitleBackgroundHex.toInt(),
                                 AndroidColor.TRANSPARENT,
                                 CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
                                 AndroidColor.BLACK,
@@ -1513,7 +1514,7 @@ fun QuernPlayerScreen(
                             .onKeyEvent { ev ->
                                 if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
                                 val native = ev.nativeKeyEvent
-                                val step = if (native.repeatCount >= 6) 30_000L else 10_000L
+                                val step = if (native.repeatCount >= 6) seekStepMs * 3 else seekStepMs
                                 // The slider is mirrored in RTL, so follow its visual direction.
                                 val forwardKey = if (isRtl) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
                                 val backwardKey = if (isRtl) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT

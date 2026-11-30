@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -162,6 +163,50 @@ class TmdbClient(
         }.getOrDefault(emptyList())
     }
 
+    suspend fun personTitles(name: String, personId: Int?): Pair<String, List<MediaItem>>? =
+        withContext(Dispatchers.IO) {
+            val cfg = getConfig()
+            if (!cfg.isConfigured || name.isBlank()) return@withContext null
+
+            fun fetchObject(path: String): JsonObject? = runSuspendCatching {
+                val request = buildRequest(path, cfg.apiKey, cfg.language)
+                httpClient.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) {
+                        json.parseToJsonElement(response.body?.string().orEmpty()).asJsonObjectOrNull()
+                    } else null
+                }
+            }.getOrNull()
+
+            fun titles(entries: List<JsonElement>): List<Pair<String, MediaItem>> = entries.mapNotNull { entry ->
+                val title = entry.asJsonObjectOrNull() ?: return@mapNotNull null
+                val (type, dateField) = when (title.strOrNull("media_type")) {
+                    "movie" -> MediaType.MOVIE to "release_date"
+                    "tv" -> MediaType.SERIES to "first_air_date"
+                    else -> return@mapNotNull null
+                }
+                val item = parseTmdbItem(title, type) ?: return@mapNotNull null
+                title.strOrNull(dateField).orEmpty() to item
+            }
+
+            val encoded = URLEncoder.encode(name, "UTF-8")
+            val matches = fetchObject("/search/person?query=$encoded&include_adult=false")
+                ?.arrOrNull("results").orEmpty().mapNotNull { it.asJsonObjectOrNull() }
+            val person = if (personId != null) {
+                matches.firstOrNull { it.intOrNull("id") == personId }
+            } else {
+                matches.firstOrNull { it.strOrNull("name").equals(name, ignoreCase = true) }
+                    ?: matches.firstOrNull()
+            }
+            val id = personId ?: person?.intOrNull("id") ?: return@withContext null
+            val knownFor = titles(person?.arrOrNull("known_for").orEmpty()).map { it.second }
+            val credits = fetchObject("/person/$id/combined_credits")
+            val otherTitles = titles(credits?.arrOrNull("cast").orEmpty() + credits?.arrOrNull("crew").orEmpty())
+                .sortedByDescending { it.first }
+                .map { it.second }
+            val results = (knownFor + otherTitles).distinctBy { it.id }
+            if (results.isEmpty()) null else (person?.strOrNull("name") ?: name) to results
+        }
+
     suspend fun getDetail(tmdbId: Int, type: MediaType): MediaDetail? = withContext(Dispatchers.IO) {
         val cfg = getConfig()
         if (!cfg.isConfigured) return@withContext null
@@ -177,10 +222,8 @@ class TmdbClient(
             val baseItem = parseTmdbItem(obj, type)?.copy(imdbId = imdbId) ?: return@withContext null
 
             val runtime = obj.intOrNull("runtime")?.let { "${it} min" }
-            val cast = obj.objOrNull("credits")?.arrOrNull("cast")
-                ?.take(10)
-                ?.mapNotNull { it.asJsonObjectOrNull()?.strOrNull("name") }
-                .orEmpty()
+            val cast = obj.objOrNull("credits")?.arrOrNull("cast").orEmpty()
+                .take(10).mapNotNull { it.asJsonObjectOrNull() }
 
             val episodes = if (type == MediaType.SERIES) {
                 val seasonsCount = obj.intOrNull("number_of_seasons") ?: 0
@@ -196,7 +239,12 @@ class TmdbClient(
             MediaDetail(
                 item = baseItem,
                 runtime = runtime,
-                cast = cast,
+                cast = cast.mapNotNull { it.strOrNull("name") },
+                castPersonIds = cast.mapNotNull {
+                    val name = it.strOrNull("name") ?: return@mapNotNull null
+                    val id = it.intOrNull("id") ?: return@mapNotNull null
+                    name to id
+                }.toMap(),
                 episodes = episodes
             )
         }.getOrNull()

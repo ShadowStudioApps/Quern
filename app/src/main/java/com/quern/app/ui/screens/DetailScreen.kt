@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -57,6 +58,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -105,6 +107,12 @@ import com.quern.app.ui.theme.LumaRose
 import com.quern.app.ui.theme.LumaTextSecondary
 import com.quern.app.ui.theme.qString
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 
 private const val FILTER_ALL = "__ALL__"
 private const val FILTER_4K = "__4K__"
@@ -123,7 +131,7 @@ fun DetailScreen(
     onPlayBestSource: (startOver: Boolean, onNoPlayableSource: () -> Unit) -> Unit = { _, onNoPlayableSource ->
         onNoPlayableSource()
     },
-    onCastClick: (String) -> Unit = {},
+    onCastClick: (String, Int?) -> Unit = { _, _ -> },
     onDebugTestFailover: ((onNoPlayableSource: () -> Unit) -> Unit)? = null
 ) {
     val palette = LocalQuernPalette.current
@@ -451,7 +459,12 @@ fun DetailScreen(
 
                     val isCompactDetail = LocalQuernLayout.current == QuernLayoutClass.COMPACT
                     val navBarBottom = if (isTv) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    val detailsListState = rememberLazyListState()
+                    val castListState = rememberLazyListState()
+                    val firstCastFocus = remember { FocusRequester() }
+                    val detailFocusScope = rememberCoroutineScope()
                     LazyColumn(
+                        state = detailsListState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = if (isTv) 36.dp else if (isCompactDetail) 14.dp else 20.dp,
@@ -658,7 +671,28 @@ fun DetailScreen(
                                         }
                                     }
 
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.onPreviewKeyEvent { event ->
+                                            if (!isTv || detail.cast.isEmpty() || event.key != Key.DirectionDown) {
+                                                return@onPreviewKeyEvent false
+                                            }
+                                            if (event.type == KeyEventType.KeyDown) {
+                                                detailFocusScope.launch {
+                                                    if (detailsListState.layoutInfo.visibleItemsInfo.none { it.key == "cast_section" }) {
+                                                        // Cast follows the top bar, hero and episode section.
+                                                        detailsListState.scrollToItem(3)
+                                                    }
+                                                    if (castListState.firstVisibleItemIndex != 0) {
+                                                        castListState.scrollToItem(0)
+                                                    }
+                                                    withFrameNanos { }
+                                                    runCatching { firstCastFocus.requestFocus() }
+                                                }
+                                            }
+                                            true
+                                        }
+                                    ) {
                                         itemsIndexed(
                                             detail.episodesForSeason(state.selectedSeason),
                                             key = { idx, ep -> "${ep.id}_$idx" }
@@ -748,8 +782,8 @@ fun DetailScreen(
                                         fontSize = 18.sp,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                        items(detail.cast.take(12)) { actor ->
+                                    LazyRow(state = castListState, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                        itemsIndexed(detail.cast.take(12)) { index, actor ->
                                             val initials = actor.trim()
                                                 .split(" ")
                                                 .filter { it.isNotBlank() }
@@ -761,9 +795,10 @@ fun DetailScreen(
                                                 horizontalAlignment = Alignment.CenterHorizontally,
                                                 modifier = Modifier
                                                     .width(80.dp)
+                                                    .then(if (index == 0) Modifier.focusRequester(firstCastFocus) else Modifier)
                                                     .tvClickable(
                                                         onFocusChangedState = { castFocused = it },
-                                                        onClick = { onCastClick(actor) }
+                                                        onClick = { onCastClick(actor, detail.castPersonIds[actor]) }
                                                     )
                                             ) {
                                                 Box(

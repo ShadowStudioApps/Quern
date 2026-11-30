@@ -248,11 +248,16 @@ class QuernRepository(
         favoriteDao.getContentIdsForProfile(profileId).forEach { contentId ->
             tombstoneDao.upsert(TombstoneEntity(KIND_FAVORITE, profileId, contentId, now))
         }
+        clearProfileWatchHistory(profileId)
+        favoriteDao.deleteAllForProfile(profileId)
+    }
+
+    suspend fun clearProfileWatchHistory(profileId: String) {
+        val now = System.currentTimeMillis()
         historyDao.getContentIdsForProfile(profileId).forEach { contentId ->
             tombstoneDao.upsert(TombstoneEntity(KIND_PROGRESS, profileId, contentId, now))
         }
         historyDao.deleteAllForProfile(profileId)
-        favoriteDao.deleteAllForProfile(profileId)
     }
 
     private sealed interface HomeRowTask {
@@ -321,6 +326,8 @@ class QuernRepository(
             Log.i("QuernCatalogs", "All Home rows in ${SystemClock.elapsedRealtime() - started} ms (n=${allRows.size})")
         }
     }
+
+    suspend fun searchAddonTitles(query: String): List<MediaItem> = addonRepository.searchCatalogs(query)
 
     suspend fun searchEverywhere(query: String): List<MediaItem> = coroutineScope {
         if (query.isBlank()) return@coroutineScope emptyList()

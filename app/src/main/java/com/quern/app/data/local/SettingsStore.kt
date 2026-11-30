@@ -81,6 +81,10 @@ private data class NonSecretSettingsSnapshot(
     val bufferProfile: String = BufferProfile.BALANCED.name,
     val subtitleLanguage: String = SubtitleLanguage.ARABIC.name,
     val subtitleSize: String = SubtitleSize.MEDIUM.name,
+    val seekStepSeconds: Int = 10,
+    val subtitleBackgroundHex: Long = 0x8C000000,
+    val defaultSubtitleOffsetMs: Long = 0L,
+    val showRatingBadges: Boolean = true,
     val subtitleColorHex: Long = 0xFFFFFFFF,
     val audioLanguage: String = AudioLanguage.ORIGINAL.name,
     val skipIntroEnabled: Boolean = true,
@@ -286,6 +290,10 @@ class SettingsStore(context: Context) {
                 subtitleSize = str("subtitleSize")
                     ?.let { runCatching { SubtitleSize.valueOf(it) }.getOrNull() }
                     ?: curr.subtitleSize,
+                seekStepSeconds = int("seekStepSeconds")?.takeIf { it in listOf(5, 10, 15, 30) } ?: curr.seekStepSeconds,
+                subtitleBackgroundHex = long("subtitleBackgroundHex") ?: curr.subtitleBackgroundHex,
+                defaultSubtitleOffsetMs = long("defaultSubtitleOffsetMs")?.coerceIn(-30_000L, 30_000L) ?: curr.defaultSubtitleOffsetMs,
+                showRatingBadges = bool("showRatingBadges") ?: curr.showRatingBadges,
                 subtitleColorHex = long("subtitleColorHex") ?: curr.subtitleColorHex,
                 audioLanguage = str("audioLanguage")
                     ?.let { runCatching { AudioLanguage.valueOf(it) }.getOrNull() }
@@ -408,6 +416,10 @@ class SettingsStore(context: Context) {
             bufferProfile = s.bufferProfile.name,
             subtitleLanguage = s.subtitleLanguage.name,
             subtitleSize = s.subtitleSize.name,
+            seekStepSeconds = s.seekStepSeconds,
+            subtitleBackgroundHex = s.subtitleBackgroundHex,
+            defaultSubtitleOffsetMs = s.defaultSubtitleOffsetMs,
+            showRatingBadges = s.showRatingBadges,
             subtitleColorHex = s.subtitleColorHex,
             audioLanguage = s.audioLanguage.name,
             skipIntroEnabled = s.skipIntroEnabled,
@@ -473,6 +485,10 @@ class SettingsStore(context: Context) {
                 bufferProfile = runCatching { BufferProfile.valueOf(snap.bufferProfile) }.getOrDefault(curr.bufferProfile),
                 subtitleLanguage = runCatching { SubtitleLanguage.valueOf(snap.subtitleLanguage) }.getOrDefault(curr.subtitleLanguage),
                 subtitleSize = runCatching { SubtitleSize.valueOf(snap.subtitleSize) }.getOrDefault(curr.subtitleSize),
+                seekStepSeconds = snap.seekStepSeconds.takeIf { it in listOf(5, 10, 15, 30) } ?: 10,
+                subtitleBackgroundHex = snap.subtitleBackgroundHex,
+                defaultSubtitleOffsetMs = snap.defaultSubtitleOffsetMs.coerceIn(-30_000L, 30_000L),
+                showRatingBadges = snap.showRatingBadges,
                 subtitleColorHex = snap.subtitleColorHex,
                 audioLanguage = runCatching { AudioLanguage.valueOf(snap.audioLanguage) }.getOrDefault(curr.audioLanguage),
                 skipIntroEnabled = snap.skipIntroEnabled,
@@ -581,6 +597,10 @@ class SettingsStore(context: Context) {
             navigationStyle = navStyle,
             subtitleLanguage = subLang,
             subtitleSize = subSize,
+            seekStepSeconds = prefs.getInt("seek_step_seconds", defaults.seekStepSeconds),
+            subtitleBackgroundHex = prefs.getLong("sub_background_color", defaults.subtitleBackgroundHex),
+            defaultSubtitleOffsetMs = prefs.getLong("sub_default_offset_ms", defaults.defaultSubtitleOffsetMs),
+            showRatingBadges = prefs.getBoolean("show_rating_badges", defaults.showRatingBadges),
             subtitleColorHex = subColor,
             audioLanguage = audioLang,
             skipIntroEnabled = skipIntro,
@@ -628,6 +648,10 @@ class SettingsStore(context: Context) {
             .putString("nav_style", s.navigationStyle.name)
             .putString("sub_lang", s.subtitleLanguage.name)
             .putString("sub_size", s.subtitleSize.name)
+            .putInt("seek_step_seconds", s.seekStepSeconds)
+            .putLong("sub_background_color", s.subtitleBackgroundHex)
+            .putLong("sub_default_offset_ms", s.defaultSubtitleOffsetMs)
+            .putBoolean("show_rating_badges", s.showRatingBadges)
             .putLong("sub_color", s.subtitleColorHex)
             .putString("audio_lang", s.audioLanguage.name)
             .putBoolean("skip_intro", s.skipIntroEnabled)

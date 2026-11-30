@@ -100,6 +100,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -123,6 +124,7 @@ import com.quern.app.domain.model.MediaType
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.UiModeOverride
 import com.quern.app.domain.model.WatchProgress
+import com.quern.app.domain.model.homeEpisodeTag
 import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LocalQuernScaledDensity
 import com.quern.app.ui.theme.LocalQuernStrings
@@ -241,6 +243,8 @@ class ContentFocusMemory {
     }
 }
 
+val LocalShowRatingBadges = staticCompositionLocalOf { true }
+
 val LocalContentFocusMemory = staticCompositionLocalOf<ContentFocusMemory?> { null }
 
 /**
@@ -248,7 +252,6 @@ val LocalContentFocusMemory = staticCompositionLocalOf<ContentFocusMemory?> { nu
  * (like the Home hero backdrop and blurred theme glows) extend edge-to-edge behind the rail
  * while text and rows align cleanly to its right with zero visual separation.
  */
-val LocalTvRailInset = staticCompositionLocalOf { 0.dp }
 
 /**
  * Shared Home layout spacing constants used by the hero, Continue Watching, and every catalog
@@ -271,8 +274,8 @@ object QuernHomeSpacing {
         QuernLayoutClass.COMPACT -> (110 + size.phoneWidthDp - CardSizePreset.STANDARD.phoneWidthDp).coerceIn(94, 152)
     }
 
-    fun contentStartPadding(isTv: Boolean, railInset: Dp): Dp =
-        if (isTv) railInset + 18.dp else 14.dp
+    fun contentStartPadding(isTv: Boolean): Dp =
+        if (isTv) 18.dp else 14.dp
 
     fun contentEndPadding(isTv: Boolean): Dp =
         if (isTv) 24.dp else 14.dp
@@ -529,8 +532,7 @@ fun LumaHeroBanner(
     val palette = LocalQuernPalette.current
     val strings = LocalQuernStrings.current
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val railInset = if (isTv) LocalTvRailInset.current else 0.dp
-    val startPad = QuernHomeSpacing.contentStartPadding(isTv, railInset)
+    val startPad = QuernHomeSpacing.contentStartPadding(isTv)
     val endPad = QuernHomeSpacing.contentEndPadding(isTv)
     val contentFocusMemory = LocalContentFocusMemory.current
     var primaryCtaAttached by remember { mutableStateOf(false) }
@@ -556,12 +558,6 @@ fun LumaHeroBanner(
     val heroTextShadow = remember {
         Shadow(color = Color.Black.copy(alpha = 0.68f), offset = Offset(0f, 1.5f), blurRadius = 5f)
     }
-    val typeLabel = when (item.type) {
-        com.quern.app.domain.model.MediaType.SERIES -> if (isAr) "مسلسل" else "Series"
-        com.quern.app.domain.model.MediaType.MOVIE -> if (isAr) "فيلم" else "Movie"
-        else -> item.type.name.lowercase().replaceFirstChar { it.uppercase() }
-    }
-
     val categories = remember(strings) {
         listOf(
             "All" to strings.all,
@@ -590,10 +586,16 @@ fun LumaHeroBanner(
     // Seamless edge-to-edge hero: buildHeroBackdropRequest bakes both the localized readability
     // shadow and the bottom/rail alpha melt into one cached 800x450 bitmap off the UI thread
     // (ZERO duplicate original+transformed bitmaps, ZERO Offscreen FBO, ZERO per-frame radial gradients).
+    val isCompactLayout = LocalQuernLayout.current == QuernLayoutClass.COMPACT
+    val heroShape = RoundedCornerShape(16.dp)
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .padding(start = startPad, end = endPad, top = 8.dp)
             .height(heroHeight)
+            .clip(heroShape)
+            .background(Color.White.copy(alpha = 0.035f))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), heroShape)
     ) {
         if (imageModel != null) {
             AsyncImage(
@@ -605,325 +607,327 @@ fun LumaHeroBanner(
             )
         }
 
-        // Top Bar
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopStart)
-                .padding(
-                    start = startPad,
-                    end = endPad,
-                    top = if (isTv) 14.dp else 8.dp,
-                    bottom = 6.dp
-                )
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+        Column(Modifier.fillMaxSize()) {
+            // Top Bar
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = startPad,
+                        end = endPad,
+                        top = if (isTv) 14.dp else 8.dp,
+                        bottom = 6.dp
+                    )
             ) {
-                if (!isTv) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        QuernBrandMark(size = 16.dp)
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = "QUERN",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 2.sp
-                        )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    if (!isTv) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            QuernBrandMark(size = 16.dp)
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "QUERN",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 2.sp
+                            )
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            categories.forEach { (key, label) ->
+                                GlassCategoryPill(
+                                    label = label,
+                                    selected = key == selectedCategory,
+                                    modifier = Modifier.focusProperties { down = primaryCtaFocus },
+                                    onClick = { onCategorySelected?.invoke(key) }
+                                )
+                            }
+                        }
                     }
-                } else {
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!activeServiceBadge.isNullOrBlank()) {
+                            Surface(
+                                color = LumaGreen.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, LumaGreen.copy(alpha = 0.5f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.Bolt, null, tint = LumaGreen, modifier = Modifier.size(10.dp))
+                                    Spacer(Modifier.width(2.dp))
+                                    Text(activeServiceBadge, color = Color.White, fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        if (onRefresh != null) {
+                            var refFocused by remember { mutableStateOf(false) }
+                            Surface(
+                                color = if (refFocused) palette.accent else LumaGlassFillStrong,
+                                shape = CircleShape,
+                                border = BorderStroke(
+                                    width = if (refFocused) 2.dp else 1.dp,
+                                    color = if (refFocused) palette.focusRing else LumaGlassBorder
+                                ),
+                                modifier = Modifier
+                                    .then(compactTouchTarget()).size(30.dp)
+                                    .focusProperties { down = primaryCtaFocus }
+                                    .clip(CircleShape)
+                                    .tvClickable(
+                                        onFocusChangedState = { refFocused = it },
+                                        onClick = onRefresh
+                                    )
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Default.Refresh,
+                                        contentDescription = qString(R.string.a11y_refresh),
+                                        tint = if (refFocused) palette.onAccent else Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (isTv) {
+                            TvTopRightClock()
+                        }
+                    }
+                }
+
+                if (!isTv && onCategorySelected != null) {
+                    Spacer(Modifier.height(5.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         categories.forEach { (key, label) ->
                             GlassCategoryPill(
                                 label = label,
                                 selected = key == selectedCategory,
-                                modifier = Modifier.focusProperties { down = primaryCtaFocus },
-                                onClick = { onCategorySelected?.invoke(key) }
+                                onClick = { onCategorySelected(key) }
                             )
                         }
                     }
                 }
+            }
+
+            // Bottom Spotlight Info: Meta Logo (fallback large text), single metadata line, 2-line synopsis, smart CTA
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(
+                        start = startPad,
+                        end = endPad,
+                        bottom = when {
+                            isTv -> 16.dp
+                            isCompactLayout -> 34.dp
+                            else -> 16.dp
+                        }
+                    )
+                    .fillMaxWidth(if (isTv) 0.72f else 1f),
+                verticalArrangement = Arrangement.Bottom
+            ) {
+                Box(Modifier.weight(1f, fill = false), contentAlignment = Alignment.BottomStart) {
+                    val logoUrl = item.logoUrl?.takeIf { it.isNotBlank() }
+                    var logoFailed by remember(logoUrl) { mutableStateOf(false) }
+                    if (logoUrl != null && !logoFailed) {
+                        val logoReq = remember(logoUrl) {
+                            ImageRequest.Builder(context)
+                                .data(logoUrl)
+                                .size(560, 180)
+                                .crossfade(180)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = logoReq,
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Fit,
+                            alignment = Alignment.BottomStart,
+                            onError = { logoFailed = true },
+                            modifier = Modifier
+                                .heightIn(max = if (isTv) 72.dp else 50.dp)
+                                .widthIn(max = if (isTv) 300.dp else 210.dp)
+                        )
+                    } else {
+                        Text(
+                            text = item.title,
+                            color = LumaTextPrimary,
+                            fontSize = if (isTv) 30.sp else 22.sp,
+                            lineHeight = if (isTv) 34.sp else 26.sp,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            style = TextStyle(shadow = heroTextShadow),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
 
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (!activeServiceBadge.isNullOrBlank()) {
-                        Surface(
-                            color = LumaGreen.copy(alpha = 0.18f),
-                            shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, LumaGreen.copy(alpha = 0.5f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.Bolt, null, tint = LumaGreen, modifier = Modifier.size(10.dp))
-                                Spacer(Modifier.width(2.dp))
-                                Text(activeServiceBadge, color = Color.White, fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
-                            }
+                    item.year?.takeIf { it.isNotBlank() }?.let { year ->
+                        Text(year, color = Color.White, fontSize = 12.sp, maxLines = 1)
+                    }
+                    item.rating?.takeIf { it.isNotBlank() }?.let { rating ->
+                        if (!item.year.isNullOrBlank()) {
+                            Text("·", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
+                        }
+                        Icon(Icons.Default.Star, null, tint = LumaAmber, modifier = Modifier.size(13.dp))
+                        Text(rating, color = Color.White, fontSize = 12.sp, maxLines = 1)
+                    }
+                    item.genres.firstOrNull()?.takeIf { it.isNotBlank() }?.let { genre ->
+                        Surface(color = Color.White.copy(alpha = 0.13f), shape = RoundedCornerShape(999.dp)) {
+                            Text(
+                                genre,
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
                         }
                     }
-                    if (onRefresh != null) {
-                        var refFocused by remember { mutableStateOf(false) }
-                        Surface(
-                            color = if (refFocused) palette.accent else LumaGlassFillStrong,
-                            shape = CircleShape,
-                            border = BorderStroke(
-                                width = if (refFocused) 2.dp else 1.dp,
-                                color = if (refFocused) palette.focusRing else LumaGlassBorder
-                            ),
-                            modifier = Modifier
-                                .then(compactTouchTarget()).size(30.dp)
-                                .focusProperties { down = primaryCtaFocus }
-                                .clip(CircleShape)
-                                .tvClickable(
-                                    onFocusChangedState = { refFocused = it },
-                                    onClick = onRefresh
-                                )
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Default.Refresh,
-                                    contentDescription = qString(R.string.a11y_refresh),
-                                    tint = if (refFocused) palette.onAccent else Color.White,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        }
-                    }
-                    if (isTv) {
-                        TvTopRightClock()
-                    }
                 }
-            }
 
-            if (!isTv && onCategorySelected != null) {
-                Spacer(Modifier.height(5.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    categories.forEach { (key, label) ->
-                        GlassCategoryPill(
-                            label = label,
-                            selected = key == selectedCategory,
-                            onClick = { onCategorySelected(key) }
-                        )
-                    }
-                }
-            }
-        }
-
-        // Bottom Spotlight Info: Meta Logo (fallback large text), single metadata line, 2-line synopsis, smart CTA
-        val isCompactLayout = LocalQuernLayout.current == QuernLayoutClass.COMPACT
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(
-                    start = startPad,
-                    end = endPad,
-                    bottom = when {
-                        isTv -> 26.dp
-                        isCompactLayout -> 34.dp
-                        else -> 16.dp
-                    }
-                )
-                .fillMaxWidth(if (isTv) 0.54f else if (isCompactLayout) 1f else 0.92f)
-        ) {
-            val logoUrl = item.logoUrl?.takeIf { it.isNotBlank() }
-            var logoFailed by remember(logoUrl) { mutableStateOf(false) }
-            if (logoUrl != null && !logoFailed) {
-                val logoReq = remember(logoUrl) {
-                    ImageRequest.Builder(context)
-                        .data(logoUrl)
-                        .size(560, 180)
-                        .crossfade(180)
-                        .build()
-                }
-                AsyncImage(
-                    model = logoReq,
-                    contentDescription = item.title,
-                    contentScale = ContentScale.Fit,
-                    alignment = Alignment.BottomStart,
-                    onError = { logoFailed = true },
-                    modifier = Modifier
-                        .heightIn(max = if (isTv) 72.dp else 50.dp)
-                        .widthIn(max = if (isTv) 300.dp else 210.dp)
-                )
-            } else {
-                Text(
-                    text = item.title,
-                    color = LumaTextPrimary,
-                    fontSize = if (isTv) 30.sp else 22.sp,
-                    lineHeight = if (isTv) 34.sp else 26.sp,
-                    fontWeight = FontWeight.Black,
-                    style = TextStyle(shadow = heroTextShadow),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-
-            // Single metadata line: type • genre • runtime • year • IMDb
-            val metaParts = remember(typeLabel, item.genres, item.runtime, item.year) {
-                buildList {
-                    add(typeLabel)
-                    item.genres.firstOrNull()?.takeIf { it.isNotBlank() }?.let { add(it) }
-                    item.runtime?.takeIf { it.isNotBlank() }?.let { add(it) }
-                    item.year?.takeIf { it.isNotBlank() }?.let { add(it) }
-                }
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                metaParts.forEachIndexed { idx, part ->
-                    if (idx > 0) {
-                        Text("•", color = Color.White.copy(alpha = 0.65f), fontSize = 11.5.sp)
-                    }
+                if (!item.overview.isNullOrBlank()) {
+                    Spacer(Modifier.height(7.dp))
                     Text(
-                        text = part,
-                        color = Color.White.copy(alpha = 0.94f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        text = item.overview,
+                        color = Color.White.copy(alpha = 0.90f),
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
                         style = TextStyle(shadow = heroTextShadow),
-                        maxLines = 1
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                item.rating?.takeIf { it.isNotBlank() }?.let { ratingVal ->
-                    Text("•", color = Color.White.copy(alpha = 0.65f), fontSize = 11.5.sp)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Surface(
-                            color = Color(0xFFF5C518),
-                            shape = RoundedCornerShape(4.dp)
-                        ) {
-                            Text(
-                                text = "IMDb",
-                                color = Color.Black,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Black,
-                                modifier = Modifier.padding(horizontal = 4.5.dp, vertical = 1.dp)
-                            )
-                        }
-                        Text(
-                            text = ratingVal,
-                            color = Color(0xFFF5C518),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            style = TextStyle(shadow = heroTextShadow)
-                        )
+
+                Spacer(Modifier.height(10.dp))
+
+                // Smart Hero CTA: "Resume S1 E15 · 34 min left" + smaller "View Details" when in Continue Watching;
+                // otherwise a single primary "View Details" pill.
+                val downTargetMod = Modifier.focusProperties {
+                    down = if (firstRowFocusRequester != null && isFirstRowAttached()) {
+                        firstRowFocusRequester
+                    } else {
+                        FocusRequester.Default
                     }
                 }
-            }
-
-            if (!item.overview.isNullOrBlank()) {
-                Spacer(Modifier.height(7.dp))
-                Text(
-                    text = item.overview,
-                    color = Color.White.copy(alpha = 0.90f),
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                    style = TextStyle(shadow = heroTextShadow),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            // Smart Hero CTA: "Resume S1 E15 · 34 min left" + smaller "View Details" when in Continue Watching;
-            // otherwise a single primary "View Details" pill.
-            val downTargetMod = Modifier.focusProperties {
-                down = if (firstRowFocusRequester != null && isFirstRowAttached()) {
-                    firstRowFocusRequester
-                } else {
-                    FocusRequester.Default
-                }
-            }
-            val ctaMinHeightMod = if (isCompactLayout) Modifier.heightIn(min = 48.dp) else Modifier
-            if (activeProgress != null && onResumeDirect != null) {
-                val resumeLabel = remember(activeProgress, isAr) {
+                val ctaMinHeightMod = if (isCompactLayout) Modifier.heightIn(min = 48.dp) else Modifier
+                if (activeProgress != null && onResumeDirect != null) {
                     val minsLeft = ((activeProgress.durationMs - activeProgress.positionMs)
                         .coerceAtLeast(0L) / 60_000L)
-                    val epTag = activeProgress.episodeLabel
-                        ?.substringBefore("•")
-                        ?.trim()
-                        ?.takeIf { tag ->
-                            tag.isNotBlank() &&
-                                activeProgress.type == MediaType.SERIES &&
-                                !tag.all(Char::isDigit)
-                        }
-                    when {
-                        isAr && epTag != null && minsLeft > 0 -> "استئناف $epTag · متبقي $minsLeft د"
-                        isAr && epTag != null -> "استئناف $epTag"
-                        isAr && minsLeft > 0 -> "استئناف · متبقي $minsLeft د"
-                        isAr -> "استئناف"
-                        epTag != null && minsLeft > 0 -> "Resume $epTag · $minsLeft min left"
-                        epTag != null -> "Resume $epTag"
-                        minsLeft > 0 -> "Resume · $minsLeft min left"
-                        else -> "Resume"
+                    val episodeTag = activeProgress.homeEpisodeTag().takeIf { item.type == MediaType.SERIES }
+                    val resumeAction = if (episodeTag == null) {
+                        qString(R.string.home_resume)
+                    } else {
+                        qString(R.string.home_resume_episode, episodeTag)
                     }
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    var resumeFocused by remember { mutableStateOf(false) }
-                    Surface(
-                        color = if (resumeFocused) palette.accent else Color.White,
-                        shape = RoundedCornerShape(999.dp),
-                        border = if (resumeFocused) BorderStroke(2.dp, palette.focusRing) else null,
-                        modifier = Modifier
-                            .then(ctaMinHeightMod)
-                            .focusRequester(primaryCtaFocus)
-                            .onGloballyPositioned { coords -> primaryCtaAttached = coords.isAttached }
-                            .then(downTargetMod)
-                            .clip(RoundedCornerShape(999.dp))
-                            .tvClickable(
-                                onFocusChangedState = { resumeFocused = it },
-                                onFocused = { onHeroFocused?.invoke() },
-                                onClick = { onResumeDirect(activeProgress) }
-                            )
+                    val resumeLabel = if (minsLeft > 0) {
+                        qString(R.string.home_resume_minutes_left, resumeAction, minsLeft)
+                    } else resumeAction
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(
-                                horizontal = if (isCompactLayout) 18.dp else 16.dp,
-                                vertical = if (isCompactLayout) 12.dp else 8.dp
-                            ),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        var resumeFocused by remember { mutableStateOf(false) }
+                        Surface(
+                            color = Color.White,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .then(ctaMinHeightMod)
+                                .heroPrimaryFocus { resumeFocused }
+                                .focusRequester(primaryCtaFocus)
+                                .onGloballyPositioned { coords -> primaryCtaAttached = coords.isAttached }
+                                .then(downTargetMod)
+                                .clip(RoundedCornerShape(999.dp))
+                                .tvClickable(
+                                    onFocusChangedState = { resumeFocused = it },
+                                    onFocused = { onHeroFocused?.invoke() },
+                                    onClick = { onResumeDirect(activeProgress) }
+                                )
                         ) {
-                            Icon(
-                                Icons.Default.PlayArrow,
-                                contentDescription = null,
-                                tint = if (resumeFocused) palette.onAccent else Color.Black,
-                                modifier = Modifier.size(if (isCompactLayout) 18.dp else 16.dp)
-                            )
-                            Text(
-                                text = resumeLabel,
-                                color = if (resumeFocused) palette.onAccent else Color.Black,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = if (isCompactLayout) 13.sp else 11.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                modifier = Modifier.padding(
+                                    horizontal = if (isCompactLayout) 18.dp else 16.dp,
+                                    vertical = if (isCompactLayout) 12.dp else 8.dp
+                                ),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(if (isCompactLayout) 18.dp else 16.dp)
+                                )
+                                Text(
+                                    text = resumeLabel,
+                                    color = Color.Black,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = if (isCompactLayout) 13.sp else 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        var detailsFocused by remember { mutableStateOf(false) }
+                        Surface(
+                            color = if (detailsFocused) palette.accent else Color.Black.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(
+                                width = if (detailsFocused) 2.dp else 1.dp,
+                                color = if (detailsFocused) palette.focusRing else Color.White.copy(alpha = 0.28f)
+                            ),
+                            modifier = Modifier
+                                .then(ctaMinHeightMod)
+                                .then(downTargetMod)
+                                .clip(RoundedCornerShape(999.dp))
+                                .tvClickable(
+                                    onFocusChangedState = { detailsFocused = it },
+                                    onFocused = { onHeroFocused?.invoke() },
+                                    onClick = { onSelect(item) }
+                                )
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Info, null,
+                                    tint = if (detailsFocused) palette.onAccent else Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = qString(R.string.home_hero_details),
+                                    color = if (detailsFocused) palette.onAccent else Color.White.copy(alpha = 0.92f),
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = if (isCompactLayout) 13.sp else 11.sp
+                                )
+                            }
                         }
                     }
-
+                } else {
                     var detailsFocused by remember { mutableStateOf(false) }
                     Surface(
-                        color = if (detailsFocused) palette.accent else Color.Black.copy(alpha = 0.45f),
+                        color = Color.White,
                         shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(
-                            width = if (detailsFocused) 2.dp else 1.dp,
-                            color = if (detailsFocused) palette.focusRing else Color.White.copy(alpha = 0.28f)
-                        ),
                         modifier = Modifier
                             .then(ctaMinHeightMod)
+                            .heroPrimaryFocus { detailsFocused }
+                            .focusRequester(primaryCtaFocus)
+                            .onGloballyPositioned { coords -> primaryCtaAttached = coords.isAttached }
                             .then(downTargetMod)
                             .clip(RoundedCornerShape(999.dp))
                             .tvClickable(
@@ -932,53 +936,23 @@ fun LumaHeroBanner(
                                 onClick = { onSelect(item) }
                             )
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(
-                                horizontal = if (isCompactLayout) 16.dp else 14.dp,
-                                vertical = if (isCompactLayout) 12.dp else 7.5.dp
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
                         ) {
+                            Icon(
+                                Icons.Default.Info, null,
+                                tint = Color.Black,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Text(
                                 text = viewDetailsLabel,
-                                color = if (detailsFocused) palette.onAccent else Color.White.copy(alpha = 0.92f),
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = if (isCompactLayout) 13.sp else 11.sp
+                                color = Color.Black,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = if (isCompactLayout) 13.sp else 11.5.sp
                             )
                         }
-                    }
-                }
-            } else {
-                var detailsFocused by remember { mutableStateOf(false) }
-                Surface(
-                    color = if (detailsFocused) palette.accent else Color.White,
-                    shape = RoundedCornerShape(999.dp),
-                    border = if (detailsFocused) BorderStroke(2.dp, palette.focusRing) else null,
-                    modifier = Modifier
-                        .then(ctaMinHeightMod)
-                        .focusRequester(primaryCtaFocus)
-                        .onGloballyPositioned { coords -> primaryCtaAttached = coords.isAttached }
-                        .then(downTargetMod)
-                        .clip(RoundedCornerShape(999.dp))
-                        .tvClickable(
-                            onFocusChangedState = { detailsFocused = it },
-                            onFocused = { onHeroFocused?.invoke() },
-                            onClick = { onSelect(item) }
-                        )
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(
-                            horizontal = if (isCompactLayout) 22.dp else 18.dp,
-                            vertical = if (isCompactLayout) 12.dp else 8.dp
-                        )
-                    ) {
-                        Text(
-                            text = viewDetailsLabel,
-                            color = if (detailsFocused) palette.onAccent else Color.Black,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = if (isCompactLayout) 13.sp else 11.5.sp
-                        )
                     }
                 }
             }
@@ -1016,6 +990,28 @@ fun LumaHeroBanner(
         }
     }
 }
+
+private fun Modifier.heroPrimaryFocus(isFocused: () -> Boolean): Modifier =
+    graphicsLayer {
+        val scale = if (isFocused()) 1.04f else 1f
+        scaleX = scale
+        scaleY = scale
+    }.drawWithCache {
+        val gap = 3.dp.toPx()
+        val stroke = 2.dp.toPx()
+        onDrawWithContent {
+            drawContent()
+            if (isFocused()) {
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.94f),
+                    topLeft = Offset(-gap, -gap),
+                    size = androidx.compose.ui.geometry.Size(size.width + gap * 2, size.height + gap * 2),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2 + gap),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(stroke)
+                )
+            }
+        }
+    }
 
 /**
  * Isolated low-contrast HH:mm clock for top-right of TV Home; updates only at minute boundaries so
@@ -1162,43 +1158,34 @@ fun LumaMediaCarouselRow(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalQuernPalette.current
-    val railInset = if (isTv) LocalTvRailInset.current else 0.dp
-    val startPad = QuernHomeSpacing.contentStartPadding(isTv, railInset)
+    val startPad = QuernHomeSpacing.contentStartPadding(isTv)
     val endPad = QuernHomeSpacing.contentEndPadding(isTv)
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = startPad, end = endPad),
+            modifier = Modifier.fillMaxWidth().padding(start = startPad, end = endPad),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Box(
-                    modifier = Modifier
-                        .size(width = 3.dp, height = if (isTv) 15.dp else 13.dp)
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(palette.focusRing)
-                )
-                Spacer(Modifier.width(7.dp))
+            Text(
+                text = row.sourceName?.let { row.title.removeSuffix(" • $it") } ?: row.title,
+                color = LumaTextPrimary,
+                fontSize = if (isTv) 18.sp else 16.sp,
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            row.sourceName?.takeIf { it.isNotBlank() }?.let { sourceName ->
                 Text(
-                    text = row.title,
-                    color = LumaTextPrimary,
-                    fontSize = if (isTv) 16.sp else 14.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 1f), 4f)),
+                    text = sourceName,
+                    color = Color.White.copy(alpha = 0.62f),
+                    fontSize = 11.sp,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 120.dp)
                 )
             }
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = row.origin.displayName.uppercase(),
-                color = palette.focusRing.copy(alpha = 0.85f),
-                fontSize = 8.5.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp
-            )
         }
 
         val uniqueItems = remember(row.items) { row.items.distinctBy { "${it.type}_${it.id}" } }
@@ -1445,7 +1432,7 @@ fun LumaPosterCard(
 
             // Show rating and primary genre on focused cards ONLY (zero extra nodes on idle cards)
             if (isFocused) {
-                if (!item.rating.isNullOrBlank()) {
+                if (LocalShowRatingBadges.current && !item.rating.isNullOrBlank()) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)

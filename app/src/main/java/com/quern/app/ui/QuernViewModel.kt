@@ -58,6 +58,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class DetailUiState(
@@ -216,6 +217,7 @@ class QuernViewModel(
 
     private fun onAccountDataCleared() {
         searchJob?.cancel()
+        _personSearchTitle.value = null
         _searchQuery.value = ""
         _searchResults.value = emptyList()
         _isSearching.value = false
@@ -373,6 +375,9 @@ class QuernViewModel(
     private val _isLoadingHome = MutableStateFlow(false)
     val isLoadingHome: StateFlow<Boolean> = _isLoadingHome.asStateFlow()
 
+    private val _personSearchTitle = MutableStateFlow<String?>(null)
+    val personSearchTitle = _personSearchTitle.asStateFlow()
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
@@ -469,6 +474,13 @@ class QuernViewModel(
         _toastMessage.value = null
     }
 
+    fun clearProfileWatchHistory(profileId: String) {
+        viewModelScope.launch {
+            runSuspendCatching { repository.clearProfileWatchHistory(profileId) }
+                .onFailure { appContext?.getString(com.quern.app.R.string.settings_clear_profile_history_failed)?.let(::showToast) }
+        }
+    }
+
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val prev = settingsStore.settings.value
         val beforeProfiles = prev.profiles.map { it.id }.toSet()
@@ -543,11 +555,40 @@ class QuernViewModel(
         }
     }
 
+    fun openCastResults(name: String, personId: Int?) {
+        if (syncEngine.hasPendingAccountReset()) return
+        searchJob?.cancel()
+        _searchQuery.value = name
+        _personSearchTitle.value = name
+        _searchResults.value = emptyList()
+        _isSearching.value = true
+        searchJob = viewModelScope.launch {
+            try {
+                val person = repository.tmdbClient.personTitles(name, personId)
+                _searchResults.value = if (person != null) {
+                    _personSearchTitle.value = person.first
+                    person.second
+                } else {
+                    runSuspendCatching { repository.searchAddonTitles(name) }.getOrDefault(emptyList())
+                }
+            } finally {
+                if (isActive) _isSearching.value = false
+            }
+        }
+    }
+
     fun updateSearchQuery(query: String) {
+        if (_personSearchTitle.value != null) {
+            searchJob?.cancel()
+            _personSearchTitle.value = null
+            _searchResults.value = emptyList()
+            _isSearching.value = false
+        }
         _searchQuery.value = query
     }
 
     fun performSearch() {
+        _personSearchTitle.value = null
         val q = _searchQuery.value.trim()
         searchJob?.cancel()
         if (q.isBlank() || syncEngine.hasPendingAccountReset()) {

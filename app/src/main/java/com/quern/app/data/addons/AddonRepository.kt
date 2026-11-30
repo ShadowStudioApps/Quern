@@ -314,7 +314,8 @@ class AddonRepository(
             id = spec.rowId,
             title = title,
             origin = SourceOrigin.ADDON,
-            items = items
+            items = items,
+            sourceName = spec.addon.manifest.name
         )
     }
 

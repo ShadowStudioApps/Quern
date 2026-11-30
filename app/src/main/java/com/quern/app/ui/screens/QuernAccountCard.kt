@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDone
@@ -183,7 +184,13 @@ internal fun QuernAccountCard(account: AccountUi) {
 
     SettingSectionCard(title = qString(R.string.qa_title)) {
         if (state.isSignedIn) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .background(LumaGreen.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Icon(Icons.Default.CloudDone, null, tint = LumaGreen, modifier = Modifier.size(26.dp))
                 Column {
                     Text(
@@ -210,7 +217,7 @@ internal fun QuernAccountCard(account: AccountUi) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                SelectablePillOption(label = qString(R.string.qa_sync_now), selected = true) {
+                SelectablePillOption(label = qString(R.string.qa_sync_now), selected = true, modifier = Modifier.settingsPaneEntry()) {
                     if (!account.sync.running) account.onSyncNow()
                 }
                 if (!isTvDevice && account.httpClient != null) {
@@ -218,16 +225,14 @@ internal fun QuernAccountCard(account: AccountUi) {
                         if (!account.busy) showLinkTvDialog = true
                     }
                 }
-                SelectablePillOption(
+                DestructiveSettingsPill(
                     label = qString(R.string.qa_sign_out),
-                    selected = false,
                     modifier = Modifier.focusRequester(signOutBtnFocus)
                 ) {
                     if (!account.busy) confirmSignOut = true
                 }
-                SelectablePillOption(
+                DestructiveSettingsPill(
                     label = qString(R.string.qa_delete),
-                    selected = false,
                     modifier = Modifier.focusRequester(deleteBtnFocus)
                 ) {
                     if (!account.busy) confirmDelete = true
@@ -246,7 +251,7 @@ internal fun QuernAccountCard(account: AccountUi) {
                 Spacer(Modifier.height(12.dp))
                 TvDeviceLinkQrPanel(account = account)
                 Spacer(Modifier.height(10.dp))
-                TextButton(onClick = { showPhoneEmailHelp = !showPhoneEmailHelp }) {
+                TextButton(modifier = Modifier.settingsPaneEntry(), onClick = { showPhoneEmailHelp = !showPhoneEmailHelp }) {
                     Text(qString(R.string.qa_phone_email_link), color = palette.focusRing, fontSize = 13.sp)
                 }
                 if (showPhoneEmailHelp) {

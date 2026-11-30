@@ -654,18 +654,17 @@ private fun InstalledAddonCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = addon.manifest.description.ifBlank { addon.manifestUrl },
+                        text = android.net.Uri.parse(addon.manifestUrl).host.orEmpty() + " · " +
+                            qString(R.string.settings_catalog_count, addon.manifest.catalogs.size),
                         color = LumaTextSecondary,
                         fontSize = 11.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Switch(
-                    checked = addon.enabled,
-                    onCheckedChange = null,
-                    colors = quernSwitchColors(onAccentSurface = false),
-                    modifier = Modifier.focusProperties { canFocus = false }
+                LumaBadgeChip(
+                    qString(if (addon.enabled) R.string.addons_state_on else R.string.addons_state_off),
+                    if (addon.enabled) LumaGreen else LumaTextSecondary
                 )
             }
 
@@ -683,7 +682,7 @@ private fun InstalledAddonCard(
                         if (isOk) {
                             qString(R.string.addons_health_ok, health.latencyMs)
                         } else {
-                            qString(R.string.addons_health_fail, health.error ?: "Error")
+                            qString(R.string.addons_health_fail)
                         },
                         if (isOk) LumaGreen else LumaRed
                     )
@@ -874,6 +873,7 @@ private fun AddonIconAction(
             )
             .then(
                 if (focused) Modifier.border(2.dp, palette.focusRing, RoundedCornerShape(10.dp))
+                else if (tint == LumaRed) Modifier.border(1.dp, LumaRed, RoundedCornerShape(10.dp))
                 else Modifier
             )
             .tvClickable(

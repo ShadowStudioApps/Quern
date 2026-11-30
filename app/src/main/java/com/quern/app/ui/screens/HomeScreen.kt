@@ -88,6 +88,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -109,6 +110,7 @@ import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaType
 import com.quern.app.domain.model.SourceOrigin
 import com.quern.app.domain.model.WatchProgress
+import com.quern.app.domain.model.homeEpisodeTag
 import java.util.Calendar
 import com.quern.app.ui.HOME_ROW_CONTINUE
 import com.quern.app.ui.HOME_ROW_HERO
@@ -116,7 +118,6 @@ import com.quern.app.ui.ScreenMemory
 import com.quern.app.ui.components.AmbientBlurredBackdrop
 import com.quern.app.ui.components.HomeEdgeScrolling
 import com.quern.app.ui.components.LocalContentFocusMemory
-import com.quern.app.ui.components.LocalTvRailInset
 import com.quern.app.ui.components.LumaHeroBanner
 import com.quern.app.ui.components.LumaMediaCarouselRow
 import com.quern.app.ui.components.LocalQuernLayout
@@ -359,9 +360,9 @@ fun HomeScreen(
         modifier = Modifier.fillMaxSize()
     ) {
         val heroHeight = when (LocalQuernLayout.current) {
-            QuernLayoutClass.TV -> (maxHeight * 0.72f).coerceIn(340.dp, 540.dp)
+            QuernLayoutClass.TV -> maxHeight * 0.45f
             QuernLayoutClass.COMPACT -> (maxHeight * 0.57f).coerceIn(340.dp, 520.dp)
-            QuernLayoutClass.WIDE -> (maxHeight * 0.48f).coerceIn(300.dp, 440.dp)
+            QuernLayoutClass.WIDE -> (maxHeight * 0.45f).coerceAtLeast(220.dp)
         }
         val heroAspectRatio = (maxWidth.value / heroHeight.value.coerceAtLeast(1f)).coerceIn(1.2f, 6.0f)
 
@@ -434,7 +435,7 @@ fun HomeScreen(
             emptyTvQr()
         } else if (isTv && featuredSlides.isNotEmpty() && showHeroBanner) {
             // Borderless full-bleed TV layout:
-            // 75% Hero scrolls naturally as the first item of the LazyColumn — Continue Watching peeks
+            // The inset hero scrolls naturally as a LazyColumn item — Continue Watching and catalogs peek
             // at the bottom of the first screen, zero horizontal clip cut, zero Offscreen FBO overdraw,
             // and rows get the full screen height as you browse down.
             val tvListState = screenMemory?.homeTvListState ?: rememberLazyListState()
@@ -813,7 +814,6 @@ private fun HomeUpdateBanner(
     onDismiss: () -> Unit
 ) {
     val palette = LocalQuernPalette.current
-    val railInset = if (isTv) LocalTvRailInset.current else 0.dp
     val isCompact = LocalQuernLayout.current == QuernLayoutClass.COMPACT
     val isAr = LocalLayoutDirection.current == LayoutDirection.Rtl
     val parsedNotes = remember(release, isAr) { parseAvailableUpdateNotes(release, isAr) }
@@ -923,7 +923,7 @@ private fun HomeUpdateBanner(
         modifier = Modifier
             .fillMaxWidth()
             .padding(
-                start = QuernHomeSpacing.contentStartPadding(isTv, railInset),
+                start = QuernHomeSpacing.contentStartPadding(isTv),
                 end = QuernHomeSpacing.contentEndPadding(isTv),
                 top = if (isTv) 8.dp else 10.dp,
                 bottom = 2.dp
@@ -1088,7 +1088,7 @@ private fun HomeHeroSection(
     )
 }
 
-private val ContinueCardShape = RoundedCornerShape(10.dp)
+private val ContinueCardShape = RoundedCornerShape(16.dp)
 private val ContinueOverlayScrim = Brush.verticalGradient(
     colorStops = arrayOf(
         0.00f to Color.Transparent,
@@ -1120,14 +1120,11 @@ private fun ContinueWatchingRow(
     val density = LocalDensity.current
     val palette = LocalQuernPalette.current
     val strings = LocalQuernStrings.current
-    val isAr = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val nextUpLabel = if (isAr) "التالي" else "Next up"
-    val railInset = if (isTv) LocalTvRailInset.current else 0.dp
-    val startPad = QuernHomeSpacing.contentStartPadding(isTv, railInset)
+    val startPad = QuernHomeSpacing.contentStartPadding(isTv)
     val endPad = QuernHomeSpacing.contentEndPadding(isTv)
     // True 16:9 landscape cards with title/episode/badge overlaid directly on the artwork (no text block below).
     val cwWidth = continueCardWidth(cardSize)
-    val cwHeight = if (isTv) 110.dp else cwWidth * (9f / 16f)
+    val cwHeight = cwWidth * (9f / 16f)
     val cwDecodeW = remember(cwWidth, density.density) {
         with(density) { (cwWidth.toPx() * 1.1f).toInt().coerceIn(220, 480) }
     }
@@ -1138,27 +1135,15 @@ private fun ContinueWatchingRow(
     val focusGlowColor = palette.focusRing
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = startPad, end = endPad),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(width = 3.dp, height = if (isTv) 15.dp else 13.dp)
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(palette.focusRing)
-            )
-            Spacer(Modifier.width(7.dp))
-            Text(
-                text = strings.continueWatching,
-                color = LumaTextPrimary,
-                fontSize = if (isTv) 16.sp else 14.sp,
-                fontWeight = FontWeight.ExtraBold,
-                style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 1f), 4f))
-            )
-        }
+        Text(
+            text = strings.continueWatching,
+            color = LumaTextPrimary,
+            fontSize = if (isTv) 18.sp else 16.sp,
+            fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = startPad, end = endPad),
+            style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 1f), 4f))
+        )
 
         val cardGap = QuernHomeSpacing.cardHorizontalGap(LocalQuernLayout.current)
         val cwListState = remember {
@@ -1218,9 +1203,11 @@ private fun ContinueWatchingRow(
                         animationSpec = tween(150, easing = FastOutSlowInEasing),
                         label = "cwFocus"
                     )
-                    val remainingMins = ((progress.durationMs - progress.positionMs).coerceAtLeast(0L) / 60_000L)
-                    val timeLeftText = if (isAr) "متبقي ${remainingMins} د" else "${remainingMins}m left"
-                    val subLabel = progress.episodeLabel?.takeIf { it.isNotBlank() } ?: nextUpLabel
+                    val subLabel = if (progress.type == MediaType.SERIES) {
+                        progress.homeEpisodeTag()
+                    } else {
+                        progress.episodeLabel?.trim()?.takeIf { it.length == 4 && it.all(Char::isDigit) }
+                    }
                     val imgReq = remember(progress.backdropUrl, progress.posterUrl, cwDecodeW, cwDecodeH) {
                         val url = progress.backdropUrl ?: progress.posterUrl
                         if (url.isNullOrBlank()) null else {
@@ -1302,37 +1289,12 @@ private fun ContinueWatchingRow(
                                 .background(ContinueOverlayScrim)
                         )
 
-                        if (remainingMins > 0) {
-                            Text(
-                                text = timeLeftText,
-                                color = Color.White,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(7.dp)
-                                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(999.dp))
-                                    .padding(horizontal = 6.5.dp, vertical = 2.dp)
-                            )
-                        }
-
-                        // Bottom-left overlay: episode label / "Next up" + title right above the progress bar
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .fillMaxWidth()
                                 .padding(start = 10.dp, end = 10.dp, bottom = 9.dp)
                         ) {
-                            Text(
-                                text = subLabel,
-                                color = palette.focusRing.copy(alpha = 0.95f),
-                                fontSize = 9.5.sp,
-                                lineHeight = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(Modifier.height(1.dp))
                             Text(
                                 text = progress.title,
                                 color = Color.White,
@@ -1342,6 +1304,17 @@ private fun ContinueWatchingRow(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (subLabel != null) {
+                                Text(
+                                    text = subLabel,
+                                    color = Color.White.copy(alpha = 0.72f),
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
 
                         // Thin accent progress bar pinned to the bottom edge
@@ -1379,8 +1352,7 @@ private fun HomeSkeletonScreen(
     cardCorner: CardCornerPreset
 ) {
     val palette = LocalQuernPalette.current
-    val railInset = if (isTv) LocalTvRailInset.current else 0.dp
-    val startPad = QuernHomeSpacing.contentStartPadding(isTv, railInset)
+    val startPad = QuernHomeSpacing.contentStartPadding(isTv)
     val endPad = QuernHomeSpacing.contentEndPadding(isTv)
     val cardGap = QuernHomeSpacing.cardHorizontalGap(LocalQuernLayout.current)
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
@@ -1401,12 +1373,18 @@ private fun HomeSkeletonScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(start = startPad, end = endPad, top = 8.dp)
                     .height(heroHeight)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.White.copy(alpha = 0.035f))
+                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
             ) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = startPad, end = endPad, bottom = if (isTv) 26.dp else 16.dp),
+                        .padding(start = startPad, end = endPad, bottom = if (isTv) 16.dp else if (
+                            LocalQuernLayout.current == QuernLayoutClass.COMPACT
+                        ) 34.dp else 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(Modifier.width(if (isTv) 240.dp else 180.dp).height(if (isTv) 34.dp else 26.dp).clip(RoundedCornerShape(8.dp)).background(fillStrong))
@@ -1651,7 +1629,7 @@ internal fun HomeEmptyTvQr(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(start = LocalTvRailInset.current + 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(

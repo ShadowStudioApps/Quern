@@ -52,6 +52,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,7 +70,6 @@ import com.quern.app.domain.model.DebridCloudItem
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaServerConfig
 import com.quern.app.domain.model.MediaServerType
-import com.quern.app.ui.components.LocalTvRailInset
 import com.quern.app.ui.components.LumaBadgeChip
 import com.quern.app.ui.components.LumaPosterCard
 import com.quern.app.ui.components.tvClickable
@@ -102,7 +102,6 @@ fun LibraryScreen(
     val layout = LocalQuernLayout.current
     val isCompact = layout == QuernLayoutClass.COMPACT
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
-    val railInset = if (isTv) LocalTvRailInset.current else 0.dp
     val navBarBottom = if (isTv) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val listBottomPadding = if (isTv) 44.dp else navBarBottom + 104.dp
     var localSelectedTab by remember { mutableIntStateOf(0) }
@@ -184,7 +183,7 @@ fun LibraryScreen(
         modifier = Modifier
             .fillMaxSize()
             .padding(
-                start = if (isTv) railInset + 22.dp else 14.dp,
+                start = if (isTv) 22.dp else 14.dp,
                 end = if (isTv) 28.dp else 14.dp,
                 top = if (isCompact) 14.dp else 18.dp,
                 bottom = if (isTv) 18.dp else 0.dp
@@ -199,6 +198,7 @@ fun LibraryScreen(
                 text = qString(R.string.library_title),
                 color = LumaTextPrimary,
                 fontSize = if (isTv) 26.sp else 22.sp,
+                fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.Bold
             )
             if (selectedTab == 1) {
@@ -212,7 +212,7 @@ fun LibraryScreen(
 
         Row(modifier = if (LocalQuernLayout.current == QuernLayoutClass.COMPACT) Modifier.horizontalScroll(rememberScrollState()) else Modifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             listOf(
-                qString(R.string.library_tab_favorites, favorites.size),
+                qString(R.string.library_favorites_tab_label),
                 qString(R.string.library_tab_debrid),
                 qString(R.string.library_tab_webdav)
             ).forEachIndexed { idx, label ->
@@ -257,23 +257,23 @@ fun LibraryScreen(
 
         when (selectedTab) {
             0 -> {
+                Text(
+                    text = qString(R.string.library_tab_favorites, favorites.size),
+                    color = LumaTextPrimary,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 19.sp,
+                    modifier = Modifier.padding(bottom = 10.dp)
+                )
                 if (favorites.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(qString(R.string.library_empty_favorites), color = LumaTextSecondary)
                     }
                 } else {
-                    val tvCardWidthDp = if (cardShape == CardShapePreset.LANDSCAPE) {
-                        (cardSize.tvWidthDp * 1.45f).toInt()
-                    } else {
-                        cardSize.tvWidthDp
-                    }
-                    val gridMinSize = if (isTv) {
-                        maxOf(150.dp, (tvCardWidthDp + 24).dp)
-                    } else {
-                        val basePhoneDp = QuernHomeSpacing.posterWidth(cardSize, layout, screenWidthDp) - 6
-                        val scaledPhoneDp = if (cardShape == CardShapePreset.LANDSCAPE) (basePhoneDp * 1.35f).toInt() else basePhoneDp
-                        scaledPhoneDp.coerceAtLeast(88).dp
-                    }
+                    val baseWidth = QuernHomeSpacing.posterWidth(cardSize, layout, screenWidthDp)
+                    val gridMinSize = if (cardShape == CardShapePreset.LANDSCAPE) {
+                        (baseWidth * 1.45f).toInt().dp
+                    } else baseWidth.dp
                     LazyVerticalGrid(
                         state = favGridState,
                         columns = GridCells.Adaptive(minSize = gridMinSize),
@@ -289,7 +289,7 @@ fun LibraryScreen(
                                 cardShape = cardShape,
                                 cardCorner = cardCorner,
                                 showPosterLabels = showPosterLabels,
-                                fillGridWidth = !isTv,
+                                fillGridWidth = false,
                                 onClick = {
                                     screenMemory?.recordLibraryTarget(0, itemKey, index)
                                     onItemClick(item)
