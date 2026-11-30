@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -44,6 +45,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,6 +61,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
@@ -121,6 +124,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -140,6 +145,7 @@ import com.quern.app.R
 import com.quern.app.ui.components.QuernAlertDialog
 import com.quern.app.data.addons.AddonHealthResult
 import com.quern.app.data.companion.CompanionSessionState
+import com.quern.app.ui.components.QuernCompanionSignInCard
 import com.quern.app.data.local.PinHasher
 import com.quern.app.data.local.PinMigrationState
 import com.quern.app.data.servers.ServerTestResult
@@ -214,18 +220,31 @@ import java.util.Locale
 import java.util.UUID
 
 enum class SettingsGroup(val icon: ImageVector) {
-    ACCOUNTS_SYNC(Icons.Default.Person),
+    ACCOUNT(Icons.Default.Person),
+    PROFILE(Icons.Default.Group),
     ADDONS(Icons.Default.Extension),
-    PLAYBACK(Icons.Default.PlayArrow),
-    SUBTITLES(Icons.Default.Subtitles),
     APPEARANCE(Icons.Default.Palette),
-    PROFILES(Icons.Default.Group),
-    SYSTEM(Icons.Default.Settings)
+    LAYOUT(Icons.Default.GridView),
+    PLAYBACK(Icons.Default.PlayArrow),
+    INTEGRATIONS(Icons.Default.Link),
+    ADVANCED(Icons.Default.Build),
+    ABOUT(Icons.Outlined.Info);
+
+    companion object {
+        fun fromStoredKey(key: String): SettingsGroup = when (key) {
+            "ACCOUNTS_SYNC" -> ACCOUNT
+            "PROFILES" -> PROFILE
+            "SUBTITLES" -> PLAYBACK
+            "SYSTEM" -> ABOUT
+            else -> entries.firstOrNull { it.name == key } ?: ACCOUNT
+        }
+    }
 }
 
 enum class SettingsSubPage {
     NONE,
     ACCOUNT,
+    INTEGRATION_HUB,
     PROFILES,
     MEDIA_SERVERS,
     INTEGRATIONS,
@@ -237,7 +256,8 @@ private data class SettingsSearchEntry(
     val title: String,
     val keywords: String,
     val group: SettingsGroup,
-    val subPage: SettingsSubPage = SettingsSubPage.NONE
+    val subPage: SettingsSubPage = SettingsSubPage.NONE,
+    val row: Int? = null
 )
 
 private fun isGroupModified(
@@ -248,27 +268,28 @@ private fun isGroupModified(
 ): Boolean {
     val d = AppSettings()
     return when (group) {
-        SettingsGroup.ADDONS -> settings.hiddenCatalogKeys != d.hiddenCatalogKeys || settings.homeRowOrder.isNotEmpty()
+        SettingsGroup.ADDONS -> settings.hiddenCatalogKeys != d.hiddenCatalogKeys
         SettingsGroup.APPEARANCE -> settings.theme != d.theme ||
-            (showsSidebar && settings.sidebarAutoHide != isTvDevice) ||
-            settings.accentColor != d.accentColor ||
-            settings.fontChoice != d.fontChoice ||
-            settings.fontScale != d.fontScale ||
-            settings.screenScalePercent != d.screenScalePercent ||
-            settings.language != d.language ||
-            settings.appIcon != d.appIcon ||
+            settings.accentColor != d.accentColor || settings.fontChoice != d.fontChoice ||
+            settings.fontScale != d.fontScale || settings.screenScalePercent != d.screenScalePercent ||
+            settings.language != d.language || settings.appIcon != d.appIcon ||
+            com.quern.app.ui.components.profileBackgroundFor(settings.activeProfile.backgroundKey).key !=
+                com.quern.app.ui.components.DEFAULT_PROFILE_BACKGROUND_KEY || settings.activeProfile.backgroundUrl != null
+        SettingsGroup.LAYOUT -> (showsSidebar && settings.sidebarAutoHide != isTvDevice) ||
             settings.showHeroBanner != d.showHeroBanner ||
-            settings.showPosterLabels != d.showPosterLabels ||
+            settings.showPosterLabels != d.showPosterLabels || settings.showRatingBadges != d.showRatingBadges ||
             settings.hideUnreleasedContent != d.hideUnreleasedContent ||
             settings.showContinueWatching != d.showContinueWatching ||
             settings.continueWatchingSort != d.continueWatchingSort ||
             settings.continueWatchingAction != d.continueWatchingAction ||
-            settings.cardSize != d.cardSize ||
-            settings.cardShape != d.cardShape ||
-            settings.cardCorner != d.cardCorner ||
-            settings.uiModeOverride != d.uiModeOverride
+            settings.cardSize != d.cardSize || settings.cardShape != d.cardShape ||
+            settings.cardCorner != d.cardCorner || settings.uiModeOverride != d.uiModeOverride ||
+            settings.homeRowOrder.isNotEmpty()
         SettingsGroup.PLAYBACK -> settings.playerEngine != d.playerEngine || settings.seekStepSeconds != d.seekStepSeconds ||
             settings.matchFrameRate != isTvDevice ||
+            settings.subtitleLanguage != d.subtitleLanguage ||
+            settings.subtitleSize != d.subtitleSize || settings.subtitleColorHex != d.subtitleColorHex ||
+            settings.subtitleBackgroundHex != d.subtitleBackgroundHex || settings.defaultSubtitleOffsetMs != d.defaultSubtitleOffsetMs ||
             settings.defaultPlaybackSpeed != d.defaultPlaybackSpeed ||
             settings.defaultAspectMode != d.defaultAspectMode ||
             settings.bufferProfile != d.bufferProfile ||
@@ -280,12 +301,9 @@ private fun isGroupModified(
             settings.nextEpisodeCountdownSec != d.nextEpisodeCountdownSec ||
             (settings.playerEngine == PlayerEngine.EXTERNAL &&
                 settings.preferredExternalPlayerPackage != d.preferredExternalPlayerPackage)
-        SettingsGroup.PROFILES -> false
-        SettingsGroup.SUBTITLES -> settings.subtitleLanguage != d.subtitleLanguage ||
-            settings.subtitleSize != d.subtitleSize || settings.subtitleColorHex != d.subtitleColorHex ||
-            settings.subtitleBackgroundHex != d.subtitleBackgroundHex || settings.defaultSubtitleOffsetMs != d.defaultSubtitleOffsetMs
-        SettingsGroup.ACCOUNTS_SYNC -> false
-        SettingsGroup.SYSTEM -> settings.updateChannel != d.updateChannel ||
+        SettingsGroup.PROFILE -> false
+        SettingsGroup.ACCOUNT, SettingsGroup.INTEGRATIONS, SettingsGroup.ADVANCED -> false
+        SettingsGroup.ABOUT -> settings.updateChannel != d.updateChannel ||
             settings.showWhatsNewAfterUpdate != d.showWhatsNewAfterUpdate
     }
 }
@@ -311,7 +329,7 @@ fun SettingsScreen(
     traktState: TraktAuthState,
     traktDeviceCode: TraktDeviceCode?,
     isTv: Boolean,
-    initialGroup: SettingsGroup = SettingsGroup.ACCOUNTS_SYNC,
+    initialGroup: SettingsGroup = SettingsGroup.ACCOUNT,
     initialSubPage: SettingsSubPage = SettingsSubPage.NONE,
     navigationNonce: Int = 0,
     screenMemory: ScreenMemory? = null,
@@ -320,6 +338,8 @@ fun SettingsScreen(
     isRefreshingAddons: Boolean = false,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onSyncStremio: (String, String) -> Unit = { _, _ -> },
+    onExportPortableCode: suspend () -> String = { "" },
+    onImportPortableCode: (String) -> Unit = {},
     onImportJsonBackup: (String) -> Unit = {},
     onInstallAddon: (String, () -> Unit) -> Unit,
     onToggleAddon: (String, Boolean) -> Unit,
@@ -394,6 +414,10 @@ fun SettingsScreen(
         setActiveSubPage(SettingsSubPage.NONE)
     }
     var showSearchDialog by remember { mutableStateOf(false) }
+    var searchDestination by remember { mutableStateOf<SettingsSearchEntry?>(null) }
+    var searchSelectionNonce by remember { mutableIntStateOf(0) }
+    fun expandOnSearch(group: SettingsGroup, row: Int): Int =
+        if (searchDestination?.let { it.group == group && it.row == row } == true) searchSelectionNonce else 0
     val searchBtnFocus = remember { FocusRequester() }
     DialogFocusReturnEffect(isOpen = showSearchDialog, isTv = isTv, openerFocus = searchBtnFocus)
 
@@ -454,8 +478,9 @@ fun SettingsScreen(
                 onConfirmTraktAuth = onConfirmTraktAuth,
                 onDisconnectTrakt = onDisconnectTrakt,
                 initialSection = initialTab,
+                singleSection = true,
                 onSectionChanged = { serversActiveTab = it },
-                listState = screenMemory?.serversListState ?: rememberLazyListState()
+                listState = rememberLazyListState()
             )
         }
         return
@@ -463,67 +488,82 @@ fun SettingsScreen(
 
     val groupLabel: @Composable (SettingsGroup) -> String = { grp ->
         when (grp) {
+            SettingsGroup.ACCOUNT -> qString(R.string.settings_group_account)
+            SettingsGroup.PROFILE -> qString(R.string.settings_group_profile)
             SettingsGroup.ADDONS -> qString(R.string.settings_addons_catalogs_group)
-            SettingsGroup.APPEARANCE -> qString(R.string.settings_home_appearance_group)
+            SettingsGroup.APPEARANCE -> qString(R.string.settings_group_appearance)
+            SettingsGroup.LAYOUT -> qString(R.string.settings_group_layout)
             SettingsGroup.PLAYBACK -> qString(R.string.group_playback)
-            SettingsGroup.SUBTITLES -> qString(R.string.settings_subtitles_group)
-            SettingsGroup.PROFILES -> qString(R.string.settings_profiles_group)
-            SettingsGroup.ACCOUNTS_SYNC -> qString(R.string.settings_account_sync_group)
-            SettingsGroup.SYSTEM -> qString(R.string.group_system)
+            SettingsGroup.INTEGRATIONS -> qString(R.string.settings_group_integrations)
+            SettingsGroup.ADVANCED -> qString(R.string.settings_group_advanced)
+            SettingsGroup.ABOUT -> qString(R.string.settings_group_about)
         }
     }
 
     val isTvDevice = isTvHardware(LocalContext.current)
     val showsSidebar = LocalQuernLayout.current != QuernLayoutClass.COMPACT
     val searchIndex = buildList {
-        add(
-            SettingsSearchEntry(
-                qString(R.string.group_addons),
-                if (isTvDevice) "addon url qr health catalog manifest stremio اضافات" else "addon url health catalog manifest stremio اضافات",
-                SettingsGroup.ADDONS
-            )
-        )
-        add(SettingsSearchEntry(qString(R.string.appearance_theme_title), "theme المظهر سمة", SettingsGroup.APPEARANCE))
-        if (showsSidebar) {
-            add(SettingsSearchEntry(qString(R.string.appearance_sidebar_title), "sidebar rail navigation auto-hide الشريط الجانبي إخفاء", SettingsGroup.APPEARANCE))
+        fun entry(title: String, keywords: String, group: SettingsGroup, row: Int? = null,
+                  subPage: SettingsSubPage = SettingsSubPage.NONE) {
+            add(SettingsSearchEntry(title, keywords, group, subPage, row))
         }
-        add(SettingsSearchEntry(qString(R.string.appearance_accent_title), "accent color swatch highlight لون التمييز", SettingsGroup.APPEARANCE))
-        add(SettingsSearchEntry(qString(R.string.appearance_font_title), "font text scale size خط حجم النص", SettingsGroup.APPEARANCE))
-        add(SettingsSearchEntry(qString(R.string.appearance_screen_size_title), "interface screen size scale 75 80 85 90 95 100 حجم الواجهة", SettingsGroup.APPEARANCE))
-        add(SettingsSearchEntry(qString(R.string.appearance_lang_title), "language arabic english rtl اللغة عربي", SettingsGroup.APPEARANCE))
-        add(SettingsSearchEntry(qString(R.string.appearance_icon_title), "icon banner launcher ايقونة", SettingsGroup.APPEARANCE))
-        add(SettingsSearchEntry(qString(R.string.group_home), "hero poster card size shape corner radius labels unreleased continue watching الرئيسية بطاقات شكل حواف", SettingsGroup.APPEARANCE))
-        add(SettingsSearchEntry(qString(R.string.home_row_order_title), "home row order sort rows reorder mix addons tmdb ترتيب صفوف الرئيسية فرز", SettingsGroup.ADDONS, SettingsSubPage.HOME_ROW_ORDER))
-        add(SettingsSearchEntry(qString(R.string.home_cw_title), "continue watching sort resume history متابعة المشاهدة", SettingsGroup.APPEARANCE))
-        add(SettingsSearchEntry(qString(R.string.home_interface_mode), "interface mode display layout tv phone auto وضع الواجهة عرض", SettingsGroup.APPEARANCE))
-        add(SettingsSearchEntry(qString(R.string.group_playback), "player exoplayer mpv external audio volume boost loudness speed aspect buffer skip intro outro autoplay next countdown التشغيل ترجمة صوت رفع الصوت تلقائي تخطي النهاية", SettingsGroup.PLAYBACK))
-        add(SettingsSearchEntry(qString(R.string.settings_subtitles_group), "subtitles caption language size color background offset ترجمة توقيت خلفية", SettingsGroup.SUBTITLES))
-        add(SettingsSearchEntry(qString(R.string.settings_seek_step), "seek skip step seconds تقديم ترجيع ثواني", SettingsGroup.PLAYBACK))
-        add(SettingsSearchEntry(qString(R.string.profile_choose_background), "active profile wallpaper background خلفية صورة", SettingsGroup.APPEARANCE))
-        add(SettingsSearchEntry(qString(R.string.settings_clear_profile_history), "clear watch history سجل المشاهدة مسح", SettingsGroup.PROFILES))
-        add(SettingsSearchEntry(qString(R.string.settings_show_rating_badges), "rating badges تقييم شارات", SettingsGroup.APPEARANCE))
-        add(SettingsSearchEntry(qString(R.string.playback_match_frame_rate), "frame rate refresh fps معدل الإطارات تحديث الشاشة", SettingsGroup.PLAYBACK))
-        add(SettingsSearchEntry(qString(R.string.playback_buffer_title), "buffer network ram cache 4k remux تخزين مؤقت", SettingsGroup.PLAYBACK))
-        add(SettingsSearchEntry(qString(R.string.services_debrid_title), "debrid torbox real-debrid alldebrid premiumize ديبريد", SettingsGroup.ACCOUNTS_SYNC, SettingsSubPage.INTEGRATIONS))
-        add(SettingsSearchEntry(qString(R.string.services_media_servers_title), "jellyfin emby plex webdav server خوادم", SettingsGroup.ACCOUNTS_SYNC, SettingsSubPage.MEDIA_SERVERS))
-        add(SettingsSearchEntry(qString(R.string.accounts_tracking_title), "tmdb trakt metadata tracking تتبع", SettingsGroup.ACCOUNTS_SYNC, SettingsSubPage.TRACKING))
-        add(SettingsSearchEntry(qString(R.string.accounts_cloud_title), "cloud sync account sign in login email password stremio backup مزامنة حساب تسجيل الدخول ايميل", SettingsGroup.ACCOUNTS_SYNC, SettingsSubPage.ACCOUNT))
-        if (!isTvDevice) {
-            add(SettingsSearchEntry(qString(R.string.qa_link_tv_btn), "link tv qr scan nsd ربط تلفاز شاشة", SettingsGroup.ACCOUNTS_SYNC, SettingsSubPage.ACCOUNT))
-        }
-        add(SettingsSearchEntry(qString(R.string.settings_export_import_title), "export import backup code json تصدير استيراد نسخ احتياطي", SettingsGroup.ACCOUNTS_SYNC, SettingsSubPage.ACCOUNT))
-        add(SettingsSearchEntry(qString(R.string.accounts_profiles_title), "profile pin lock user بروفايل ملفات", SettingsGroup.PROFILES, SettingsSubPage.PROFILES))
-        add(SettingsSearchEntry(qString(R.string.update_section_title), "update channel beta stable whats new changelog version تحديثات قناة تجريبي ما الجديد", SettingsGroup.SYSTEM))
-        add(SettingsSearchEntry(qString(R.string.settings_presets_title), "preset tv phone low end quick bundle إعدادات جاهزة", SettingsGroup.SYSTEM))
-        add(SettingsSearchEntry(qString(R.string.system_storage_title), "cache storage clear تخزين كاش", SettingsGroup.SYSTEM))
-        add(
-            SettingsSearchEntry(
-                qString(R.string.system_diagnostics_title),
-                if (isTvDevice) "diagnostics device ffmpeg media3 companion تشخيص" else "diagnostics device ffmpeg media3 تشخيص",
-                SettingsGroup.SYSTEM
-            )
-        )
-        add(SettingsSearchEntry(qString(R.string.system_about_title), "about version licenses shadow studio حول التراخيص", SettingsGroup.SYSTEM))
+
+        entry(qString(R.string.qa_title),
+            if (isTvDevice) "sign in QR sync now sign out delete account حساب تسجيل الدخول مزامنة حذف"
+            else "sign in email password sync now sign out delete account حساب تسجيل الدخول بريد مزامنة حذف",
+            SettingsGroup.ACCOUNT, 1)
+        if (!isTvDevice) entry(qString(R.string.qa_link_tv_btn), "link scan qr ربط تلفاز", SettingsGroup.ACCOUNT, 1)
+        entry(qString(R.string.settings_export_import_title), "export import portable QUERN1 backup تصدير استيراد نسخ احتياطي", SettingsGroup.ACCOUNT, 2)
+        entry(qString(R.string.account_import_json_backup_btn), "json restore backup استيراد استعادة", SettingsGroup.ACCOUNT, 2)
+
+        entry(qString(R.string.settings_group_profile), "profiles manage create edit rename delete avatar picture color PIN lock ملف بروفايل إنشاء تعديل حذف صورة لون قفل", SettingsGroup.PROFILE, 1)
+        entry(qString(R.string.settings_clear_profile_history), "clear watch history سجل المشاهدة مسح", SettingsGroup.PROFILE, 2)
+        entry(qString(R.string.settings_addons_catalogs_group), "install url order enable disable إضافات تثبيت ترتيب تفعيل", SettingsGroup.ADDONS, 0)
+        entry(qString(R.string.addons_refresh_btn), "refresh update تحديث", SettingsGroup.ADDONS, 0)
+        entry(qString(R.string.addons_check_all), "health check فحص صحة", SettingsGroup.ADDONS, 0)
+        entry(qString(R.string.addons_catalogs_label), "catalog visibility show hide كتالوغ إظهار إخفاء", SettingsGroup.ADDONS, if (isTv) 0 else 1)
+        entry(qString(R.string.services_media_servers_title), "personal media server خادم خوادم", SettingsGroup.ADDONS, subPage = SettingsSubPage.MEDIA_SERVERS)
+
+        entry(qString(R.string.appearance_theme_title), "theme المظهر سمة", SettingsGroup.APPEARANCE, 1)
+        entry(qString(R.string.appearance_accent_title), "accent color swatch لون التمييز", SettingsGroup.APPEARANCE, 2)
+        entry(qString(R.string.appearance_font_title), "font text scale size خط حجم النص", SettingsGroup.APPEARANCE, 3)
+        entry(qString(R.string.appearance_screen_size_title), "interface screen size scale 75 80 85 90 95 100 حجم الواجهة", SettingsGroup.APPEARANCE, 4)
+        entry(qString(R.string.appearance_lang_title), "language arabic english rtl اللغة عربي", SettingsGroup.APPEARANCE, 5)
+        entry(qString(R.string.appearance_icon_title), "icon banner launcher أيقونة بانر", SettingsGroup.APPEARANCE, 6)
+        entry(qString(R.string.profile_choose_background), "wallpaper profile background خلفية", SettingsGroup.APPEARANCE, 7)
+
+        entry(qString(R.string.home_hero_label), "hero spotlight بانر", SettingsGroup.LAYOUT, 1)
+        entry(qString(R.string.home_poster_labels_label), "poster titles labels عناوين ملصقات", SettingsGroup.LAYOUT, 1)
+        entry(qString(R.string.home_hide_unreleased_label), "hide unreleased إخفاء غير المعروض", SettingsGroup.LAYOUT, 1)
+        entry(qString(R.string.settings_show_rating_badges), "ratings badges تقييم شارات", SettingsGroup.LAYOUT, 1)
+        entry(qString(R.string.home_card_style_title), "poster card size shape corner radius بطاقات حجم شكل حواف", SettingsGroup.LAYOUT, 2)
+        entry(qString(R.string.home_cw_title), "continue watching sort resume history متابعة المشاهدة", SettingsGroup.LAYOUT, 3)
+        entry(qString(R.string.home_interface_mode), "interface mode display layout tv phone auto وضع الواجهة عرض", SettingsGroup.LAYOUT, 4)
+        entry(qString(R.string.home_row_order_title), "home row order sort reorder ترتيب صفوف الرئيسية", SettingsGroup.LAYOUT, subPage = SettingsSubPage.HOME_ROW_ORDER)
+        if (showsSidebar) entry(qString(R.string.appearance_sidebar_title), "sidebar rail navigation auto-hide الشريط الجانبي إخفاء", SettingsGroup.LAYOUT, 6)
+
+        entry(qString(R.string.playback_match_frame_rate), "frame rate fps معدل الإطارات", SettingsGroup.PLAYBACK, 1)
+        entry(qString(R.string.playback_engine_title), "player engine external app مشغّل خارجي محرّك", SettingsGroup.PLAYBACK, 2)
+        entry(qString(R.string.playback_defaults_title), "speed aspect ratio default سرعة نسبة العرض", SettingsGroup.PLAYBACK, 3)
+        entry(qString(R.string.settings_seek_step), "seek skip step seconds تقديم ترجيع ثواني", SettingsGroup.PLAYBACK, 3)
+        entry(qString(R.string.playback_audio_lang_title), "audio language volume boost صوت لغة رفع الصوت", SettingsGroup.PLAYBACK, 4)
+        entry(qString(R.string.settings_subtitles_group), "subtitles caption language size color background timing offset ترجمة لون توقيت خلفية", SettingsGroup.PLAYBACK, 5)
+        entry(qString(R.string.playback_automation_title), "auto-play next countdown skip intro outro تشغيل تلقائي تخطي النهاية", SettingsGroup.PLAYBACK, 6)
+        entry(qString(R.string.playback_sub_lang_title), "caption language لغة الترجمة", SettingsGroup.PLAYBACK, 5)
+        entry(qString(R.string.playback_sub_style_title), "preview subtitle appearance معاينة مظهر الترجمة", SettingsGroup.PLAYBACK, 5)
+        entry(qString(R.string.playback_buffer_title), "buffer network ram cache 4k تخزين مؤقت", SettingsGroup.PLAYBACK, 7)
+
+        entry(qString(R.string.services_debrid_title), "debrid services خدمات ديبريد", SettingsGroup.INTEGRATIONS, subPage = SettingsSubPage.INTEGRATIONS)
+        entry(qString(R.string.accounts_tracking_title), "metadata tracking بيانات وصفية تتبع", SettingsGroup.INTEGRATIONS, subPage = SettingsSubPage.TRACKING)
+        entry(qString(R.string.account_sync_stremio_btn), "external account sync مزامنة خارجية", SettingsGroup.INTEGRATIONS, 1)
+        if (isTvDevice) entry(qString(R.string.settings_group_companion), "phone companion qr مرافق هاتف", SettingsGroup.INTEGRATIONS, 2)
+
+        entry(qString(R.string.settings_presets_title), "performance preset low end أداء أجهزة ضعيفة", SettingsGroup.ADVANCED, 1)
+        entry(qString(R.string.system_storage_title), "cache storage clear تخزين كاش", SettingsGroup.ADVANCED, 2)
+        entry(qString(R.string.system_diagnostics_title), "diagnostics device تشخيص", SettingsGroup.ADVANCED, 3)
+        if (BuildConfig.DEBUG) entry(qString(R.string.system_debug_title), "debug developer مطور تصحيح", SettingsGroup.ADVANCED, 4)
+        entry(qString(R.string.system_about_title), "version licenses حول الإصدار التراخيص", SettingsGroup.ABOUT, 1)
+        entry(qString(R.string.update_section_title), "check updates release channel beta stable whats new changelog تحديثات قناة تجريبي ما الجديد", SettingsGroup.ABOUT, 2)
     }
 
     val resetToast = qString(R.string.settings_reset_done)
@@ -534,23 +574,24 @@ fun SettingsScreen(
                 Column(modifier = Modifier.fillMaxSize()) {
                     SettingsSectionHeaderBar(
                         title = qString(R.string.settings_addons_catalogs_group),
-                        subtitle = qString(if (isTvDevice) R.string.group_addons_desc else R.string.group_addons_desc_phone),
+                        subtitle = qString(R.string.group_addons_desc_phone),
                         isModified = isGroupModified(SettingsGroup.ADDONS, settings, isTvDevice, showsSidebar),
                         onResetSection = {
-                            onUpdateSettings { it.copy(hiddenCatalogKeys = emptySet(), homeRowOrder = emptyList()) }
+                            onUpdateSettings { it.copy(hiddenCatalogKeys = emptySet()) }
                             onRefreshHome()
                             onShowToast(resetToast)
                         }
                     )
                     Spacer(Modifier.height(12.dp))
-                    SelectablePillOption(qString(R.string.home_row_order_title), false, Modifier.settingsPaneEntry()) {
-                        setActiveSubPage(SettingsSubPage.HOME_ROW_ORDER)
-                    }
+                    SelectablePillOption(
+                        qString(R.string.services_media_servers_title), false, Modifier.settingsPaneEntry()
+                    ) { setActiveSubPage(SettingsSubPage.MEDIA_SERVERS) }
                     Spacer(Modifier.height(10.dp))
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         AddonsScreen(
                             addons = addons,
                             addonsQrUrl = addonsQrUrl,
+                            showPhoneCompanion = false,
                             isTv = isTv,
                             companionSession = companionSession,
                             onRefreshCompanionSession = onRefreshCompanionSession,
@@ -576,37 +617,36 @@ fun SettingsScreen(
                 }
             }
 
-            targetGroup == SettingsGroup.APPEARANCE && targetSubPage == SettingsSubPage.NONE -> {
+            (targetGroup == SettingsGroup.APPEARANCE || targetGroup == SettingsGroup.LAYOUT) &&
+                targetSubPage == SettingsSubPage.NONE -> {
                 AppearanceSectionPane(
-                    settings = settings,
-                    isModified = isGroupModified(SettingsGroup.APPEARANCE, settings, isTvDevice, showsSidebar),
-                    listState = screenMemory?.settingsListState(SettingsGroup.APPEARANCE) ?: rememberLazyListState(),
+                    group = targetGroup, settings = settings,
+                    isModified = isGroupModified(targetGroup, settings, isTvDevice, showsSidebar),
+                    listState = screenMemory?.settingsListState(targetGroup) ?: rememberLazyListState(),
                     screenMemory = screenMemory,
+                    expandRequest = expandOnSearch(SettingsGroup.LAYOUT, 4),
                     onUpdateSettings = onUpdateSettings,
+                    onOpenRowOrder = { setActiveSubPage(SettingsSubPage.HOME_ROW_ORDER) },
                     onResetSection = {
                         val d = AppSettings()
-                        onUpdateSettings {
-                            it.copy(
-                                theme = d.theme,
-                                sidebarAutoHide = if (showsSidebar) isTvDevice else it.sidebarAutoHide,
-                                accentColor = d.accentColor,
-                                fontChoice = d.fontChoice,
-                                fontScale = d.fontScale,
-                                screenScalePercent = d.screenScalePercent,
-                                language = d.language,
+                        onUpdateSettings { current ->
+                            if (targetGroup == SettingsGroup.APPEARANCE) current.copy(
+                                theme = d.theme, accentColor = d.accentColor,
+                                fontChoice = d.fontChoice, fontScale = d.fontScale,
+                                screenScalePercent = d.screenScalePercent, language = d.language,
                                 appIcon = d.appIcon,
-                                showHeroBanner = d.showHeroBanner,
-                                showPosterLabels = d.showPosterLabels,
-                                hideUnreleasedContent = d.hideUnreleasedContent,
-                                showContinueWatching = d.showContinueWatching,
-                                continueWatchingSort = d.continueWatchingSort,
-                                continueWatchingAction = d.continueWatchingAction,
-                                cardSize = d.cardSize,
-                                cardShape = d.cardShape,
-                                cardCorner = d.cardCorner,
-                                uiModeOverride = d.uiModeOverride,
-                                showRatingBadges = d.showRatingBadges
-
+                                profiles = current.profiles.map {
+                                    if (it.id == current.activeProfileId) it.copy(backgroundKey = null, backgroundUrl = null)
+                                    else it
+                                }
+                            ) else current.copy(
+                                sidebarAutoHide = if (showsSidebar) isTvDevice else current.sidebarAutoHide,
+                                showHeroBanner = d.showHeroBanner, showPosterLabels = d.showPosterLabels,
+                                showRatingBadges = d.showRatingBadges, hideUnreleasedContent = d.hideUnreleasedContent,
+                                showContinueWatching = d.showContinueWatching, continueWatchingSort = d.continueWatchingSort,
+                                continueWatchingAction = d.continueWatchingAction, cardSize = d.cardSize,
+                                cardShape = d.cardShape, cardCorner = d.cardCorner, uiModeOverride = d.uiModeOverride,
+                                homeRowOrder = emptyList()
                             )
                         }
                         onShowToast(resetToast)
@@ -638,11 +678,17 @@ fun SettingsScreen(
                     isModified = isGroupModified(SettingsGroup.PLAYBACK, settings, isTvDevice, showsSidebar),
                     listState = screenMemory?.settingsListState(SettingsGroup.PLAYBACK) ?: rememberLazyListState(),
                     screenMemory = screenMemory,
+                    expandRequest = expandOnSearch(SettingsGroup.PLAYBACK, 7),
                     onUpdateSettings = onUpdateSettings,
                     onResetSection = {
                         val d = AppSettings()
                         onUpdateSettings {
                             it.copy(
+                                subtitleLanguage = d.subtitleLanguage,
+                                subtitleSize = d.subtitleSize,
+                                subtitleColorHex = d.subtitleColorHex,
+                                subtitleBackgroundHex = d.subtitleBackgroundHex,
+                                defaultSubtitleOffsetMs = d.defaultSubtitleOffsetMs,
                                 playerEngine = d.playerEngine,
                                 matchFrameRate = isTvDevice,
                                 defaultPlaybackSpeed = d.defaultPlaybackSpeed,
@@ -663,15 +709,17 @@ fun SettingsScreen(
                 )
             }
 
-            targetGroup == SettingsGroup.SYSTEM && targetSubPage == SettingsSubPage.NONE -> {
+            (targetGroup == SettingsGroup.ABOUT || targetGroup == SettingsGroup.ADVANCED) && targetSubPage == SettingsSubPage.NONE -> {
                 SystemSectionPane(
+                    group = targetGroup,
                     settings = settings,
                     companionUrl = companionUrl,
                     addons = addons,
                     isTv = isTv,
-                    isModified = isGroupModified(SettingsGroup.SYSTEM, settings, isTvDevice, showsSidebar),
-                    listState = screenMemory?.settingsListState(SettingsGroup.SYSTEM) ?: rememberLazyListState(),
+                    isModified = isGroupModified(targetGroup, settings, isTvDevice, showsSidebar),
+                    listState = screenMemory?.settingsListState(targetGroup) ?:  rememberLazyListState(),
                     screenMemory = screenMemory,
+                    expandRequest = expandOnSearch(SettingsGroup.ADVANCED, 4),
                     updateState = updateState,
                     onCheckForUpdates = onCheckForUpdates,
                     onDownloadAndInstallUpdate = onDownloadAndInstallUpdate,
@@ -699,32 +747,14 @@ fun SettingsScreen(
                 )
             }
 
-            targetGroup == SettingsGroup.SUBTITLES && targetSubPage == SettingsSubPage.NONE -> {
-                SubtitleSectionPane(
-                    settings = settings,
-                    isModified = isGroupModified(SettingsGroup.SUBTITLES, settings, isTvDevice, showsSidebar),
-                    screenMemory = screenMemory,
-                    onUpdateSettings = onUpdateSettings,
-                    onResetSection = {
-                        val d = AppSettings()
-                        onUpdateSettings {
-                            it.copy(
-                                subtitleLanguage = d.subtitleLanguage,
-                                subtitleSize = d.subtitleSize,
-                                subtitleColorHex = d.subtitleColorHex,
-                                subtitleBackgroundHex = d.subtitleBackgroundHex,
-                                defaultSubtitleOffsetMs = d.defaultSubtitleOffsetMs
-                            )
-                        }
-                        onShowToast(resetToast)
-                    }
-                )
-            }
-
             else -> {
                 SettingsSubPageContent(
                     subPage = if (targetSubPage != SettingsSubPage.NONE) targetSubPage
-                        else if (targetGroup == SettingsGroup.PROFILES) SettingsSubPage.PROFILES else SettingsSubPage.ACCOUNT,
+                        else when (targetGroup) {
+                            SettingsGroup.PROFILE -> SettingsSubPage.PROFILES
+                            SettingsGroup.INTEGRATIONS -> SettingsSubPage.INTEGRATION_HUB
+                            else -> SettingsSubPage.ACCOUNT
+                        },
                     embedded = targetSubPage == SettingsSubPage.NONE,
                     onClearProfileHistory = onClearProfileHistory,
                     onOpenService = setActiveSubPage,
@@ -738,6 +768,13 @@ fun SettingsScreen(
                     onBack = closeSubPage,
                     onUpdateSettings = onUpdateSettings,
                     onSyncStremio = onSyncStremio,
+                    onExportPortableCode = onExportPortableCode,
+                    onImportPortableCode = onImportPortableCode,
+                    addonsQrUrl = addonsQrUrl,
+                    companionSession = companionSession,
+                    onRefreshCompanionSession = onRefreshCompanionSession,
+                    onBindCompanionServer = onBindCompanionServer,
+                    onUnbindCompanionServer = onUnbindCompanionServer,
                     onImportJsonBackup = onImportJsonBackup,
                     onExportSettingsCode = onExportSettingsCode,
                     onImportSettingsCode = onImportSettingsCode
@@ -993,9 +1030,13 @@ fun SettingsScreen(
             onDismiss = { showSearchDialog = false },
             onSelect = { entry ->
                 compactGroupOpen = true
+                searchDestination = entry
+                searchSelectionNonce += 1
                 setSelectedGroup(entry.group)
                 setActiveSubPage(entry.subPage)
+                entry.row?.let { screenMemory?.settingsListState(entry.group)?.requestScrollToItem(it) }
                 screenMemory?.settingsSubPageReturnTarget = null
+                screenMemory?.settingsRestoreFocusToContent = false
                 showSearchDialog = false
             }
         )
@@ -1153,16 +1194,20 @@ private fun LazyListScope.rememberedSettingsItem(
 @OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 private fun AppearanceSectionPane(
+    group: SettingsGroup,
     settings: AppSettings,
     isModified: Boolean,
     listState: LazyListState = rememberLazyListState(),
     screenMemory: ScreenMemory? = null,
+    expandRequest: Int = 0,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
+    onOpenRowOrder: () -> Unit,
     onResetSection: () -> Unit
 ) {
     val palette = LocalQuernPalette.current
     val s = LocalQuernStrings.current
     val isAr = settings.effectiveLanguage == AppLanguage.ARABIC
+    val appearance = group == SettingsGroup.APPEARANCE
     val showsSidebar = LocalQuernLayout.current != QuernLayoutClass.COMPACT
 
     LazyColumn(
@@ -1171,69 +1216,118 @@ private fun AppearanceSectionPane(
         contentPadding = PaddingValues(bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "header", 0) {
+        rememberedSettingsItem(screenMemory, group, "header", 0) {
             SettingsSectionHeaderBar(
-                title = qString(R.string.settings_home_appearance_group),
-                subtitle = qString(R.string.group_appearance_desc),
+                title = qString(if (appearance) R.string.settings_group_appearance else R.string.settings_group_layout),
+                subtitle = qString(if (appearance) R.string.settings_group_appearance_desc else R.string.settings_group_layout_desc),
                 isModified = isModified,
                 onResetSection = onResetSection
             )
         }
 
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "theme_amoled", 1) {
-            SettingSectionCard(title = qString(R.string.appearance_theme_title)) {
-                SettingsPicker(qString(R.string.appearance_choose_theme), Modifier.settingsPaneEntry()) {
+        if (appearance) {
+            rememberedSettingsItem(screenMemory, group, "theme_amoled", 1) {
+                SettingSectionCard(title = qString(R.string.appearance_theme_title)) {
+                    SettingsPicker(qString(R.string.appearance_choose_theme), Modifier.settingsPaneEntry()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            AppThemePreset.entries.forEach { preset ->
+                                val selected = settings.theme == preset
+                                var focused by remember { mutableStateOf(false) }
+                                Surface(
+                                    color = when {
+                                        focused -> preset.accentColor
+                                        selected -> preset.surfaceElevatedTint
+                                        else -> palette.surfaceElevated
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = if (focused) {
+                                        BorderStroke(2.dp, preset.focusRingColor)
+                                    } else null,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .tvClickable(
+                                            onFocusChangedState = { focused = it },
+                                            onClick = {
+                                                onUpdateSettings { it.copy(theme = preset) }
+                                            }
+                                        )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    Brush.linearGradient(
+                                                        listOf(preset.accentColor, preset.backgroundColor)
+                                                    )
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (selected) {
+                                                Icon(Icons.Default.Check, null, tint = preset.onAccentColor, modifier = Modifier.size(13.dp))
+                                            }
+                                        }
+                                        Text(
+                                            text = if (isAr) preset.displayNameAr else preset.displayNameEn,
+                                            color = if (focused) preset.onAccentColor else LumaTextPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Independent Accent Color Override
+            rememberedSettingsItem(screenMemory, group, "accent_color", 2) {
+                SettingSectionCard(title = qString(R.string.appearance_accent_title)) {
+                    HelpTextLine(qString(R.string.appearance_accent_help))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        AppThemePreset.entries.forEach { preset ->
-                            val selected = settings.theme == preset
+                        AccentColorChoice.entries.forEach { choice ->
+                            val selected = settings.accentColor == choice
                             var focused by remember { mutableStateOf(false) }
+                            val swatchColor = choice.colorHex?.let { Color(it) } ?: settings.theme.accentColor
                             Surface(
-                                color = when {
-                                    focused -> preset.accentColor
-                                    selected -> preset.surfaceElevatedTint
-                                    else -> palette.surfaceElevated
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                border = if (focused) {
-                                    BorderStroke(2.dp, preset.focusRingColor)
-                                } else null,
+                                color = if (focused) palette.accent else if (selected) palette.surfaceElevated else palette.surface,
+                                shape = RoundedCornerShape(999.dp),
+                                border = if (focused) BorderStroke(2.dp, palette.focusRing) else null,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(999.dp))
                                     .tvClickable(
                                         onFocusChangedState = { focused = it },
-                                        onClick = {
-                                            onUpdateSettings { it.copy(theme = preset) }
-                                        }
+                                        onClick = { onUpdateSettings { it.copy(accentColor = choice) } }
                                     )
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(22.dp)
+                                            .size(16.dp)
                                             .clip(CircleShape)
-                                            .background(
-                                                Brush.linearGradient(
-                                                    listOf(preset.accentColor, preset.backgroundColor)
-                                                )
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (selected) {
-                                            Icon(Icons.Default.Check, null, tint = preset.onAccentColor, modifier = Modifier.size(13.dp))
-                                        }
-                                    }
+                                            .background(swatchColor)
+                                    )
                                     Text(
-                                        text = if (isAr) preset.displayNameAr else preset.displayNameEn,
-                                        color = if (focused) preset.onAccentColor else LumaTextPrimary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                        text = if (isAr) choice.labelAr else choice.labelEn,
+                                        color = if (focused) palette.onAccent else LumaTextPrimary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium
                                     )
                                 }
                             }
@@ -1241,381 +1335,338 @@ private fun AppearanceSectionPane(
                     }
                 }
             }
-        }
 
-        // 2. Independent Accent Color Override
-        if (showsSidebar) {
-            rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "sidebar", 2) {
-                SettingSectionCard(title = qString(R.string.appearance_sidebar_title)) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SelectablePillOption(qString(R.string.appearance_sidebar_always), !settings.sidebarAutoHide) {
-                            onUpdateSettings { it.copy(sidebarAutoHide = false) }
-                        }
-                        SelectablePillOption(qString(R.string.appearance_sidebar_auto_hide), settings.sidebarAutoHide) {
-                            onUpdateSettings { it.copy(sidebarAutoHide = true) }
-                        }
-                    }
-                }
-            }
-        }
-
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "accent_color", if (showsSidebar) 3 else 2) {
-            SettingSectionCard(title = qString(R.string.appearance_accent_title)) {
-                HelpTextLine(qString(R.string.appearance_accent_help))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    AccentColorChoice.entries.forEach { choice ->
-                        val selected = settings.accentColor == choice
-                        var focused by remember { mutableStateOf(false) }
-                        val swatchColor = choice.colorHex?.let { Color(it) } ?: settings.theme.accentColor
-                        Surface(
-                            color = if (focused) palette.accent else if (selected) palette.surfaceElevated else palette.surface,
-                            shape = RoundedCornerShape(999.dp),
-                            border = if (focused) BorderStroke(2.dp, palette.focusRing) else null,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .tvClickable(
-                                    onFocusChangedState = { focused = it },
-                                    onClick = { onUpdateSettings { it.copy(accentColor = choice) } }
-                                )
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clip(CircleShape)
-                                        .background(swatchColor)
-                                )
-                                Text(
-                                    text = if (isAr) choice.labelAr else choice.labelEn,
-                                    color = if (focused) palette.onAccent else LumaTextPrimary,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 4. Font Family & Text Scale
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "font_and_scale", if (showsSidebar) 4 else 3) {
-            SettingSectionCard(title = qString(R.string.appearance_font_title)) {
-                HelpTextLine(qString(R.string.appearance_font_help))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AppFontChoice.entries.forEach { fc ->
-                        SelectablePillOption(
-                            label = if (isAr) fc.labelAr else fc.labelEn,
-                            selected = settings.fontChoice == fc,
-                            onClick = { onUpdateSettings { it.copy(fontChoice = fc) } }
-                        )
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FontScalePreset.entries.forEach { fs ->
-                        SelectablePillOption(
-                            label = if (isAr) fs.labelAr else fs.labelEn,
-                            selected = settings.fontScale == fs,
-                            onClick = { onUpdateSettings { it.copy(fontScale = fs) } }
-                        )
-                    }
-                }
-            }
-        }
-
-        // 4b. Interface Size (Full-screen LocalDensity scale, synced per device class)
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "screen_size", if (showsSidebar) 5 else 4) {
-            val steps = remember { listOf(75, 80, 85, 90, 95, 100) }
-            val stepRequesters = remember { steps.associateWith { FocusRequester() } }
-            val activeStep by rememberUpdatedState(
-                steps.minByOrNull { kotlin.math.abs(it - settings.screenScalePercent) } ?: 100
-            )
-            SettingSectionCard(title = qString(R.string.appearance_screen_size_title)) {
-                HelpTextLine(qString(R.string.appearance_screen_size_help))
-                FlowRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        // Entering this row lands on the currently selected step so scrolling past
-                        // vertically never changes it, while moving LEFT/RIGHT applies live immediately.
-                        .focusProperties { enter = { stepRequesters.getValue(activeStep) } }
-                        .focusGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    steps.forEach { pct ->
-                        SelectablePillOption(
-                            label = "$pct%",
-                            selected = settings.screenScalePercent == pct,
-                            modifier = Modifier.focusRequester(stepRequesters.getValue(pct)),
-                            onFocused = {
-                                if (settings.screenScalePercent != pct) {
-                                    onUpdateSettings { it.copy(screenScalePercent = pct) }
-                                }
-                            },
-                            onClick = {
-                                if (settings.screenScalePercent != pct) {
-                                    onUpdateSettings { it.copy(screenScalePercent = pct) }
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        // 5. Language (System Default + Manual, RTL-safe)
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "language", if (showsSidebar) 6 else 5) {
-            SettingSectionCard(title = qString(R.string.appearance_lang_title)) {
-                HelpTextLine(qString(R.string.appearance_lang_help))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AppLanguage.entries.forEach { lang ->
-                        SelectablePillOption(
-                            label = lang.displayName,
-                            selected = settings.language == lang,
-                            onClick = { onUpdateSettings { it.copy(language = lang) } }
-                        )
-                    }
-                }
-            }
-        }
-
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "app_icon", if (showsSidebar) 7 else 6) {
-            SettingSectionCard(title = qString(R.string.appearance_icon_title)) {
-                HelpTextLine(qString(R.string.appearance_icon_help))
-                SettingsPicker(qString(R.string.appearance_icon_title)) {
-                    AppIconGrid(settings.appIcon, isAr) { chosen ->
-                        onUpdateSettings { it.copy(appIcon = chosen) }
-                    }
-                }
-            }
-        }
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "active_background", if (showsSidebar) 8 else 7) {
-            ActiveProfileBackgroundCard(settings, onUpdateSettings)
-        }
-
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "home_visibility", if (showsSidebar) 9 else 8) {
-            SettingSectionCard(title = qString(R.string.home_visibility_title)) {
-                SettingToggleRow(qString(R.string.settings_show_rating_badges), settings.showRatingBadges) { value ->
-                    onUpdateSettings { it.copy(showRatingBadges = value) }
-                }
-                SettingToggleRow(
-                    label = qString(R.string.home_hero_label),
-                    checked = settings.showHeroBanner,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(showHeroBanner = v) } }
-                )
-                HelpTextLine(qString(R.string.home_hero_help))
-
-                SettingToggleRow(
-                    label = qString(R.string.home_poster_labels_label),
-                    checked = settings.showPosterLabels,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(showPosterLabels = v) } }
-                )
-                HelpTextLine(qString(R.string.home_poster_labels_help))
-
-                SettingToggleRow(
-                    label = qString(R.string.home_hide_unreleased_label),
-                    checked = settings.hideUnreleasedContent,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(hideUnreleasedContent = v) } }
-                )
-                HelpTextLine(qString(R.string.home_hide_unreleased_help))
-            }
-        }
-
-        // 2. Home row order (mix rows across addons, TMDB, and media servers)
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "poster_style", if (showsSidebar) 10 else 9) {
-            SettingSectionCard(title = qString(R.string.home_card_style_title)) {
-                Text(s.posterSizeLabel, color = LumaTextSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CardSizePreset.entries.forEach { preset ->
-                        SelectablePillOption(
-                            label = if (isAr) preset.labelAr else preset.labelEn,
-                            selected = settings.cardSize == preset,
-                            onClick = { onUpdateSettings { it.copy(cardSize = preset) } }
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-                Text(s.posterShapeLabel, color = LumaTextSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CardShapePreset.entries.forEach { shape ->
-                        SelectablePillOption(
-                            label = if (isAr) shape.labelAr else shape.labelEn,
-                            selected = settings.cardShape == shape,
-                            onClick = { onUpdateSettings { it.copy(cardShape = shape) } }
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-                Text(s.posterCornerLabel, color = LumaTextSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CardCornerPreset.entries.forEach { corner ->
-                        SelectablePillOption(
-                            label = if (isAr) corner.labelAr else corner.labelEn,
-                            selected = settings.cardCorner == corner,
-                            onClick = { onUpdateSettings { it.copy(cardCorner = corner) } }
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-                val previewWidth = when (settings.cardSize) {
-                    CardSizePreset.COMPACT -> 76.dp
-                    CardSizePreset.STANDARD -> 92.dp
-                    CardSizePreset.LARGE -> 110.dp
-                    CardSizePreset.XLARGE -> 126.dp
-                }
-                val previewShape = RoundedCornerShape(settings.cardCorner.radiusDp.dp)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(palette.background)
-                        .border(1.dp, palette.border, RoundedCornerShape(14.dp))
-                        .padding(12.dp)
-                ) {
-                    Column(horizontalAlignment = Alignment.Start) {
-                        Box(
-                            modifier = Modifier
-                                .width(previewWidth)
-                                .aspectRatio(settings.cardShape.aspectRatio)
-                                .clip(previewShape)
-                                .background(Brush.linearGradient(listOf(palette.accent, palette.surfaceElevated)))
-                                .border(1.5.dp, palette.focusRing, previewShape),
-                            contentAlignment = Alignment.BottomStart
-                        ) {
-                            Text(
-                                text = "4K HDR",
-                                color = palette.onAccent,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Black,
-                                modifier = Modifier
-                                    .padding(6.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(palette.accent)
-                                    .padding(horizontal = 5.dp, vertical = 2.dp)
-                            )
-                        }
-                        if (settings.showPosterLabels) {
-                            Spacer(Modifier.height(4.dp))
-                            Text("Sample Title", color = LumaTextPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                            Text("2026", color = LumaTextSecondary, fontSize = 8.5.sp)
-                        }
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = if (isAr) settings.cardSize.labelAr else settings.cardSize.labelEn,
-                            color = LumaTextPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "${if (isAr) settings.cardShape.labelAr else settings.cardShape.labelEn} • ${if (isAr) settings.cardCorner.labelAr else settings.cardCorner.labelEn}",
-                            color = LumaTextSecondary,
-                            fontSize = 11.5.sp
-                        )
-                    }
-                }
-            }
-        }
-
-        // 4. Continue Watching (Show/Hide, Sort, Action on Select)
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "continue_watching", if (showsSidebar) 11 else 10) {
-            SettingSectionCard(title = qString(R.string.home_cw_title)) {
-                SettingToggleRow(
-                    label = qString(R.string.home_cw_show),
-                    checked = settings.showContinueWatching,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(showContinueWatching = v) } }
-                )
-
-                if (settings.showContinueWatching) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(qString(R.string.home_cw_sort), color = LumaTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(6.dp))
+            // 4. Font Family & Text Scale
+            rememberedSettingsItem(screenMemory, group, "font_and_scale", 3) {
+                SettingSectionCard(title = qString(R.string.appearance_font_title)) {
+                    HelpTextLine(qString(R.string.appearance_font_help))
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        ContinueWatchingSort.entries.forEach { sort ->
+                        AppFontChoice.entries.forEach { fc ->
                             SelectablePillOption(
-                                label = if (isAr) sort.labelAr else sort.labelEn,
-                                selected = settings.continueWatchingSort == sort,
-                                onClick = { onUpdateSettings { it.copy(continueWatchingSort = sort) } }
+                                label = if (isAr) fc.labelAr else fc.labelEn,
+                                selected = settings.fontChoice == fc,
+                                onClick = { onUpdateSettings { it.copy(fontChoice = fc) } }
                             )
                         }
                     }
-
                     Spacer(Modifier.height(12.dp))
-                    Text(qString(R.string.home_cw_action), color = LumaTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(6.dp))
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        ContinueWatchingAction.entries.forEach { act ->
+                        FontScalePreset.entries.forEach { fs ->
                             SelectablePillOption(
-                                label = if (isAr) act.labelAr else act.labelEn,
-                                selected = settings.continueWatchingAction == act,
-                                onClick = { onUpdateSettings { it.copy(continueWatchingAction = act) } }
+                                label = if (isAr) fs.labelAr else fs.labelEn,
+                                selected = settings.fontScale == fs,
+                                onClick = { onUpdateSettings { it.copy(fontScale = fs) } }
                             )
                         }
                     }
                 }
             }
-        }
 
-        // 5. Collapsed Advanced Options (Interface Mode Override)
-        rememberedSettingsItem(screenMemory, SettingsGroup.APPEARANCE, "home_advanced", if (showsSidebar) 12 else 11) {
-            CollapsibleAdvancedCard {
-                Text(
-                    text = qString(R.string.home_interface_mode),
-                    color = LumaTextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
+            // 4b. Interface Size (Full-screen LocalDensity scale, synced per device class)
+            rememberedSettingsItem(screenMemory, group, "screen_size", 4) {
+                val steps = remember { listOf(75, 80, 85, 90, 95, 100) }
+                val stepRequesters = remember { steps.associateWith { FocusRequester() } }
+                val activeStep by rememberUpdatedState(
+                    steps.minByOrNull { kotlin.math.abs(it - settings.screenScalePercent) } ?: 100
                 )
-                Spacer(Modifier.height(8.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    UiModeOverride.entries.forEach { mode ->
-                        SelectablePillOption(
-                            label = if (isAr) mode.labelAr else mode.label,
-                            selected = settings.uiModeOverride == mode,
-                            onClick = { onUpdateSettings { it.copy(uiModeOverride = mode) } }
-                        )
+                SettingSectionCard(title = qString(R.string.appearance_screen_size_title)) {
+                    HelpTextLine(qString(R.string.appearance_screen_size_help))
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            // Entering this row lands on the currently selected step so scrolling past
+                            // vertically never changes it, while moving LEFT/RIGHT applies live immediately.
+                            .focusProperties { enter = { stepRequesters.getValue(activeStep) } }
+                            .focusGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        steps.forEach { pct ->
+                            SelectablePillOption(
+                                label = "$pct%",
+                                selected = settings.screenScalePercent == pct,
+                                modifier = Modifier.focusRequester(stepRequesters.getValue(pct)),
+                                onFocused = {
+                                    if (settings.screenScalePercent != pct) {
+                                        onUpdateSettings { it.copy(screenScalePercent = pct) }
+                                    }
+                                },
+                                onClick = {
+                                    if (settings.screenScalePercent != pct) {
+                                        onUpdateSettings { it.copy(screenScalePercent = pct) }
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 5. Language (System Default + Manual, RTL-safe)
+            rememberedSettingsItem(screenMemory, group, "language", 5) {
+                SettingSectionCard(title = qString(R.string.appearance_lang_title)) {
+                    HelpTextLine(qString(R.string.appearance_lang_help))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AppLanguage.entries.forEach { lang ->
+                            SelectablePillOption(
+                                label = lang.displayName,
+                                selected = settings.language == lang,
+                                onClick = { onUpdateSettings { it.copy(language = lang) } }
+                            )
+                        }
+                    }
+                }
+            }
+
+            rememberedSettingsItem(screenMemory, group, "app_icon", 6) {
+                SettingSectionCard(title = qString(R.string.appearance_icon_title)) {
+                    HelpTextLine(qString(R.string.appearance_icon_help))
+                    SettingsPicker(qString(R.string.appearance_icon_title)) {
+                        AppIconGrid(settings.appIcon, isAr) { chosen ->
+                            onUpdateSettings { it.copy(appIcon = chosen) }
+                        }
+                    }
+                }
+            }
+            rememberedSettingsItem(screenMemory, group, "active_background", 7) {
+                ActiveProfileBackgroundCard(settings, onUpdateSettings)
+            }
+        } else {
+            rememberedSettingsItem(screenMemory, group, "home_visibility", 1) {
+                SettingSectionCard(title = qString(R.string.home_visibility_title)) {
+                    SettingToggleRow(qString(R.string.settings_show_rating_badges), settings.showRatingBadges) { value ->
+                        onUpdateSettings { it.copy(showRatingBadges = value) }
+                    }
+                    SettingToggleRow(
+                        label = qString(R.string.home_hero_label),
+                        checked = settings.showHeroBanner, modifier = Modifier.settingsPaneEntry(),
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(showHeroBanner = v) } }
+                    )
+                    HelpTextLine(qString(R.string.home_hero_help))
+
+                    SettingToggleRow(
+                        label = qString(R.string.home_poster_labels_label),
+                        checked = settings.showPosterLabels,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(showPosterLabels = v) } }
+                    )
+                    HelpTextLine(qString(R.string.home_poster_labels_help))
+
+                    SettingToggleRow(
+                        label = qString(R.string.home_hide_unreleased_label),
+                        checked = settings.hideUnreleasedContent,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(hideUnreleasedContent = v) } }
+                    )
+                    HelpTextLine(qString(R.string.home_hide_unreleased_help))
+                }
+            }
+
+            // 2. Home row order (mix rows across addons, TMDB, and media servers)
+            rememberedSettingsItem(screenMemory, group, "poster_style", 2) {
+                SettingSectionCard(title = qString(R.string.home_card_style_title)) {
+                    Text(s.posterSizeLabel, color = LumaTextSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CardSizePreset.entries.forEach { preset ->
+                            SelectablePillOption(
+                                label = if (isAr) preset.labelAr else preset.labelEn,
+                                selected = settings.cardSize == preset,
+                                onClick = { onUpdateSettings { it.copy(cardSize = preset) } }
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+                    Text(s.posterShapeLabel, color = LumaTextSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CardShapePreset.entries.forEach { shape ->
+                            SelectablePillOption(
+                                label = if (isAr) shape.labelAr else shape.labelEn,
+                                selected = settings.cardShape == shape,
+                                onClick = { onUpdateSettings { it.copy(cardShape = shape) } }
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+                    Text(s.posterCornerLabel, color = LumaTextSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CardCornerPreset.entries.forEach { corner ->
+                            SelectablePillOption(
+                                label = if (isAr) corner.labelAr else corner.labelEn,
+                                selected = settings.cardCorner == corner,
+                                onClick = { onUpdateSettings { it.copy(cardCorner = corner) } }
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+                    val previewWidth = when (settings.cardSize) {
+                        CardSizePreset.COMPACT -> 76.dp
+                        CardSizePreset.STANDARD -> 92.dp
+                        CardSizePreset.LARGE -> 110.dp
+                        CardSizePreset.XLARGE -> 126.dp
+                    }
+                    val previewShape = RoundedCornerShape(settings.cardCorner.radiusDp.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.background)
+                            .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                            .padding(12.dp)
+                    ) {
+                        Column(horizontalAlignment = Alignment.Start) {
+                            Box(
+                                modifier = Modifier
+                                    .width(previewWidth)
+                                    .aspectRatio(settings.cardShape.aspectRatio)
+                                    .clip(previewShape)
+                                    .background(Brush.linearGradient(listOf(palette.accent, palette.surfaceElevated)))
+                                    .border(1.5.dp, palette.focusRing, previewShape),
+                                contentAlignment = Alignment.BottomStart
+                            ) {
+                                Text(
+                                    text = "4K HDR",
+                                    color = palette.onAccent,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier
+                                        .padding(6.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(palette.accent)
+                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                )
+                            }
+                            if (settings.showPosterLabels) {
+                                Spacer(Modifier.height(4.dp))
+                                Text("Sample Title", color = LumaTextPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                Text("2026", color = LumaTextSecondary, fontSize = 8.5.sp)
+                            }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = if (isAr) settings.cardSize.labelAr else settings.cardSize.labelEn,
+                                color = LumaTextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${if (isAr) settings.cardShape.labelAr else settings.cardShape.labelEn} • ${if (isAr) settings.cardCorner.labelAr else settings.cardCorner.labelEn}",
+                                color = LumaTextSecondary,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4. Continue Watching (Show/Hide, Sort, Action on Select)
+            rememberedSettingsItem(screenMemory, group, "continue_watching", 3) {
+                SettingSectionCard(title = qString(R.string.home_cw_title)) {
+                    SettingToggleRow(
+                        label = qString(R.string.home_cw_show),
+                        checked = settings.showContinueWatching,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(showContinueWatching = v) } }
+                    )
+
+                    if (settings.showContinueWatching) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(qString(R.string.home_cw_sort), color = LumaTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ContinueWatchingSort.entries.forEach { sort ->
+                                SelectablePillOption(
+                                    label = if (isAr) sort.labelAr else sort.labelEn,
+                                    selected = settings.continueWatchingSort == sort,
+                                    onClick = { onUpdateSettings { it.copy(continueWatchingSort = sort) } }
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+                        Text(qString(R.string.home_cw_action), color = LumaTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ContinueWatchingAction.entries.forEach { act ->
+                                SelectablePillOption(
+                                    label = if (isAr) act.labelAr else act.labelEn,
+                                    selected = settings.continueWatchingAction == act,
+                                    onClick = { onUpdateSettings { it.copy(continueWatchingAction = act) } }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5. Collapsed Advanced Options (Interface Mode Override)
+            rememberedSettingsItem(screenMemory, group, "home_advanced", 4) {
+                CollapsibleAdvancedCard(expandRequest) {
+                    Text(
+                        text = qString(R.string.home_interface_mode),
+                        color = LumaTextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        UiModeOverride.entries.forEach { mode ->
+                            SelectablePillOption(
+                                label = if (isAr) mode.labelAr else mode.label,
+                                selected = settings.uiModeOverride == mode,
+                                onClick = { onUpdateSettings { it.copy(uiModeOverride = mode) } }
+                            )
+                        }
+                    }
+                }
+            }
+            rememberedSettingsItem(screenMemory, group, "home_row_order", 5) {
+                SettingSectionCard(qString(R.string.home_row_order_title)) {
+                    SelectablePillOption(qString(R.string.settings_manage_home_rows), false, onClick = onOpenRowOrder)
+                }
+            }
+            if (showsSidebar) {
+                rememberedSettingsItem(screenMemory, group, "sidebar", 6) {
+                    SettingSectionCard(title = qString(R.string.appearance_sidebar_title)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SelectablePillOption(qString(R.string.appearance_sidebar_always), !settings.sidebarAutoHide) {
+                                onUpdateSettings { it.copy(sidebarAutoHide = false) }
+                            }
+                            SelectablePillOption(qString(R.string.appearance_sidebar_auto_hide), settings.sidebarAutoHide) {
+                                onUpdateSettings { it.copy(sidebarAutoHide = true) }
+                            }
+                        }
                     }
                 }
             }
@@ -1625,10 +1676,14 @@ private fun AppearanceSectionPane(
 
 @Composable
 private fun CollapsibleAdvancedCard(
+    expandRequest: Int = 0,
     content: @Composable () -> Unit
 ) {
     val palette = LocalQuernPalette.current
     var expanded by remember { mutableStateOf(false) }
+    LaunchedEffect(expandRequest) {
+        if (expandRequest > 0) expanded = true
+    }
     var focused by remember { mutableStateOf(false) }
 
     Surface(
@@ -1689,6 +1744,7 @@ private fun PlaybackSectionPane(
     isModified: Boolean,
     listState: LazyListState = rememberLazyListState(),
     screenMemory: ScreenMemory? = null,
+    expandRequest: Int = 0,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onResetSection: () -> Unit
 ) {
@@ -1884,7 +1940,62 @@ private fun PlaybackSectionPane(
         }
 
         // 5. Up Next & Chapter Skip (Marker-Only Skip Intro!)
-        rememberedSettingsItem(screenMemory, SettingsGroup.PLAYBACK, "automation", 5) {
+        rememberedSettingsItem(screenMemory, SettingsGroup.PLAYBACK, "subtitle_controls", 5) {
+            SettingSectionCard(qString(R.string.playback_sub_style_title)) {
+                Box(
+                    Modifier.fillMaxWidth().background(Color(0xFF151C29), RoundedCornerShape(8.dp)).padding(14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(qString(R.string.settings_subtitle_preview), fontSize = settings.subtitleSize.spValue.sp,
+                        color = Color(settings.subtitleColorHex),
+                        modifier = Modifier.background(Color(settings.subtitleBackgroundHex)).padding(horizontal = 6.dp))
+                }
+                Spacer(Modifier.height(12.dp))
+                SettingsChoiceRow(qString(R.string.playback_sub_lang_title)) {
+                    SubtitleLanguage.entries.forEach { lang ->
+                        SelectablePillOption(if (isAr) lang.displayNameAr else lang.displayNameEn, settings.subtitleLanguage == lang) {
+                            onUpdateSettings { it.copy(subtitleLanguage = lang) }
+                        }
+                    }
+                }
+                SettingsChoiceRow(qString(R.string.settings_subtitle_size)) {
+                    SubtitleSize.entries.forEach { size ->
+                        SelectablePillOption(if (isAr) size.displayNameAr else size.displayNameEn, settings.subtitleSize == size) {
+                            onUpdateSettings { it.copy(subtitleSize = size) }
+                        }
+                    }
+                }
+                SettingsChoiceRow(qString(R.string.settings_subtitle_color)) {
+                    listOf(0xFFFFFFFFL to R.string.settings_white, 0xFFFACC15L to R.string.settings_yellow,
+                        0xFF38BDF8L to R.string.settings_cyan, 0xFF4ADE80L to R.string.settings_green).forEach { (hex, label) ->
+                        SelectablePillOption(qString(label), settings.subtitleColorHex == hex) {
+                            onUpdateSettings { it.copy(subtitleColorHex = hex) }
+                        }
+                    }
+                }
+                SettingsChoiceRow(qString(R.string.settings_subtitle_background)) {
+                    listOf(0x00000000L to R.string.settings_none, 0x8C000000L to R.string.settings_dim,
+                        0xFF000000L to R.string.settings_black).forEach { (hex, label) ->
+                        SelectablePillOption(qString(label), settings.subtitleBackgroundHex == hex) {
+                            onUpdateSettings { it.copy(subtitleBackgroundHex = hex) }
+                        }
+                    }
+                }
+                SettingsChoiceRow(qString(R.string.settings_subtitle_offset, settings.defaultSubtitleOffsetMs)) {
+                    listOf(-250L, 0L, 250L).forEach { delta ->
+                        val label = if (delta == 0L) "0 ms" else if (delta < 0) "−250 ms" else "+250 ms"
+                        SelectablePillOption(label, delta == 0L && settings.defaultSubtitleOffsetMs == 0L) {
+                            onUpdateSettings { current ->
+                                current.copy(defaultSubtitleOffsetMs = if (delta == 0L) 0L
+                                    else (current.defaultSubtitleOffsetMs + delta).coerceIn(-30_000L, 30_000L))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        rememberedSettingsItem(screenMemory, SettingsGroup.PLAYBACK, "automation", 6) {
             SettingSectionCard(title = qString(R.string.playback_automation_title)) {
                 SettingToggleRow(
                     label = qString(R.string.playback_autoplay_label),
@@ -1922,8 +2033,8 @@ private fun PlaybackSectionPane(
         }
 
         // 6. Collapsed Advanced Options (Buffer Profile)
-        rememberedSettingsItem(screenMemory, SettingsGroup.PLAYBACK, "playback_advanced", 6) {
-            CollapsibleAdvancedCard {
+        rememberedSettingsItem(screenMemory, SettingsGroup.PLAYBACK, "playback_advanced", 7) {
+            CollapsibleAdvancedCard(expandRequest) {
                 Text(
                     text = qString(R.string.playback_buffer_title),
                     color = LumaTextPrimary,
@@ -1969,6 +2080,7 @@ private fun formatBytesReadable(bytes: Long): String {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SystemSectionPane(
+    group: SettingsGroup,
     settings: AppSettings,
     companionUrl: String,
     addons: List<InstalledAddon>,
@@ -1976,6 +2088,7 @@ private fun SystemSectionPane(
     isModified: Boolean,
     listState: LazyListState = rememberLazyListState(),
     screenMemory: ScreenMemory? = null,
+    expandRequest: Int = 0,
     updateState: UpdateUiState,
     onCheckForUpdates: () -> Unit,
     onDownloadAndInstallUpdate: () -> Unit,
@@ -2020,595 +2133,597 @@ private fun SystemSectionPane(
         contentPadding = PaddingValues(bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        rememberedSettingsItem(screenMemory, SettingsGroup.SYSTEM, "header", 0) {
+        rememberedSettingsItem(screenMemory, group, "header", 0) {
             SettingsSectionHeaderBar(
-                title = qString(R.string.group_system),
-                subtitle = qString(R.string.group_system_desc),
+                title = qString(if (group == SettingsGroup.ABOUT) R.string.settings_group_about else R.string.settings_group_advanced),
+                subtitle = qString(if (group == SettingsGroup.ABOUT) R.string.settings_group_about_desc else R.string.settings_group_advanced_desc),
                 isModified = isModified,
-                onResetSection = onResetSection
+                onResetSection = onResetSection.takeIf { group == SettingsGroup.ABOUT }
             )
         }
 
-        // 0. App Updates (official GitHub Releases)
-        rememberedSettingsItem(screenMemory, SettingsGroup.SYSTEM, "app_updates", 1) {
-            val avail = updateState.available
-            val dl = updateState.downloadState
-            val isDownloading = dl is UpdateDownloadState.Downloading
-            val isReady = dl is UpdateDownloadState.ReadyToInstall
-            val isBlocked = dl is UpdateDownloadState.UnknownSourcesBlocked
-            SettingSectionCard(
-                title = if (avail != null) qString(R.string.update_available_title) else qString(R.string.update_section_title)
-            ) {
-                if (avail != null) {
-                    val parsedNotes = remember(avail, isAr) { parseAvailableUpdateNotes(avail, isAr) }
-                    val previewText = remember(parsedNotes) { buildReleaseNotesPreview(parsedNotes) }
-                    var showWhatsNew by remember(avail.version) { mutableStateOf(false) }
-                    val whatsNewFocus = remember { FocusRequester() }
-                    var pendingWhatsNewFocusReturn by remember { mutableStateOf(false) }
-                    val windowInfo = LocalWindowInfo.current
+        if (group == SettingsGroup.ABOUT) {
+            // 4. About & Open-Source Licenses
+            rememberedSettingsItem(screenMemory, group, "about_licenses", 1) {
+                SettingSectionCard(title = qString(R.string.system_about_title)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.shadow_studio_logo),
+                            contentDescription = "SHADOW STUDIO",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = "Quern v${BuildConfig.VERSION_NAME}",
+                                color = LumaTextPrimary,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                            Text(
+                                text = "By SHADOW STUDIO",
+                                color = palette.focusRing,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Client-only Native Android & Android TV Media Player",
+                                color = LumaTextSecondary,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    SelectablePillOption(
+                        label = qString(R.string.system_licenses_btn),
+                        selected = false,
+                        modifier = Modifier.settingsPaneEntry().focusRequester(licensesBtnFocus),
+                        onClick = { showLicensesDialog = true }
+                    )
+                }
+            }
 
-                    LaunchedEffect(showWhatsNew, windowInfo.isWindowFocused, pendingWhatsNewFocusReturn) {
-                        if (!isTv || showWhatsNew || !pendingWhatsNewFocusReturn || !windowInfo.isWindowFocused) {
+            // 6. Developer Debug Section — STRICTLY VISIBLE IN DEBUG BUILDS ONLY
+            // 0. App Updates (official GitHub Releases)
+            rememberedSettingsItem(screenMemory, group, "app_updates", 2) {
+                val avail = updateState.available
+                val dl = updateState.downloadState
+                val isDownloading = dl is UpdateDownloadState.Downloading
+                val isReady = dl is UpdateDownloadState.ReadyToInstall
+                val isBlocked = dl is UpdateDownloadState.UnknownSourcesBlocked
+                SettingSectionCard(
+                    title = if (avail != null) qString(R.string.update_available_title) else qString(R.string.update_section_title)
+                ) {
+                    if (avail != null) {
+                        val parsedNotes = remember(avail, isAr) { parseAvailableUpdateNotes(avail, isAr) }
+                        val previewText = remember(parsedNotes) { buildReleaseNotesPreview(parsedNotes) }
+                        var showWhatsNew by remember(avail.version) { mutableStateOf(false) }
+                        val whatsNewFocus = remember { FocusRequester() }
+                        var pendingWhatsNewFocusReturn by remember { mutableStateOf(false) }
+                        val windowInfo = LocalWindowInfo.current
+
+                        LaunchedEffect(showWhatsNew, windowInfo.isWindowFocused, pendingWhatsNewFocusReturn) {
+                            if (!isTv || showWhatsNew || !pendingWhatsNewFocusReturn || !windowInfo.isWindowFocused) {
+                                return@LaunchedEffect
+                            }
+                            withFrameNanos { }
+                            delay(50L)
+                            if (!showWhatsNew) {
+                                runCatching { whatsNewFocus.requestFocus() }
+                                pendingWhatsNewFocusReturn = false
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Surface(
+                                color = palette.accent.copy(alpha = 0.25f),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, palette.focusRing.copy(alpha = 0.7f))
+                            ) {
+                                Text(
+                                    text = "v${avail.version}",
+                                    color = palette.focusRing,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                )
+                            }
+                            if (avail.isPrerelease) {
+                                Surface(
+                                    color = Color(0xFFF59E0B).copy(alpha = 0.2f),
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.6f))
+                                ) {
+                                    Text(
+                                        text = qString(R.string.update_prerelease_badge),
+                                        color = Color(0xFFFDE68A),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            if (avail.publishedDateText.isNotBlank()) {
+                                Text(
+                                    text = qString(R.string.update_released_on, avail.publishedDateText),
+                                    color = LumaTextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        Surface(
+                            color = palette.surfaceElevated,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, palette.border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (parsedNotes.isNotEmpty()) {
+                                Text(
+                                    text = previewText,
+                                    color = LumaTextPrimary.copy(alpha = 0.9f),
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            } else {
+                                Text(
+                                    text = qString(R.string.update_no_notes),
+                                    color = LumaTextSecondary,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+
+                        if (dl is UpdateDownloadState.Downloading) {
+                            Spacer(Modifier.height(10.dp))
+                            val pct = (dl.progress * 100f).toInt().coerceIn(0, 100)
+                            val sizeText = if (dl.totalBytes > 0L) {
+                                "${formatBytesReadable(dl.downloadedBytes)} / ${formatBytesReadable(dl.totalBytes)}"
+                            } else {
+                                formatBytesReadable(dl.downloadedBytes)
+                            }
+                            Text(
+                                text = qString(R.string.update_downloading, pct, sizeText),
+                                color = palette.focusRing,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            LinearProgressIndicator(
+                                progress = { dl.progress },
+                                color = palette.focusRing,
+                                trackColor = palette.surfaceElevated,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                            )
+                        } else if (isBlocked) {
+                            Spacer(Modifier.height(10.dp))
+                            Surface(
+                                color = Color(0xFFF59E0B).copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = qString(R.string.update_unknown_sources_blocked),
+                                    color = Color(0xFFFDE68A),
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        } else if (dl is UpdateDownloadState.Error) {
+                            Spacer(Modifier.height(8.dp))
+                            val errRes = when (dl.kind) {
+                                UpdateErrorKind.DOWNLOAD_FAILED -> R.string.update_download_failed
+                                UpdateErrorKind.INSTALLER_UNAVAILABLE -> R.string.update_installer_unavailable
+                            }
+                            Text(
+                                text = qString(errRes),
+                                color = LumaRed,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SelectablePillOption(
+                                label = when {
+                                    isDownloading -> qString(R.string.update_action_downloading)
+                                    isReady || isBlocked -> qString(R.string.update_action_install_now)
+                                    else -> qString(R.string.update_action_download_install)
+                                },
+                                selected = true,
+                                onClick = { if (!isDownloading) onDownloadAndInstallUpdate() }
+                            )
+                            if (parsedNotes.isNotEmpty()) {
+                                SelectablePillOption(
+                                    label = qString(R.string.update_action_whats_new),
+                                    selected = false,
+                                    modifier = Modifier.focusRequester(whatsNewFocus),
+                                    onClick = {
+                                        pendingWhatsNewFocusReturn = true
+                                        showWhatsNew = true
+                                    }
+                                )
+                            }
+                            if (isBlocked) {
+                                SelectablePillOption(
+                                    label = qString(R.string.update_action_open_permission),
+                                    selected = false,
+                                    onClick = { onOpenUnknownSourcesSettings() }
+                                )
+                            }
+                            if (updateState.showHomeBanner) {
+                                SelectablePillOption(
+                                    label = qString(R.string.update_action_later),
+                                    selected = false,
+                                    onClick = onDismissUpdate
+                                )
+                            }
+                            SelectablePillOption(
+                                label = if (updateState.checking) qString(R.string.update_action_checking)
+                                    else qString(R.string.update_action_check),
+                                selected = false,
+                                onClick = { if (!updateState.checking) onCheckForUpdates() }
+                            )
+                        }
+
+                        if (showWhatsNew && parsedNotes.isNotEmpty()) {
+                            WhatsNewDialog(
+                                release = avail,
+                                sections = parsedNotes,
+                                isTv = isTv,
+                                updateLabel = if (isDownloading) qString(R.string.update_action_downloading)
+                                    else qString(R.string.update_action_view),
+                                updateEnabled = !isDownloading,
+                                onUpdate = {
+                                    pendingWhatsNewFocusReturn = false
+                                    showWhatsNew = false
+                                    if (!isDownloading) onDownloadAndInstallUpdate()
+                                },
+                                onLater = { showWhatsNew = false },
+                                onDismiss = { showWhatsNew = false }
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = qString(R.string.update_current_version, BuildConfig.VERSION_NAME),
+                            color = LumaTextPrimary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        when (updateState.manualCheckResult) {
+                            ManualCheckResult.UP_TO_DATE -> {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = qString(R.string.update_up_to_date),
+                                    color = LumaGreen,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            ManualCheckResult.FAILED_RATE_LIMIT -> {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = qString(R.string.update_check_rate_limited),
+                                    color = LumaRed,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            ManualCheckResult.FAILED_NETWORK -> {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = qString(R.string.update_check_failed),
+                                    color = LumaRed,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            else -> Unit
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        SelectablePillOption(
+                            label = if (updateState.checking) qString(R.string.update_action_checking)
+                                else qString(R.string.update_action_check),
+                            selected = true,
+                            onClick = { if (!updateState.checking) onCheckForUpdates() }
+                        )
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = qString(R.string.update_channel_label),
+                            color = LumaTextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        UpdateChannel.entries.forEach { ch ->
+                            SelectablePillOption(
+                                label = if (isAr) ch.labelAr else ch.labelEn,
+                                selected = settings.updateChannel == ch,
+                                onClick = {
+                                    if (settings.updateChannel != ch) {
+                                        onUpdateSettings { it.copy(updateChannel = ch) }
+                                        onCheckForUpdates()
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    Spacer(Modifier.height(8.dp))
+
+                    SettingToggleRow(
+                        label = qString(R.string.update_show_whats_new_after_label),
+                        checked = settings.showWhatsNewAfterUpdate,
+                        onCheckedChange = { enabled ->
+                            onUpdateSettings { it.copy(showWhatsNewAfterUpdate = enabled) }
+                        }
+                    )
+
+                    Spacer(Modifier.height(8.dp))
+
+                    var showCurrentVersionNotes by remember { mutableStateOf(false) }
+                    val currentNotesFocus = remember { FocusRequester() }
+                    var pendingCurrentNotesFocusReturn by remember { mutableStateOf(false) }
+                    val currentNotesWindowInfo = LocalWindowInfo.current
+                    val currentNotesState = updateState.currentVersionNotesState
+                    val isLoadingCurrentNotes = currentNotesState is CurrentVersionNotesState.Loading
+                    val notesUnavailableText = qString(R.string.update_current_notes_unavailable, BuildConfig.VERSION_NAME)
+
+                    LaunchedEffect(showCurrentVersionNotes, currentNotesWindowInfo.isWindowFocused, pendingCurrentNotesFocusReturn) {
+                        if (!isTv || showCurrentVersionNotes || !pendingCurrentNotesFocusReturn || !currentNotesWindowInfo.isWindowFocused) {
                             return@LaunchedEffect
                         }
                         withFrameNanos { }
                         delay(50L)
-                        if (!showWhatsNew) {
-                            runCatching { whatsNewFocus.requestFocus() }
-                            pendingWhatsNewFocusReturn = false
+                        if (!showCurrentVersionNotes) {
+                            runCatching { currentNotesFocus.requestFocus() }
+                            pendingCurrentNotesFocusReturn = false
                         }
                     }
 
+                    var currentRowFocused by remember { mutableStateOf(false) }
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (LocalQuernLayout.current == QuernLayoutClass.COMPACT) Modifier.heightIn(min = 48.dp) else Modifier)
+                            .focusRequester(currentNotesFocus)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (currentRowFocused) palette.accent else Color.Transparent)
+                            .border(
+                                width = if (currentRowFocused) 2.5.dp else 0.dp,
+                                color = if (currentRowFocused) palette.focusRing else Color.Transparent,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .tvClickable(
+                                enabled = !isLoadingCurrentNotes,
+                                onFocusChangedState = { currentRowFocused = it },
+                                onClick = {
+                                    pendingCurrentNotesFocusReturn = true
+                                    showCurrentVersionNotes = true
+                                    onLoadCurrentVersionNotes()
+                                }
+                            )
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Surface(
-                            color = palette.accent.copy(alpha = 0.25f),
-                            shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, palette.focusRing.copy(alpha = 0.7f))
-                        ) {
-                            Text(
-                                text = "v${avail.version}",
-                                color = palette.focusRing,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                            )
-                        }
-                        if (avail.isPrerelease) {
-                            Surface(
-                                color = Color(0xFFF59E0B).copy(alpha = 0.2f),
-                                shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.6f))
-                            ) {
-                                Text(
-                                    text = qString(R.string.update_prerelease_badge),
-                                    color = Color(0xFFFDE68A),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
+                        Text(
+                            text = qString(R.string.update_whats_new_this_version),
+                            color = if (currentRowFocused) palette.onAccent else LumaTextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = if (currentRowFocused) FontWeight.Bold else FontWeight.Normal,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = if (isLoadingCurrentNotes) qString(R.string.update_loading_notes)
+                            else "v${BuildConfig.VERSION_NAME}",
+                            color = if (currentRowFocused) palette.onAccent.copy(alpha = 0.9f) else LumaTextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    if (showCurrentVersionNotes) {
+                        when (currentNotesState) {
+                            is CurrentVersionNotesState.Loaded -> {
+                                val sections = remember(currentNotesState.payload, isAr) {
+                                    parseReleaseEntries(currentNotesState.payload.entries, isAr)
+                                }
+                                if (sections.isEmpty()) {
+                                    LaunchedEffect(currentNotesState) {
+                                        showCurrentVersionNotes = false
+                                        onClearCurrentVersionNotes()
+                                        onShowToast(notesUnavailableText)
+                                    }
+                                } else {
+                                    WhatsNewDialog(
+                                        version = currentNotesState.payload.version,
+                                        sections = sections,
+                                        isTv = isTv,
+                                        primaryLabel = qString(R.string.common_ok),
+                                        secondaryLabel = null,
+                                        onPrimary = {
+                                            showCurrentVersionNotes = false
+                                            onClearCurrentVersionNotes()
+                                        },
+                                        onDismiss = {
+                                            showCurrentVersionNotes = false
+                                            onClearCurrentVersionNotes()
+                                        }
+                                    )
+                                }
                             }
-                        }
-                        if (avail.publishedDateText.isNotBlank()) {
-                            Text(
-                                text = qString(R.string.update_released_on, avail.publishedDateText),
-                                color = LumaTextSecondary,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-
-                    Surface(
-                        color = palette.surfaceElevated,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, palette.border),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (parsedNotes.isNotEmpty()) {
-                            Text(
-                                text = previewText,
-                                color = LumaTextPrimary.copy(alpha = 0.9f),
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        } else {
-                            Text(
-                                text = qString(R.string.update_no_notes),
-                                color = LumaTextSecondary,
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(10.dp)
-                            )
+                            CurrentVersionNotesState.Unavailable -> {
+                                LaunchedEffect(Unit) {
+                                    showCurrentVersionNotes = false
+                                    onClearCurrentVersionNotes()
+                                    onShowToast(notesUnavailableText)
+                                }
+                            }
+                            CurrentVersionNotesState.Idle,
+                            CurrentVersionNotesState.Loading -> Unit
                         }
                     }
+                }
+            }
 
-                    if (dl is UpdateDownloadState.Downloading) {
-                        Spacer(Modifier.height(10.dp))
-                        val pct = (dl.progress * 100f).toInt().coerceIn(0, 100)
-                        val sizeText = if (dl.totalBytes > 0L) {
-                            "${formatBytesReadable(dl.downloadedBytes)} / ${formatBytesReadable(dl.totalBytes)}"
-                        } else {
-                            formatBytesReadable(dl.downloadedBytes)
-                        }
-                        Text(
-                            text = qString(R.string.update_downloading, pct, sizeText),
-                            color = palette.focusRing,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        LinearProgressIndicator(
-                            progress = { dl.progress },
-                            color = palette.focusRing,
-                            trackColor = palette.surfaceElevated,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                        )
-                    } else if (isBlocked) {
-                        Spacer(Modifier.height(10.dp))
-                        Surface(
-                            color = Color(0xFFF59E0B).copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = qString(R.string.update_unknown_sources_blocked),
-                                color = Color(0xFFFDE68A),
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                    } else if (dl is UpdateDownloadState.Error) {
-                        Spacer(Modifier.height(8.dp))
-                        val errRes = when (dl.kind) {
-                            UpdateErrorKind.DOWNLOAD_FAILED -> R.string.update_download_failed
-                            UpdateErrorKind.INSTALLER_UNAVAILABLE -> R.string.update_installer_unavailable
-                        }
-                        Text(
-                            text = qString(errRes),
-                            color = LumaRed,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-
-                    Spacer(Modifier.height(10.dp))
+            // 1. Low-end Device Preset
+        } else {
+            rememberedSettingsItem(screenMemory, group, "quick_presets", 1) {
+                SettingSectionCard(title = qString(R.string.settings_presets_title)) {
+                    HelpTextLine(qString(R.string.settings_presets_help))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         SelectablePillOption(
-                            label = when {
-                                isDownloading -> qString(R.string.update_action_downloading)
-                                isReady || isBlocked -> qString(R.string.update_action_install_now)
-                                else -> qString(R.string.update_action_download_install)
-                            },
+                            label = lowEndLabel,
+                            selected = !settings.showHeroBanner && settings.bufferProfile == BufferProfile.LOW,
+                            modifier = Modifier.settingsPaneEntry().focusRequester(lowEndBtnFocus),
+                            onClick = { showLowEndConfirmDialog = true }
+                        )
+                    }
+                }
+            }
+
+            // 2. Storage & Cache
+            rememberedSettingsItem(screenMemory, group, "storage_cache", 2) {
+                SettingSectionCard(title = qString(R.string.system_storage_title)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = qString(R.string.system_cache_size, cacheSizeText),
+                            color = LumaTextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        SelectablePillOption(
+                            label = qString(R.string.system_clear_cache),
                             selected = true,
-                            onClick = { if (!isDownloading) onDownloadAndInstallUpdate() }
-                        )
-                        if (parsedNotes.isNotEmpty()) {
-                            SelectablePillOption(
-                                label = qString(R.string.update_action_whats_new),
-                                selected = false,
-                                modifier = Modifier.focusRequester(whatsNewFocus),
-                                onClick = {
-                                    pendingWhatsNewFocusReturn = true
-                                    showWhatsNew = true
-                                }
-                            )
-                        }
-                        if (isBlocked) {
-                            SelectablePillOption(
-                                label = qString(R.string.update_action_open_permission),
-                                selected = false,
-                                onClick = { onOpenUnknownSourcesSettings() }
-                            )
-                        }
-                        if (updateState.showHomeBanner) {
-                            SelectablePillOption(
-                                label = qString(R.string.update_action_later),
-                                selected = false,
-                                onClick = onDismissUpdate
-                            )
-                        }
-                        SelectablePillOption(
-                            label = if (updateState.checking) qString(R.string.update_action_checking)
-                                else qString(R.string.update_action_check),
-                            selected = false,
-                            modifier = Modifier.settingsPaneEntry(),
-                            onClick = { if (!updateState.checking) onCheckForUpdates() }
-                        )
-                    }
-
-                    if (showWhatsNew && parsedNotes.isNotEmpty()) {
-                        WhatsNewDialog(
-                            release = avail,
-                            sections = parsedNotes,
-                            isTv = isTv,
-                            updateLabel = if (isDownloading) qString(R.string.update_action_downloading)
-                                else qString(R.string.update_action_view),
-                            updateEnabled = !isDownloading,
-                            onUpdate = {
-                                pendingWhatsNewFocusReturn = false
-                                showWhatsNew = false
-                                if (!isDownloading) onDownloadAndInstallUpdate()
-                            },
-                            onLater = { showWhatsNew = false },
-                            onDismiss = { showWhatsNew = false }
-                        )
-                    }
-                } else {
-                    Text(
-                        text = qString(R.string.update_current_version, BuildConfig.VERSION_NAME),
-                        color = LumaTextPrimary,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    when (updateState.manualCheckResult) {
-                        ManualCheckResult.UP_TO_DATE -> {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = qString(R.string.update_up_to_date),
-                                color = LumaGreen,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        ManualCheckResult.FAILED_RATE_LIMIT -> {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = qString(R.string.update_check_rate_limited),
-                                color = LumaRed,
-                                fontSize = 12.sp
-                            )
-                        }
-                        ManualCheckResult.FAILED_NETWORK -> {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = qString(R.string.update_check_failed),
-                                color = LumaRed,
-                                fontSize = 12.sp
-                            )
-                        }
-                        else -> Unit
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    SelectablePillOption(
-                        label = if (updateState.checking) qString(R.string.update_action_checking)
-                            else qString(R.string.update_action_check),
-                        selected = true,
-                        modifier = Modifier.settingsPaneEntry(),
-                        onClick = { if (!updateState.checking) onCheckForUpdates() }
-                    )
-                }
-
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = qString(R.string.update_channel_label),
-                        color = LumaTextSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    UpdateChannel.entries.forEach { ch ->
-                        SelectablePillOption(
-                            label = if (isAr) ch.labelAr else ch.labelEn,
-                            selected = settings.updateChannel == ch,
                             onClick = {
-                                if (settings.updateChannel != ch) {
-                                    onUpdateSettings { it.copy(updateChannel = ch) }
-                                    onCheckForUpdates()
-                                }
+                                onClearCache()
+                                cacheRefreshTick++
                             }
                         )
                     }
                 }
+            }
 
-                Spacer(Modifier.height(12.dp))
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                Spacer(Modifier.height(8.dp))
-
-                SettingToggleRow(
-                    label = qString(R.string.update_show_whats_new_after_label),
-                    checked = settings.showWhatsNewAfterUpdate,
-                    onCheckedChange = { enabled ->
-                        onUpdateSettings { it.copy(showWhatsNewAfterUpdate = enabled) }
+            // 3. Diagnostics (Read-Only, Zero Secrets)
+            rememberedSettingsItem(screenMemory, group, "diagnostics", 3) {
+                SettingSectionCard(title = qString(R.string.system_diagnostics_title)) {
+                    val diagIsTvDevice = isTvHardware(LocalContext.current)
+                    HelpTextLine(qString(if (diagIsTvDevice) R.string.system_diagnostics_help else R.string.system_diagnostics_help_phone))
+                    val diagLines = buildList {
+                        add("App Version" to "v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE}, ${BuildConfig.BUILD_TYPE})")
+                        add("Device" to "${Build.MANUFACTURER} ${Build.MODEL}")
+                        add("Android OS" to "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+                        add("CPU ABI" to (Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"))
+                        add("Media Engine" to "Media3 ExoPlayer 1.5.1 + FFmpeg Audio Extension")
+                        if (diagIsTvDevice) {
+                            add("Local Companion" to companionUrl)
+                        }
+                        add("Installed Addons" to "${addons.count { it.enabled }} enabled / ${addons.size} total")
                     }
-                )
-
-                Spacer(Modifier.height(8.dp))
-
-                var showCurrentVersionNotes by remember { mutableStateOf(false) }
-                val currentNotesFocus = remember { FocusRequester() }
-                var pendingCurrentNotesFocusReturn by remember { mutableStateOf(false) }
-                val currentNotesWindowInfo = LocalWindowInfo.current
-                val currentNotesState = updateState.currentVersionNotesState
-                val isLoadingCurrentNotes = currentNotesState is CurrentVersionNotesState.Loading
-                val notesUnavailableText = qString(R.string.update_current_notes_unavailable, BuildConfig.VERSION_NAME)
-
-                LaunchedEffect(showCurrentVersionNotes, currentNotesWindowInfo.isWindowFocused, pendingCurrentNotesFocusReturn) {
-                    if (!isTv || showCurrentVersionNotes || !pendingCurrentNotesFocusReturn || !currentNotesWindowInfo.isWindowFocused) {
-                        return@LaunchedEffect
-                    }
-                    withFrameNanos { }
-                    delay(50L)
-                    if (!showCurrentVersionNotes) {
-                        runCatching { currentNotesFocus.requestFocus() }
-                        pendingCurrentNotesFocusReturn = false
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        diagLines.forEach { (k, v) ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(palette.surfaceElevated)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(k, color = LumaTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                Spacer(Modifier.width(12.dp))
+                                Text(v, color = LumaTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
+            }
 
-                var currentRowFocused by remember { mutableStateOf(false) }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(if (LocalQuernLayout.current == QuernLayoutClass.COMPACT) Modifier.heightIn(min = 48.dp) else Modifier)
-                        .focusRequester(currentNotesFocus)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (currentRowFocused) palette.accent else Color.Transparent)
-                        .border(
-                            width = if (currentRowFocused) 2.5.dp else 0.dp,
-                            color = if (currentRowFocused) palette.focusRing else Color.Transparent,
-                            shape = RoundedCornerShape(12.dp)
+            if (BuildConfig.DEBUG) {
+                rememberedSettingsItem(screenMemory, group, "debug_only", 4) {
+                    CollapsibleAdvancedCard(expandRequest) {
+                        Text(
+                            text = qString(R.string.system_debug_title),
+                            color = palette.focusRing,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
                         )
-                        .tvClickable(
-                            enabled = !isLoadingCurrentNotes,
-                            onFocusChangedState = { currentRowFocused = it },
-                            onClick = {
-                                pendingCurrentNotesFocusReturn = true
-                                showCurrentVersionNotes = true
-                                onLoadCurrentVersionNotes()
-                            }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Mode: ${if (isTv) "TV" else "Phone"} • Build: ${BuildConfig.BUILD_TYPE} • AppID: ${BuildConfig.APPLICATION_ID}",
+                            color = LumaTextSecondary,
+                            fontSize = 11.5.sp
                         )
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = qString(R.string.update_whats_new_this_version),
-                        color = if (currentRowFocused) palette.onAccent else LumaTextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = if (currentRowFocused) FontWeight.Bold else FontWeight.Normal,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = if (isLoadingCurrentNotes) qString(R.string.update_loading_notes)
-                        else "v${BuildConfig.VERSION_NAME}",
-                        color = if (currentRowFocused) palette.onAccent.copy(alpha = 0.9f) else LumaTextSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                if (showCurrentVersionNotes) {
-                    when (currentNotesState) {
-                        is CurrentVersionNotesState.Loaded -> {
-                            val sections = remember(currentNotesState.payload, isAr) {
-                                parseReleaseEntries(currentNotesState.payload.entries, isAr)
-                            }
-                            if (sections.isEmpty()) {
-                                LaunchedEffect(currentNotesState) {
-                                    showCurrentVersionNotes = false
-                                    onClearCurrentVersionNotes()
-                                    onShowToast(notesUnavailableText)
-                                }
-                            } else {
-                                WhatsNewDialog(
-                                    version = currentNotesState.payload.version,
-                                    sections = sections,
-                                    isTv = isTv,
-                                    primaryLabel = qString(R.string.common_ok),
-                                    secondaryLabel = null,
-                                    onPrimary = {
-                                        showCurrentVersionNotes = false
-                                        onClearCurrentVersionNotes()
-                                    },
-                                    onDismiss = {
-                                        showCurrentVersionNotes = false
-                                        onClearCurrentVersionNotes()
+                        Spacer(Modifier.height(10.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SelectablePillOption(
+                                label = "Inspect Non-Secret Settings JSON",
+                                selected = false,
+                                modifier = Modifier.focusRequester(debugJsonBtnFocus),
+                                onClick = { showDebugJsonDialog = true }
+                            )
+                            SelectablePillOption(
+                                label = "Force Refresh Home Catalogs",
+                                selected = false,
+                                onClick = onRefreshHome
+                            )
+                            if (onDebugSimulatePostUpdate != null) {
+                                SelectablePillOption(
+                                    label = "Simulate Post-Update What's New",
+                                    selected = false,
+                                    onClick = {
+                                        onDebugSimulatePostUpdate()
+                                        onShowToast("Simulated update to v${BuildConfig.VERSION_NAME} — go back to Home")
                                     }
                                 )
                             }
                         }
-                        CurrentVersionNotesState.Unavailable -> {
-                            LaunchedEffect(Unit) {
-                                showCurrentVersionNotes = false
-                                onClearCurrentVersionNotes()
-                                onShowToast(notesUnavailableText)
-                            }
-                        }
-                        CurrentVersionNotesState.Idle,
-                        CurrentVersionNotesState.Loading -> Unit
                     }
                 }
             }
         }
 
-        // 1. Low-end Device Preset
-        rememberedSettingsItem(screenMemory, SettingsGroup.SYSTEM, "quick_presets", 2) {
-            SettingSectionCard(title = qString(R.string.settings_presets_title)) {
-                HelpTextLine(qString(R.string.settings_presets_help))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SelectablePillOption(
-                        label = lowEndLabel,
-                        selected = !settings.showHeroBanner && settings.bufferProfile == BufferProfile.LOW,
-                        modifier = Modifier.focusRequester(lowEndBtnFocus),
-                        onClick = { showLowEndConfirmDialog = true }
-                    )
-                }
-            }
-        }
-
-        // 2. Storage & Cache
-        rememberedSettingsItem(screenMemory, SettingsGroup.SYSTEM, "storage_cache", 3) {
-            SettingSectionCard(title = qString(R.string.system_storage_title)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = qString(R.string.system_cache_size, cacheSizeText),
-                        color = LumaTextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    SelectablePillOption(
-                        label = qString(R.string.system_clear_cache),
-                        selected = true,
-                        onClick = {
-                            onClearCache()
-                            cacheRefreshTick++
-                        }
-                    )
-                }
-            }
-        }
-
-        // 3. Diagnostics (Read-Only, Zero Secrets)
-        rememberedSettingsItem(screenMemory, SettingsGroup.SYSTEM, "diagnostics", 4) {
-            SettingSectionCard(title = qString(R.string.system_diagnostics_title)) {
-                val diagIsTvDevice = isTvHardware(LocalContext.current)
-                HelpTextLine(qString(if (diagIsTvDevice) R.string.system_diagnostics_help else R.string.system_diagnostics_help_phone))
-                val diagLines = buildList {
-                    add("App Version" to "v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE}, ${BuildConfig.BUILD_TYPE})")
-                    add("Device" to "${Build.MANUFACTURER} ${Build.MODEL}")
-                    add("Android OS" to "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-                    add("CPU ABI" to (Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"))
-                    add("Media Engine" to "Media3 ExoPlayer 1.5.1 + FFmpeg Audio Extension")
-                    if (diagIsTvDevice) {
-                        add("Local Companion" to companionUrl)
-                    }
-                    add("Installed Addons" to "${addons.count { it.enabled }} enabled / ${addons.size} total")
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    diagLines.forEach { (k, v) ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(palette.surfaceElevated)
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(k, color = LumaTextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                            Spacer(Modifier.width(12.dp))
-                            Text(v, color = LumaTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-            }
-        }
-
-        // 4. About & Open-Source Licenses
-        rememberedSettingsItem(screenMemory, SettingsGroup.SYSTEM, "about_licenses", 5) {
-            SettingSectionCard(title = qString(R.string.system_about_title)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.shadow_studio_logo),
-                        contentDescription = "SHADOW STUDIO",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                    )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            text = "Quern v${BuildConfig.VERSION_NAME}",
-                            color = LumaTextPrimary,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Black
-                        )
-                        Text(
-                            text = "By SHADOW STUDIO",
-                            color = palette.focusRing,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Client-only Native Android & Android TV Media Player",
-                            color = LumaTextSecondary,
-                            fontSize = 11.5.sp
-                        )
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                SelectablePillOption(
-                    label = qString(R.string.system_licenses_btn),
-                    selected = false,
-                    modifier = Modifier.focusRequester(licensesBtnFocus),
-                    onClick = { showLicensesDialog = true }
-                )
-            }
-        }
-
-        // 6. Developer Debug Section — STRICTLY VISIBLE IN DEBUG BUILDS ONLY
-        if (BuildConfig.DEBUG) {
-            rememberedSettingsItem(screenMemory, SettingsGroup.SYSTEM, "debug_only", 6) {
-                CollapsibleAdvancedCard {
-                    Text(
-                        text = qString(R.string.system_debug_title),
-                        color = palette.focusRing,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "Mode: ${if (isTv) "TV" else "Phone"} • Build: ${BuildConfig.BUILD_TYPE} • AppID: ${BuildConfig.APPLICATION_ID}",
-                        color = LumaTextSecondary,
-                        fontSize = 11.5.sp
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SelectablePillOption(
-                            label = "Inspect Non-Secret Settings JSON",
-                            selected = false,
-                            modifier = Modifier.focusRequester(debugJsonBtnFocus),
-                            onClick = { showDebugJsonDialog = true }
-                        )
-                        SelectablePillOption(
-                            label = "Force Refresh Home Catalogs",
-                            selected = false,
-                            onClick = onRefreshHome
-                        )
-                        if (onDebugSimulatePostUpdate != null) {
-                            SelectablePillOption(
-                                label = "Simulate Post-Update What's New",
-                                selected = false,
-                                onClick = {
-                                    onDebugSimulatePostUpdate()
-                                    onShowToast("Simulated update to v${BuildConfig.VERSION_NAME} — go back to Home")
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 
     if (showLicensesDialog) {
@@ -2773,6 +2888,28 @@ private fun SettingsGlobalSearchDialog(
         }
     }
 
+    val isTvDevice = isTvHardware(LocalContext.current)
+    val keyboard = LocalSoftwareKeyboardController.current
+    val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val fieldFocus = remember { FocusRequester() }
+    val firstResultFocus = remember { FocusRequester() }
+    val resultsState = rememberLazyListState()
+    val focusScope = rememberCoroutineScope()
+
+    fun focusFirstResult() {
+        if (filtered.isEmpty()) return
+        focusScope.launch {
+            resultsState.scrollToItem(0)
+            withFrameNanos { }
+            runCatching { firstResultFocus.requestFocus() }
+        }
+    }
+
+    fun submitSearch() {
+        keyboard?.hide()
+        focusFirstResult()
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = palette.surfaceElevated,
@@ -2790,23 +2927,45 @@ private fun SettingsGlobalSearchDialog(
                         focusedTextColor = Color.White,
                         unfocusedTextColor = Color.White
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    keyboardOptions = KeyboardOptions(imeAction = if (isTvDevice) ImeAction.Search else ImeAction.Done),
+                    keyboardActions = if (isTvDevice) {
+                        KeyboardActions(onSearch = { submitSearch() }, onDone = { submitSearch() })
+                    } else KeyboardActions.Default,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(fieldFocus)
+                        .onPreviewKeyEvent { event ->
+                            if (!isTvDevice || keyboardVisible || filtered.isEmpty() || event.key != Key.DirectionDown) {
+                                return@onPreviewKeyEvent false
+                            }
+                            if (event.type == KeyEventType.KeyDown) focusFirstResult()
+                            true
+                        }
                 )
 
                 if (filtered.isEmpty()) {
                     Text(qString(R.string.settings_search_no_results), color = LumaTextSecondary, fontSize = 12.sp)
                 } else {
                     LazyColumn(
+                        state = resultsState,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(240.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(filtered, key = { "${it.group}_${it.subPage}_${it.title}" }) { entry ->
+                        itemsIndexed(filtered, key = { _, entry -> "${entry.group}_${entry.subPage}_${entry.title}" }) { index, entry ->
                             var itemFocused by remember { mutableStateOf(false) }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .then(if (isTvDevice && index == 0) {
+                                        Modifier.focusRequester(firstResultFocus)
+                                            .onPreviewKeyEvent { event ->
+                                                if (event.key != Key.DirectionUp) return@onPreviewKeyEvent false
+                                                if (event.type == KeyEventType.KeyDown) fieldFocus.requestFocus()
+                                                true
+                                            }
+                                    } else Modifier)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(if (itemFocused) palette.accent else palette.surface)
                                     .border(
@@ -2952,6 +3111,13 @@ private fun SettingsSubPageContent(
     onBack: () -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onSyncStremio: (String, String) -> Unit = { _, _ -> },
+    onExportPortableCode: suspend () -> String = { "" },
+    onImportPortableCode: (String) -> Unit = {},
+    addonsQrUrl: String,
+    companionSession: CompanionSessionState,
+    onRefreshCompanionSession: () -> Unit,
+    onBindCompanionServer: () -> Unit,
+    onUnbindCompanionServer: () -> Unit,
     onImportJsonBackup: (String) -> Unit = {},
     onExportSettingsCode: () -> String = { "" },
     onImportSettingsCode: (String) -> Unit = {}
@@ -2969,8 +3135,8 @@ private fun SettingsSubPageContent(
     }
 
     val title = when (subPage) {
-        SettingsSubPage.ACCOUNT -> qString(R.string.accounts_cloud_title)
-        SettingsSubPage.PROFILES -> qString(R.string.accounts_profiles_title)
+        SettingsSubPage.ACCOUNT -> qString(R.string.settings_group_account)
+        SettingsSubPage.PROFILES -> qString(R.string.settings_group_profile)
         else -> qString(R.string.settings_title)
     }
 
@@ -2986,8 +3152,9 @@ private fun SettingsSubPageContent(
             }
         } else {
             val headerStrings = when (subPage) {
-                SettingsSubPage.ACCOUNT -> R.string.settings_account_sync_group to R.string.settings_account_sync_desc
-                SettingsSubPage.PROFILES -> R.string.settings_profiles_group to R.string.settings_profiles_desc
+                SettingsSubPage.ACCOUNT -> R.string.settings_group_account to R.string.settings_group_account_desc
+                SettingsSubPage.PROFILES -> R.string.settings_group_profile to R.string.settings_profiles_desc
+                SettingsSubPage.INTEGRATION_HUB -> R.string.settings_group_integrations to R.string.settings_group_integrations_desc
                 else -> null
             }
             if (headerStrings != null) {
@@ -3007,36 +3174,31 @@ private fun SettingsSubPageContent(
                     QuernAccountCard(account = account)
                 }
 
-                item(key = "services_links") {
-                    SettingSectionCard(qString(R.string.group_services)) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            SelectablePillOption(qString(R.string.services_debrid_title), false) { onOpenService(SettingsSubPage.INTEGRATIONS) }
-                            SelectablePillOption(qString(R.string.services_media_servers_title), false) { onOpenService(SettingsSubPage.MEDIA_SERVERS) }
-                            SelectablePillOption(qString(R.string.accounts_tracking_title), false) { onOpenService(SettingsSubPage.TRACKING) }
-                        }
-                    }
-                }
-
                 // Portable Settings Backup (Strictly NO Secrets)
                 item(key = "settings_export_import") {
                     var showExportDialog by remember { mutableStateOf(false) }
                     var showImportDialog by remember { mutableStateOf(false) }
+                    var portable by remember { mutableStateOf(false) }
                     val exportBtnFocus = remember { FocusRequester() }
                     val importBtnFocus = remember { FocusRequester() }
-                    DialogFocusReturnEffect(isOpen = showExportDialog, isTv = isTv, openerFocus = exportBtnFocus)
-                    DialogFocusReturnEffect(isOpen = showImportDialog, isTv = isTv, openerFocus = importBtnFocus)
-                    val exportedCode = remember(showExportDialog) {
-                        if (showExportDialog) onExportSettingsCode() else ""
+                    val exportPortableFocus = remember { FocusRequester() }
+                    val importPortableFocus = remember { FocusRequester() }
+                    DialogFocusReturnEffect(isOpen = showExportDialog, isTv = isTv,
+                        openerFocus = if (portable) exportPortableFocus else exportBtnFocus)
+                    DialogFocusReturnEffect(isOpen = showImportDialog, isTv = isTv,
+                        openerFocus = if (portable) importPortableFocus else importBtnFocus)
+                    val exportedCode by produceState("", showExportDialog, portable) {
+                        value = when {
+                            !showExportDialog -> ""
+                            portable -> onExportPortableCode()
+                            else -> onExportSettingsCode()
+                        }
                     }
+                    val codeHelp = if (portable) R.string.settings_portable_code_help
+                        else R.string.settings_export_import_help
 
-                    var showStremioDialog by remember { mutableStateOf(false) }
                     var showJsonBackupDialog by remember { mutableStateOf(false) }
-                    val stremioBtnFocus = remember { FocusRequester() }
                     val jsonBackupBtnFocus = remember { FocusRequester() }
-                    DialogFocusReturnEffect(isOpen = showStremioDialog, isTv = isTv, openerFocus = stremioBtnFocus)
                     DialogFocusReturnEffect(isOpen = showJsonBackupDialog, isTv = isTv, openerFocus = jsonBackupBtnFocus)
 
                     SettingSectionCard(title = qString(R.string.settings_export_import_title)) {
@@ -3049,21 +3211,35 @@ private fun SettingsSubPageContent(
                                 label = qString(R.string.settings_export_btn),
                                 selected = true,
                                 modifier = Modifier.focusRequester(exportBtnFocus),
-                                onClick = { showExportDialog = true }
+                                onClick = { portable = false; showExportDialog = true }
                             )
                             SelectablePillOption(
                                 label = qString(R.string.settings_import_btn),
                                 selected = false,
                                 modifier = Modifier.focusRequester(importBtnFocus),
-                                onClick = { showImportDialog = true }
+                                onClick = { portable = false; showImportDialog = true }
                             )
+                        }
+                        HelpTextLine(qString(R.string.settings_portable_code_help))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SelectablePillOption(qString(R.string.settings_export_portable_code), false,
+                                Modifier.focusRequester(exportPortableFocus)) {
+                                portable = true
+                                showExportDialog = true
+                            }
+                            SelectablePillOption(qString(R.string.settings_import_portable_code), false,
+                                Modifier.focusRequester(importPortableFocus)) {
+                                portable = true
+                                showImportDialog = true
+                            }
                         }
                         Spacer(Modifier.height(12.dp))
                         Text(
                             text = if (isTvDevice) {
-                                qString(R.string.account_stremio_json_backup_desc, companionUrl)
+                                qString(R.string.account_json_backup_dialog_desc, companionUrl)
                             } else {
-                                qString(R.string.account_stremio_json_backup_desc_phone)
+                                qString(R.string.account_json_backup_dialog_desc_phone)
                             },
                             color = LumaTextSecondary,
                             fontSize = 13.sp
@@ -3073,12 +3249,6 @@ private fun SettingsSubPageContent(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            SelectablePillOption(
-                                label = qString(R.string.account_sync_stremio_btn),
-                                selected = true,
-                                modifier = Modifier.focusRequester(stremioBtnFocus),
-                                onClick = { showStremioDialog = true }
-                            )
                             SelectablePillOption(
                                 label = qString(R.string.account_import_json_backup_btn),
                                 selected = false,
@@ -3092,15 +3262,15 @@ private fun SettingsSubPageContent(
                         AlertDialog(
                             onDismissRequest = { showExportDialog = false },
                             containerColor = palette.surfaceElevated,
-                            title = { Text(qString(R.string.settings_export_import_title), color = Color.White, fontWeight = FontWeight.Bold) },
+                            title = { Text(qString(if (portable) R.string.settings_export_portable_code else R.string.settings_export_import_title), color = Color.White, fontWeight = FontWeight.Bold) },
                             text = {
                                 Column(
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Text(qString(R.string.settings_export_import_help), color = LumaTextSecondary, fontSize = 12.sp)
+                                    Text(qString(codeHelp), color = LumaTextSecondary, fontSize = 12.sp)
                                     if (exportedCode.isNotBlank()) {
-                                        QrCodeCard(content = exportedCode, size = 150.dp)
+                                        if (!portable) QrCodeCard(content = exportedCode, size = 150.dp)
                                         OutlinedTextField(
                                             value = exportedCode,
                                             onValueChange = {},
@@ -3131,14 +3301,14 @@ private fun SettingsSubPageContent(
                         AlertDialog(
                             onDismissRequest = { showImportDialog = false },
                             containerColor = palette.surfaceElevated,
-                            title = { Text(qString(R.string.settings_import_btn), color = Color.White, fontWeight = FontWeight.Bold) },
+                            title = { Text(qString(if (portable) R.string.settings_import_portable_code else R.string.settings_import_btn), color = Color.White, fontWeight = FontWeight.Bold) },
                             text = {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(qString(R.string.settings_export_import_help), color = LumaTextSecondary, fontSize = 12.sp)
+                                    Text(qString(codeHelp), color = LumaTextSecondary, fontSize = 12.sp)
                                     OutlinedTextField(
                                         value = draftCode,
                                         onValueChange = { draftCode = it },
-                                        placeholder = { Text("QUERN-CFG-1:...", fontSize = 12.sp) },
+                                        placeholder = { Text(if (portable) "QUERN1:..." else "QUERN-CFG-1:...", fontSize = 12.sp) },
                                         maxLines = 5,
                                         colors = OutlinedTextFieldDefaults.colors(
                                             focusedBorderColor = palette.focusRing,
@@ -3156,7 +3326,7 @@ private fun SettingsSubPageContent(
                                     selected = true,
                                     onClick = {
                                         if (draftCode.isNotBlank()) {
-                                            onImportSettingsCode(draftCode)
+                                            if (portable) onImportPortableCode(draftCode) else onImportSettingsCode(draftCode)
                                             showImportDialog = false
                                         }
                                     }
@@ -3170,6 +3340,75 @@ private fun SettingsSubPageContent(
                         )
                     }
 
+                    if (showJsonBackupDialog) {
+                        var jsonBackupInput by remember { mutableStateOf("") }
+                        AlertDialog(
+                            onDismissRequest = { showJsonBackupDialog = false },
+                            containerColor = palette.surfaceElevated,
+                            title = { Text(qString(R.string.account_import_json_backup_btn), color = Color.White, fontWeight = FontWeight.Bold) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = if (isTvDevice) {
+                                            qString(R.string.account_json_backup_dialog_desc, companionUrl)
+                                        } else {
+                                            qString(R.string.account_json_backup_dialog_desc_phone)
+                                        },
+                                        color = LumaTextSecondary,
+                                        fontSize = 12.sp
+                                    )
+                                    OutlinedTextField(
+                                        value = jsonBackupInput,
+                                        onValueChange = { jsonBackupInput = it },
+                                        label = { Text(qString(R.string.account_json_backup_field)) },
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = palette.focusRing,
+                                            unfocusedBorderColor = palette.border,
+                                            focusedTextColor = Color.White,
+                                            unfocusedTextColor = Color.White
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                SelectablePillOption(
+                                    label = qString(R.string.account_import_btn),
+                                    selected = true,
+                                    onClick = {
+                                        showJsonBackupDialog = false
+                                        onImportJsonBackup(jsonBackupInput)
+                                    }
+                                )
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showJsonBackupDialog = false }) { Text(qString(R.string.common_cancel), color = LumaTextSecondary) }
+                            }
+                        )
+                    }
+                }
+
+            }
+
+            SettingsSubPage.INTEGRATION_HUB -> {
+                item(key = "integration_services") {
+                    var showStremioDialog by remember { mutableStateOf(false) }
+                    val stremioBtnFocus = remember { FocusRequester() }
+                    DialogFocusReturnEffect(isOpen = showStremioDialog, isTv = isTv, openerFocus = stremioBtnFocus)
+                    SettingSectionCard(qString(R.string.group_services)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SelectablePillOption(
+                                qString(R.string.services_debrid_title), false, Modifier.settingsPaneEntry()
+                            ) { onOpenService(SettingsSubPage.INTEGRATIONS) }
+                            SelectablePillOption(qString(R.string.accounts_tracking_title), false) {
+                                onOpenService(SettingsSubPage.TRACKING)
+                            }
+                            SelectablePillOption(
+                                qString(R.string.account_sync_stremio_btn), false,
+                                Modifier.focusRequester(stremioBtnFocus)
+                            ) { showStremioDialog = true }
+                        }
+                    }
                     if (showStremioDialog) {
                         var stEmail by remember { mutableStateOf("") }
                         var stPass by remember { mutableStateOf("") }
@@ -3225,54 +3464,20 @@ private fun SettingsSubPageContent(
                         )
                     }
 
-                    if (showJsonBackupDialog) {
-                        var jsonBackupInput by remember { mutableStateOf("") }
-                        AlertDialog(
-                            onDismissRequest = { showJsonBackupDialog = false },
-                            containerColor = palette.surfaceElevated,
-                            title = { Text(qString(R.string.account_import_json_backup_btn), color = Color.White, fontWeight = FontWeight.Bold) },
-                            text = {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        text = if (isTvDevice) {
-                                            qString(R.string.account_json_backup_dialog_desc, companionUrl)
-                                        } else {
-                                            qString(R.string.account_json_backup_dialog_desc_phone)
-                                        },
-                                        color = LumaTextSecondary,
-                                        fontSize = 12.sp
-                                    )
-                                    OutlinedTextField(
-                                        value = jsonBackupInput,
-                                        onValueChange = { jsonBackupInput = it },
-                                        label = { Text(qString(R.string.account_json_backup_field)) },
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedBorderColor = palette.focusRing,
-                                            unfocusedBorderColor = palette.border,
-                                            focusedTextColor = Color.White,
-                                            unfocusedTextColor = Color.White
-                                        ),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
-                            },
-                            confirmButton = {
-                                SelectablePillOption(
-                                    label = qString(R.string.account_import_btn),
-                                    selected = true,
-                                    onClick = {
-                                        showJsonBackupDialog = false
-                                        onImportJsonBackup(jsonBackupInput)
-                                    }
-                                )
-                            },
-                            dismissButton = {
-                                TextButton(onClick = { showJsonBackupDialog = false }) { Text(qString(R.string.common_cancel), color = LumaTextSecondary) }
-                            }
+                }
+                if (isTvDevice) {
+                    item(key = "phone_companion") {
+                        QuernCompanionSignInCard(
+                            url = addonsQrUrl,
+                            session = companionSession,
+                            onRefreshSession = onRefreshCompanionSession,
+                            onBindServer = onBindCompanionServer,
+                            onUnbindServer = onUnbindCompanionServer,
+                            compactVertical = false,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
-
             }
 
             SettingsSubPage.PROFILES -> {
@@ -3387,88 +3592,6 @@ private fun SettingsChoiceRow(label: String, content: @Composable androidx.compo
     Spacer(Modifier.height(10.dp))
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SubtitleSectionPane(
-    settings: AppSettings,
-    isModified: Boolean,
-    screenMemory: ScreenMemory?,
-    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
-    onResetSection: () -> Unit
-) {
-    val isAr = settings.effectiveLanguage == AppLanguage.ARABIC
-    val state = screenMemory?.settingsListState(SettingsGroup.SUBTITLES) ?: rememberLazyListState()
-    LazyColumn(
-        state = state,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        rememberedSettingsItem(screenMemory, SettingsGroup.SUBTITLES, "header", 0) {
-            SettingsSectionHeaderBar(
-                title = qString(R.string.settings_subtitles_group),
-                subtitle = qString(R.string.settings_subtitles_desc),
-                isModified = isModified,
-                onResetSection = onResetSection
-            )
-        }
-        rememberedSettingsItem(screenMemory, SettingsGroup.SUBTITLES, "subtitle_controls", 1) {
-            SettingSectionCard(qString(R.string.playback_sub_style_title)) {
-                Box(
-                    Modifier.fillMaxWidth().background(Color(0xFF151C29), RoundedCornerShape(8.dp)).padding(14.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(qString(R.string.settings_subtitle_preview), fontSize = settings.subtitleSize.spValue.sp,
-                        color = Color(settings.subtitleColorHex),
-                        modifier = Modifier.background(Color(settings.subtitleBackgroundHex)).padding(horizontal = 6.dp))
-                }
-                Spacer(Modifier.height(12.dp))
-                SettingsChoiceRow(qString(R.string.playback_sub_lang_title)) {
-                    SubtitleLanguage.entries.forEachIndexed { index, lang ->
-                        SelectablePillOption(if (isAr) lang.displayNameAr else lang.displayNameEn, settings.subtitleLanguage == lang,
-                            if (index == 0) Modifier.settingsPaneEntry() else Modifier) {
-                            onUpdateSettings { it.copy(subtitleLanguage = lang) }
-                        }
-                    }
-                }
-                SettingsChoiceRow(qString(R.string.settings_subtitle_size)) {
-                    SubtitleSize.entries.forEach { size ->
-                        SelectablePillOption(if (isAr) size.displayNameAr else size.displayNameEn, settings.subtitleSize == size) {
-                            onUpdateSettings { it.copy(subtitleSize = size) }
-                        }
-                    }
-                }
-                SettingsChoiceRow(qString(R.string.settings_subtitle_color)) {
-                    listOf(0xFFFFFFFFL to R.string.settings_white, 0xFFFACC15L to R.string.settings_yellow,
-                        0xFF38BDF8L to R.string.settings_cyan, 0xFF4ADE80L to R.string.settings_green).forEach { (hex, label) ->
-                        SelectablePillOption(qString(label), settings.subtitleColorHex == hex) {
-                            onUpdateSettings { it.copy(subtitleColorHex = hex) }
-                        }
-                    }
-                }
-                SettingsChoiceRow(qString(R.string.settings_subtitle_background)) {
-                    listOf(0x00000000L to R.string.settings_none, 0x8C000000L to R.string.settings_dim,
-                        0xFF000000L to R.string.settings_black).forEach { (hex, label) ->
-                        SelectablePillOption(qString(label), settings.subtitleBackgroundHex == hex) {
-                            onUpdateSettings { it.copy(subtitleBackgroundHex = hex) }
-                        }
-                    }
-                }
-                SettingsChoiceRow(qString(R.string.settings_subtitle_offset, settings.defaultSubtitleOffsetMs)) {
-                    listOf(-250L, 0L, 250L).forEach { delta ->
-                        val label = if (delta == 0L) "0 ms" else if (delta < 0) "−250 ms" else "+250 ms"
-                        SelectablePillOption(label, delta == 0L && settings.defaultSubtitleOffsetMs == 0L) {
-                            onUpdateSettings { current ->
-                                current.copy(defaultSubtitleOffsetMs = if (delta == 0L) 0L
-                                    else (current.defaultSubtitleOffsetMs + delta).coerceIn(-30_000L, 30_000L))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun ActiveProfileBackgroundCard(settings: AppSettings, onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit) {

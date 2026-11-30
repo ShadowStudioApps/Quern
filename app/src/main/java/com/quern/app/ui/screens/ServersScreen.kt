@@ -105,6 +105,7 @@ fun ServersScreen(
     onConfirmTraktAuth: (String, String) -> Unit,
     onDisconnectTrakt: () -> Unit,
     initialSection: Int = 0,
+    singleSection: Boolean = false,
     onSectionChanged: (Int) -> Unit = {},
     listState: LazyListState = rememberLazyListState()
 ) {
@@ -184,7 +185,7 @@ fun ServersScreen(
         }
 
         // Sleek Segmented Pill Navigation
-        item(key = "segments") {
+        if (!singleSection) item(key = "segments") {
             Surface(
                 color = palette.glassSurface,
                 shape = RoundedCornerShape(999.dp),

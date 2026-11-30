@@ -584,4 +584,22 @@
     <string name="settings_none">None</string>
     <string name="settings_choose_background">Choose background</string>
     <string name="settings_catalog_count">Catalogs: %1$d</string>
+    <string name="settings_group_account">Account</string>
+    <string name="settings_group_profile">Profile</string>
+    <string name="settings_group_appearance">Appearance</string>
+    <string name="settings_group_layout">Layout</string>
+    <string name="settings_group_integrations">Integrations</string>
+    <string name="settings_group_advanced">Advanced</string>
+    <string name="settings_group_about">About</string>
+    <string name="settings_group_account_desc">Sign-in, account sync, backups, and restore</string>
+    <string name="settings_group_appearance_desc">Theme, accent color, background, app icon, display, and language</string>
+    <string name="settings_group_layout_desc">Home rows, poster cards, and navigation</string>
+    <string name="settings_group_integrations_desc">Services, metadata, tracking, and imports</string>
+    <string name="settings_group_advanced_desc">Performance, storage, and diagnostics</string>
+    <string name="settings_group_about_desc">Version, open-source licenses, and updates</string>
+    <string name="settings_manage_home_rows">Manage row order</string>
+    <string name="settings_group_companion">Phone companion</string>
+    <string name="settings_export_portable_code">Export portable code</string>
+    <string name="settings_import_portable_code">Import portable code</string>
+    <string name="settings_portable_code_help">Copy settings and enabled addon URLs using a portable code.</string>
 </resources>

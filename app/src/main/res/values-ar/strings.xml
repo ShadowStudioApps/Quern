@@ -584,4 +584,22 @@
     <string name="settings_none">بدون</string>
     <string name="settings_choose_background">اختيار الخلفية</string>
     <string name="settings_catalog_count">الكتالوغات: %1$d</string>
+    <string name="settings_group_account">الحساب</string>
+    <string name="settings_group_profile">الملف الشخصي</string>
+    <string name="settings_group_appearance">المظهر</string>
+    <string name="settings_group_layout">التخطيط</string>
+    <string name="settings_group_integrations">التكاملات</string>
+    <string name="settings_group_advanced">متقدم</string>
+    <string name="settings_group_about">حول التطبيق</string>
+    <string name="settings_group_account_desc">تسجيل الدخول، مزامنة الحساب، والنسخ الاحتياطي والاستعادة</string>
+    <string name="settings_group_appearance_desc">السمة، لون التمييز، الخلفية، أيقونة التطبيق، العرض، واللغة</string>
+    <string name="settings_group_layout_desc">صفوف الرئيسية، بطاقات الملصقات، والتنقل</string>
+    <string name="settings_group_integrations_desc">الخدمات، البيانات الوصفية، التتبع، والاستيراد</string>
+    <string name="settings_group_advanced_desc">الأداء، التخزين، والتشخيص</string>
+    <string name="settings_group_about_desc">الإصدار، تراخيص المصادر المفتوحة، والتحديثات</string>
+    <string name="settings_manage_home_rows">إدارة ترتيب الصفوف</string>
+    <string name="settings_group_companion">مرافق الهاتف</string>
+    <string name="settings_export_portable_code">تصدير الرمز المحمول</string>
+    <string name="settings_import_portable_code">استيراد الرمز المحمول</string>
+    <string name="settings_portable_code_help">انسخ الإعدادات وروابط الإضافات المفعّلة باستخدام رمز محمول.</string>
 </resources>

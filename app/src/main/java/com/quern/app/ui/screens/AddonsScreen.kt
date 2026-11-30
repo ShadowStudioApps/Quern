@@ -91,6 +91,7 @@ fun AddonsScreen(
     addons: List<InstalledAddon>,
     addonsQrUrl: String,
     isTv: Boolean,
+    showPhoneCompanion: Boolean = true,
     companionSession: CompanionSessionState = CompanionSessionState("QRN-000", System.currentTimeMillis() + 600_000L),
     onRefreshCompanionSession: () -> Unit = {},
     onBindCompanionServer: () -> Unit = {},
@@ -146,7 +147,7 @@ fun AddonsScreen(
                 },
                 onCheckAllHealth = onCheckAllHealth,
                 onRefreshAddons = onRefreshAddons,
-                onOpenQrSetup = if (isTvDevice) { { showQrDialog = true } } else null,
+                onOpenQrSetup = if (isTvDevice && showPhoneCompanion) { { showQrDialog = true } } else null,
                 qrBtnFocusRequester = qrBtnFocus
             )
 
@@ -168,7 +169,7 @@ fun AddonsScreen(
             }
 
             if (addons.isEmpty()) {
-                EmptyAddonsBanner()
+                EmptyAddonsBanner(showPhoneCompanion)
             } else {
                 LazyColumn(
                     state = listState,
@@ -253,11 +254,12 @@ fun AddonsScreen(
             )
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(bottom = 112.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (isTvDevice) {
+                if (isTvDevice && showPhoneCompanion) {
                     item(key = "qr_phone") {
                         QuernCompanionSignInCard(
                             url = addonsQrUrl,
@@ -289,7 +291,7 @@ fun AddonsScreen(
                 }
 
                 if (addons.isEmpty()) {
-                    item(key = "empty_addons") { EmptyAddonsBanner() }
+                    item(key = "empty_addons") { EmptyAddonsBanner(showPhoneCompanion) }
                 } else {
                     itemsIndexed(addons, key = { _, a -> a.manifestUrl }) { idx, addon ->
                         InstalledAddonCard(
@@ -314,7 +316,7 @@ fun AddonsScreen(
 }
 
 @Composable
-private fun EmptyAddonsBanner() {
+private fun EmptyAddonsBanner(showPhoneCompanion: Boolean) {
     val palette = LocalQuernPalette.current
     val isTvDevice = isTvHardware(LocalContext.current)
     Surface(
@@ -331,7 +333,7 @@ private fun EmptyAddonsBanner() {
         ) {
             Icon(Icons.Default.Extension, contentDescription = null, tint = palette.focusRing, modifier = Modifier.size(28.dp))
             Text(
-                text = qString(if (isTvDevice) R.string.addons_empty_state else R.string.addons_empty_state_phone),
+                text = qString(if (isTvDevice && showPhoneCompanion) R.string.addons_empty_state else R.string.addons_empty_state_phone),
                 color = LumaTextSecondary,
                 fontSize = 13.5.sp,
                 lineHeight = 20.sp
@@ -490,7 +492,6 @@ private fun AddonUrlInstallerCard(
     }
 
     if (showUrlDialog) {
-        val isTvDevice = isTvHardware(LocalContext.current)
         var draftUrl by remember(manifestUrlInput) { mutableStateOf(manifestUrlInput) }
         AlertDialog(
             onDismissRequest = { showUrlDialog = false },
@@ -499,7 +500,7 @@ private fun AddonUrlInstallerCard(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = qString(if (isTvDevice) R.string.addons_dialog_tip else R.string.addons_dialog_tip_phone),
+                        text = qString(if (onOpenQrSetup != null) R.string.addons_dialog_tip else R.string.addons_dialog_tip_phone),
                         color = LumaTextSecondary,
                         fontSize = 12.sp
                     )

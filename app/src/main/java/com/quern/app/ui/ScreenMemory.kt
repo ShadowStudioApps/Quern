@@ -130,7 +130,7 @@ class ScreenMemory {
     }
 
     // ---- Settings ----
-    var settingsSelectedGroup by mutableStateOf(SettingsGroup.ACCOUNTS_SYNC)
+    var settingsSelectedGroup by mutableStateOf(SettingsGroup.ACCOUNT)
     var settingsActiveSubPage by mutableStateOf(SettingsSubPage.NONE)
     var settingsLastAppliedNavNonce: Int = 0
     val settingsRailListState = LazyListState()

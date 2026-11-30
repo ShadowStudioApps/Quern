@@ -506,6 +506,26 @@ class QuernViewModel(
         settingsStore.applyPreset(preset)
     }
 
+    suspend fun exportPortableCode(): String = runSuspendCatching {
+        cloudSyncManager.exportSyncCode()
+    }.getOrElse {
+        _toastMessage.value = localizedMessage(R.string.toast_invalid_settings)
+        ""
+    }
+
+    fun importPortableCode(code: String) {
+        viewModelScope.launch {
+            cloudSyncManager.importSyncCode(code)
+                .onSuccess {
+                    _toastMessage.value = it
+                    refreshHome()
+                }
+                .onFailure {
+                    _toastMessage.value = localizedMessage(R.string.toast_invalid_settings)
+                }
+        }
+    }
+
     fun exportSettingsCode(): String = settingsStore.exportNonSecretSettingsCode()
 
     fun exportSettingsJson(): String = settingsStore.exportNonSecretSettingsPrettyJson()

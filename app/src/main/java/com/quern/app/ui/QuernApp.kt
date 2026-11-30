@@ -129,6 +129,7 @@ import com.quern.app.ui.components.ProfileBackgroundLayer
 import com.quern.app.ui.components.hasCustomBackground
 import com.quern.app.domain.model.AppLanguage
 import com.quern.app.domain.model.UserProfile
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.quern.app.R
 import com.quern.app.ui.theme.LocalQuernPalette
@@ -194,7 +195,10 @@ fun QuernApp(
         val toastMessage by viewModel.toastMessage.collectAsState()
 
         var currentTab by remember { mutableStateOf(QuernTab.HOME) }
-        val screenMemory = remember { ScreenMemory() }
+        val screenMemory = rememberSaveable(saver = Saver(
+            save = { it.settingsSelectedGroup.name },
+            restore = { key -> ScreenMemory().apply { settingsSelectedGroup = SettingsGroup.fromStoredKey(key) } }
+        )) { ScreenMemory() }
         var railFocusSyncSignal by remember { mutableIntStateOf(0) }
         var settingsInitialGroup by remember { mutableStateOf(SettingsGroup.ADDONS) }
         var settingsInitialSubPage by remember { mutableStateOf(SettingsSubPage.NONE) }
@@ -355,7 +359,7 @@ fun QuernApp(
                         redirectedSignInSession = pendingDeviceLink.sessionId
                         profilePickerOpen = false
                         showingDetail = false
-                        settingsInitialGroup = SettingsGroup.ACCOUNTS_SYNC
+                        settingsInitialGroup = SettingsGroup.ACCOUNT
                         settingsInitialSubPage = SettingsSubPage.ACCOUNT
                         settingsNavNonce += 1
                         currentTab = QuernTab.SETTINGS
@@ -379,7 +383,7 @@ fun QuernApp(
                     onOpenAccountSettings = {
                         profilePickerOpen = false
                         showingDetail = false
-                        settingsInitialGroup = SettingsGroup.ACCOUNTS_SYNC
+                        settingsInitialGroup = SettingsGroup.ACCOUNT
                         settingsInitialSubPage = SettingsSubPage.ACCOUNT
                         settingsNavNonce += 1
                         currentTab = QuernTab.SETTINGS
@@ -589,8 +593,8 @@ fun QuernApp(
                                     currentTab = QuernTab.SETTINGS
                                 },
                                 onOpenServers = {
-                                    settingsInitialGroup = SettingsGroup.ACCOUNTS_SYNC
-                                    settingsInitialSubPage = SettingsSubPage.NONE
+                                    settingsInitialGroup = SettingsGroup.ADDONS
+                                    settingsInitialSubPage = SettingsSubPage.MEDIA_SERVERS
                                     settingsNavNonce += 1
                                     currentTab = QuernTab.SETTINGS
                                 },
@@ -638,7 +642,7 @@ fun QuernApp(
                                 cardCorner = settings.cardCorner,
                                 updateBannerRelease = if (updateState.showHomeBanner) updateState.available else null,
                                 onOpenUpdate = {
-                                    settingsInitialGroup = SettingsGroup.SYSTEM
+                                    settingsInitialGroup = SettingsGroup.ABOUT
                                     settingsInitialSubPage = SettingsSubPage.NONE
                                     settingsNavNonce += 1
                                     currentTab = QuernTab.SETTINGS
@@ -761,6 +765,8 @@ fun QuernApp(
                                     viewModel.applyDevicePreset(preset)
                                     viewModel.showToast(label)
                                 },
+                                onExportPortableCode = viewModel::exportPortableCode,
+                                onImportPortableCode = viewModel::importPortableCode,
                                 onExportSettingsCode = { viewModel.exportSettingsCode() },
                                 onExportSettingsJson = { viewModel.exportSettingsJson() },
                                 onImportSettingsCode = { viewModel.importSettingsCode(it) },
