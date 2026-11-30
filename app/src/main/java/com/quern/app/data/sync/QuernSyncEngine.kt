@@ -21,6 +21,7 @@ import com.quern.app.data.objOrNull
 import com.quern.app.data.runSuspendCatching
 import com.quern.app.data.strOrEmpty
 import com.quern.app.data.strOrNull
+import com.quern.app.data.local.CollectionStore
 import com.quern.app.data.local.AddonDao
 import com.quern.app.data.local.QuernDatabase
 import com.quern.app.data.local.FavoriteDao
@@ -125,9 +126,12 @@ class QuernSyncEngine(
     private val vault: SecureVault,
     private val json: Json
 ) {
+    private val collectionStore = CollectionStore(database)
+
     // Order matters: profiles are applied before secrets so PINs find their profile.
     private enum class Section(val key: String, val encrypted: Boolean) {
         ADDONS("addons", true),
+        COLLECTIONS("collections", false),
         SETTINGS("settings", false),
         SETTINGS_TV("settings_tv", false),
         SETTINGS_PHONE("settings_phone", false),
@@ -223,6 +227,7 @@ class QuernSyncEngine(
                             merge(
                                 settingsStore.settings.drop(1).map { Unit },
                                 addonDao.observeAll().drop(1).map { Unit },
+                                collectionStore.changes.drop(1).map { Unit },
                                 // Debrid keys, servers, TMDB and Trakt live in the vault.
                                 vault.changes.filter { key -> SECRET_KEY_PREFIXES.any(key::startsWith) }.map { Unit },
                                 favoriteDao.observeAllRows().drop(1).map { Unit },
@@ -514,6 +519,12 @@ class QuernSyncEngine(
             Section.SETTINGS -> obj.objOrNull("values")?.let(settingsStore::applySyncSettingsValues)
             Section.SETTINGS_TV, Section.SETTINGS_PHONE ->
                 obj.objOrNull("values")?.let(settingsStore::applySyncDeviceSettingsValues)
+            Section.COLLECTIONS -> {
+                val incoming = runCatching { collectionStore.decode(obj.toString()) }.getOrNull() ?: return
+                collectionStore.update { local ->
+                    if (firstLink) (incoming + local).distinctBy { it.id }.take(100) else incoming
+                }
+            }
             Section.PROFILES -> applyProfiles(obj, union = firstLink)
             Section.SECRETS -> {
                 applySecrets(obj, union = firstLink)
@@ -1087,6 +1098,7 @@ class QuernSyncEngine(
                 }
             })
         }
+        Section.COLLECTIONS -> json.parseToJsonElement(collectionStore.encode(collectionStore.read())) as JsonObject
         Section.SECRETS -> buildSecrets()
         Section.FAVORITES, Section.PROGRESS -> buildItems(s)
     }

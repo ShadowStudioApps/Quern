@@ -260,9 +260,10 @@ class AddonRepository(
      */
     suspend fun planHomeCatalogSpecs(
         hiddenCatalogKeys: Set<String> = emptySet(),
-        homeRowOrder: List<String> = emptyList()
+        homeRowOrder: List<String> = emptyList(),
+        includeDisabled: Boolean = false
     ): List<HomeCatalogSpec> {
-        val enabled = getEnabledAddons()
+        val enabled = if (includeDisabled) dao.getAll().mapNotNull { it.toInstalledAddon() } else getEnabledAddons()
         val usedRowIds = HashSet<String>()
         val specs = ArrayList<HomeCatalogSpec>()
 

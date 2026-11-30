@@ -8,6 +8,11 @@ import com.quern.app.data.local.SecureVault
 import com.quern.app.data.objOrNull
 import com.quern.app.data.runSuspendCatching
 import com.quern.app.data.strOrNull
+import com.quern.app.domain.model.CollectionFolder
+import com.quern.app.domain.model.CollectionSort
+import com.quern.app.domain.model.CollectionSourceOption
+import com.quern.app.domain.model.DiscoverBy
+import com.quern.app.domain.model.FolderSource
 import com.quern.app.domain.model.CatalogRow
 import com.quern.app.domain.model.Episode
 import com.quern.app.domain.model.MediaDetail
@@ -279,6 +284,79 @@ class TmdbClient(
             }
         }
     }.getOrDefault(emptyList())
+
+    suspend fun collectionSourceOptions(
+        by: DiscoverBy,
+        type: MediaType,
+        query: String
+    ): List<CollectionSourceOption> = withContext(Dispatchers.IO) {
+        val config = getConfig()
+        if (!config.isConfigured || (by != DiscoverBy.GENRE && query.isBlank())) return@withContext emptyList()
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+        val media = if (type == MediaType.SERIES) "tv" else "movie"
+        val entries = when (by) {
+            DiscoverBy.GENRE -> collectionResponse("/genre/$media/list", config)?.arrOrNull("genres").orEmpty()
+            DiscoverBy.COMPANY -> collectionResponse("/search/company?query=$encoded", config)?.arrOrNull("results").orEmpty()
+            DiscoverBy.KEYWORD -> collectionResponse("/search/keyword?query=$encoded", config)?.arrOrNull("results").orEmpty()
+            DiscoverBy.NETWORK -> {
+                // Network metadata is returned on TV details. Search shows as an entry point.
+                val matchingShows = collectionResponse("/search/tv?query=$encoded&include_adult=false", config)
+                    ?.arrOrNull("results").orEmpty().take(4)
+                matchingShows.flatMap { show ->
+                    val id = show.asJsonObjectOrNull()?.intOrNull("id") ?: return@flatMap emptyList()
+                    collectionResponse("/tv/$id", config)?.arrOrNull("networks").orEmpty()
+                }
+            }
+        }
+        entries.mapNotNull { entry ->
+            val item = entry.asJsonObjectOrNull() ?: return@mapNotNull null
+            val id = item.intOrNull("id") ?: return@mapNotNull null
+            val name = item.strOrNull("name") ?: return@mapNotNull null
+            val logo = item.strOrNull("logo_path")?.let { "$IMG_POSTER$it" }
+            CollectionSourceOption(id.toString(), name, logo)
+        }.distinctBy { it.id }
+            .filter { by != DiscoverBy.GENRE || it.label.contains(query, ignoreCase = true) }
+            .take(30)
+    }
+
+    suspend fun collectionTitles(folder: CollectionFolder): List<MediaItem> = withContext(Dispatchers.IO) {
+        val config = getConfig()
+        val id = folder.sourceId.toIntOrNull()?.takeIf { it > 0 } ?: return@withContext emptyList()
+        if (!config.isConfigured) return@withContext emptyList()
+        when (folder.source) {
+            FolderSource.LIST -> collectionResponse("/list/$id", config)?.arrOrNull("items").orEmpty()
+                .mapNotNull { entry ->
+                    val item = entry.asJsonObjectOrNull() ?: return@mapNotNull null
+                    val type = when (item.strOrNull("media_type")) {
+                        "tv" -> MediaType.SERIES
+                        "movie", null -> MediaType.MOVIE
+                        else -> return@mapNotNull null
+                    }
+                    parseTmdbItem(item, type)
+                }
+            FolderSource.DISCOVER -> {
+                val media = if (folder.mediaType == MediaType.SERIES) "tv" else "movie"
+                val sort = when (folder.sort) {
+                    CollectionSort.NEWEST -> if (media == "tv") "first_air_date.desc" else "primary_release_date.desc"
+                    else -> folder.sort.parameter
+                }
+                fetchList(
+                    "/discover/$media?${folder.discoverBy.parameter}=$id&sort_by=$sort&include_adult=false",
+                    folder.mediaType,
+                    config
+                )
+            }
+            FolderSource.CATALOG -> emptyList()
+        }.distinctBy { it.id }
+    }
+
+    private fun collectionResponse(path: String, config: TmdbConfig): JsonObject? = runSuspendCatching {
+        httpClient.newCall(buildRequest(path, config.apiKey, config.language)).execute().use { response ->
+            if (response.isSuccessful) {
+                json.parseToJsonElement(response.body?.string().orEmpty()).asJsonObjectOrNull()
+            } else null
+        }
+    }.getOrNull()
 
     private fun fetchList(path: String, type: MediaType, cfg: TmdbConfig): List<MediaItem> = runCatching {
         val req = buildRequest(path, cfg.apiKey, cfg.language)

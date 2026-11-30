@@ -14,6 +14,7 @@ import com.quern.app.data.sync.QuernAccount
 import com.quern.app.data.sync.RelayPollResult
 import kotlinx.coroutines.delay
 import com.quern.app.domain.model.AppLanguage
+import com.quern.app.domain.model.withCrystalTheme
 import com.quern.app.domain.model.AppThemePreset
 import com.quern.app.domain.model.AudioLanguage
 import com.quern.app.domain.model.DebridServiceType
@@ -1141,9 +1142,10 @@ class TvWebCompanionServer(
         }
         "/tv-settings" -> {
             settingsStore.update { curr ->
-                curr.copy(
+                val picked = AppThemePreset.fromStored(form["theme"])
+                val themed = if (picked != null && picked != curr.theme) curr.withCrystalTheme(picked) else curr
+                themed.copy(
                     language = form["language"]?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() } ?: curr.language,
-                    theme = form["theme"]?.let { runCatching { AppThemePreset.valueOf(it) }.getOrNull() } ?: curr.theme,
                     navigationStyle = form["nav_style"]?.let { runCatching { NavigationStyle.valueOf(it) }.getOrNull() } ?: curr.navigationStyle,
                     playerEngine = form["player_engine"]?.let { runCatching { PlayerEngine.valueOf(it) }.getOrNull() } ?: curr.playerEngine,
                     subtitleLanguage = form["sub_lang"]?.let { runCatching { SubtitleLanguage.valueOf(it) }.getOrNull() } ?: curr.subtitleLanguage,

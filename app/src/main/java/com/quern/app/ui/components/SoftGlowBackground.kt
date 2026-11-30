@@ -12,7 +12,9 @@ import android.graphics.Shader
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.lerp
@@ -34,6 +36,15 @@ private const val AMBIENT_WIDTH_PX = 48
 private const val AMBIENT_HEIGHT_PX = 27
 const val HERO_DECODE_WIDTH_PX = 720
 const val HERO_DECODE_HEIGHT_PX = 405
+
+data class HomeAmbientBackdropState(
+    val imageUrl: String? = null,
+    val alpha: Float = 1f,
+    val owner: Any? = null
+)
+
+val LocalHomeAmbientBackdrop =
+    staticCompositionLocalOf<MutableStateFlow<HomeAmbientBackdropState>?> { null }
 
 fun buildAmbientVeilTransformation(palette: QuernPalette): Transformation {
     val isDarkTheme = palette.isGlossy || palette.isMonochrome
@@ -122,6 +133,7 @@ fun AmbientBlurredBackdrop(
     if (imageUrl.isNullOrBlank()) return
     val context = LocalContext.current
     val palette = LocalQuernPalette.current
+    if (palette.amoled) return
     val shownKey = remember { arrayOfNulls<MemoryCache.Key>(1) }
 
     val request = remember(imageUrl, palette.background, palette.isGlossy, palette.isMonochrome) {
@@ -344,6 +356,93 @@ class HeroMeltTransformation(
             canvas.drawRect(0f, 0f, outW.toFloat(), outH.toFloat(), maskPaint)
         }
 
+        return out
+    }
+}
+
+private val TMDB_SIZE_REGEX = Regex(
+    "(https?://image\\.tmdb\\.org/t/p/)(w\\d+)(/)",
+    RegexOption.IGNORE_CASE
+)
+
+/**
+ * Upgrades TMDB backdrop URLs so the fetched asset is at least [minWidthPx] wide.
+ * TMDB backdrop buckets are w300, w780, w1280, and original; anything above 1280px uses original
+ * and Coil downscales it to the exact screen decode target.
+ */
+fun upgradeTmdbBackdropUrl(url: String, minWidthPx: Int): String {
+    val match = TMDB_SIZE_REGEX.find(url) ?: return url
+    val currentWidth = match.groupValues[2].drop(1).toIntOrNull() ?: return url
+    if (currentWidth >= minWidthPx) return url
+    val targetBucket = when {
+        minWidthPx <= 780 -> "w780"
+        minWidthPx <= 1280 -> "w1280"
+        else -> "original"
+    }
+    return url.replaceRange(match.groups[2]!!.range, targetBucket)
+}
+
+/**
+ * Bakes one static cinema readability scrim (start-to-end dark gradient behind the text column,
+ * soft bottom fade, and subtle top whisper) directly into the decoded full-screen Details bitmap
+ * off the UI thread. Produces an opaque bitmap so every TV frame is a single quad draw with zero
+ * alpha melt, zero blur, and zero per-frame full-screen gradients.
+ */
+class DetailScrimTransformation(
+    private val isRtl: Boolean
+) : Transformation {
+    override val cacheKey: String = "DetailScrim1_$isRtl"
+
+    override suspend fun transform(input: Bitmap, size: coil.size.Size): Bitmap {
+        val w = input.width.coerceAtLeast(1)
+        val h = input.height.coerceAtLeast(1)
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(out)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(input, 0f, 0f, p)
+
+        // 1. Start-to-end readability scrim behind title, metadata, synopsis, and buttons
+        val s0 = if (isRtl) w.toFloat() else 0f
+        val s1 = if (isRtl) 0f else w.toFloat()
+        p.shader = LinearGradient(
+            s0, 0f, s1, 0f,
+            intArrayOf(
+                android.graphics.Color.argb(214, 4, 6, 10),
+                android.graphics.Color.argb(176, 4, 6, 10),
+                android.graphics.Color.argb(72, 4, 6, 10),
+                android.graphics.Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.34f, 0.58f, 0.80f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+
+        // 2. Soft bottom fade so cast, episodes, trailers, and details rows stay readable
+        p.shader = LinearGradient(
+            0f, 0f, 0f, h.toFloat(),
+            intArrayOf(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.argb(126, 4, 6, 10),
+                android.graphics.Color.argb(226, 4, 6, 10)
+            ),
+            floatArrayOf(0.52f, 0.78f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+
+        // 3. Gentle top whisper behind Back / Favorite controls
+        p.shader = LinearGradient(
+            0f, 0f, 0f, h * 0.16f,
+            intArrayOf(
+                android.graphics.Color.argb(82, 4, 6, 10),
+                android.graphics.Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w.toFloat(), h * 0.16f, p)
+
+        out.setHasAlpha(false)
         return out
     }
 }

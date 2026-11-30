@@ -155,7 +155,9 @@ import com.quern.app.data.update.UpdateDownloadState
 import com.quern.app.data.update.UpdateErrorKind
 import com.quern.app.data.update.UpdateUiState
 
-import com.quern.app.domain.model.AccentColorChoice
+import com.quern.app.domain.model.HomeRowDescriptor
+import com.quern.app.domain.model.withCrystalTheme
+import com.quern.app.ui.components.ProfileBackgroundSurface
 import com.quern.app.domain.model.AppFontChoice
 import com.quern.app.domain.model.AppLanguage
 import com.quern.app.domain.model.AppSettings
@@ -249,7 +251,8 @@ enum class SettingsSubPage {
     MEDIA_SERVERS,
     INTEGRATIONS,
     TRACKING,
-    HOME_ROW_ORDER
+    HOME_ROW_ORDER,
+    COLLECTIONS
 }
 
 private data class SettingsSearchEntry(
@@ -270,11 +273,11 @@ private fun isGroupModified(
     return when (group) {
         SettingsGroup.ADDONS -> settings.hiddenCatalogKeys != d.hiddenCatalogKeys
         SettingsGroup.APPEARANCE -> settings.theme != d.theme ||
-            settings.accentColor != d.accentColor || settings.fontChoice != d.fontChoice ||
+            settings.amoledPureBlack != d.amoledPureBlack || settings.fontChoice != d.fontChoice ||
             settings.fontScale != d.fontScale || settings.screenScalePercent != d.screenScalePercent ||
             settings.language != d.language || settings.appIcon != d.appIcon ||
-            com.quern.app.ui.components.profileBackgroundFor(settings.activeProfile.backgroundKey).key !=
-                com.quern.app.ui.components.DEFAULT_PROFILE_BACKGROUND_KEY || settings.activeProfile.backgroundUrl != null
+            settings.activeProfile.backgroundKey?.let { it != settings.theme.backgroundKey } == true ||
+            settings.activeProfile.backgroundUrl != null
         SettingsGroup.LAYOUT -> (showsSidebar && settings.sidebarAutoHide != isTvDevice) ||
             settings.showHeroBanner != d.showHeroBanner ||
             settings.showPosterLabels != d.showPosterLabels || settings.showRatingBadges != d.showRatingBadges ||
@@ -404,7 +407,7 @@ fun SettingsScreen(
         }
     }
     val closeSubPage: () -> Unit = {
-        if (activeSubPage == SettingsSubPage.HOME_ROW_ORDER) {
+        if (activeSubPage == SettingsSubPage.HOME_ROW_ORDER || activeSubPage == SettingsSubPage.COLLECTIONS) {
             screenMemory?.settingsSubPageReturnTarget = null
             screenMemory?.settingsRestoreFocusToContent = true
             screenMemory?.settingsRestoreNonce = (screenMemory?.settingsRestoreNonce ?: 0) + 1
@@ -415,11 +418,14 @@ fun SettingsScreen(
     }
     var showSearchDialog by remember { mutableStateOf(false) }
     var searchDestination by remember { mutableStateOf<SettingsSearchEntry?>(null) }
+    var searchFocusPending by remember { mutableStateOf(false) }
+    var searchAccepted by remember { mutableStateOf(false) }
     var searchSelectionNonce by remember { mutableIntStateOf(0) }
     fun expandOnSearch(group: SettingsGroup, row: Int): Int =
         if (searchDestination?.let { it.group == group && it.row == row } == true) searchSelectionNonce else 0
     val searchBtnFocus = remember { FocusRequester() }
-    DialogFocusReturnEffect(isOpen = showSearchDialog, isTv = isTv, openerFocus = searchBtnFocus)
+    DialogFocusReturnEffect(isOpen = showSearchDialog, isTv = isTv,
+        openerFocus = searchBtnFocus.takeIf { !searchAccepted })
 
     BackHandler(enabled = showSearchDialog) {
         showSearchDialog = false
@@ -501,6 +507,7 @@ fun SettingsScreen(
     }
 
     val isTvDevice = isTvHardware(LocalContext.current)
+    val collectionsUi = LocalCollections.current
     val showsSidebar = LocalQuernLayout.current != QuernLayoutClass.COMPACT
     val searchIndex = buildList {
         fun entry(title: String, keywords: String, group: SettingsGroup, row: Int? = null,
@@ -525,12 +532,12 @@ fun SettingsScreen(
         entry(qString(R.string.services_media_servers_title), "personal media server خادم خوادم", SettingsGroup.ADDONS, subPage = SettingsSubPage.MEDIA_SERVERS)
 
         entry(qString(R.string.appearance_theme_title), "theme المظهر سمة", SettingsGroup.APPEARANCE, 1)
-        entry(qString(R.string.appearance_accent_title), "accent color swatch لون التمييز", SettingsGroup.APPEARANCE, 2)
-        entry(qString(R.string.appearance_font_title), "font text scale size خط حجم النص", SettingsGroup.APPEARANCE, 3)
-        entry(qString(R.string.appearance_screen_size_title), "interface screen size scale 75 80 85 90 95 100 حجم الواجهة", SettingsGroup.APPEARANCE, 4)
-        entry(qString(R.string.appearance_lang_title), "language arabic english rtl اللغة عربي", SettingsGroup.APPEARANCE, 5)
-        entry(qString(R.string.appearance_icon_title), "icon banner launcher أيقونة بانر", SettingsGroup.APPEARANCE, 6)
-        entry(qString(R.string.profile_choose_background), "wallpaper profile background خلفية", SettingsGroup.APPEARANCE, 7)
+        entry(qString(R.string.appearance_amoled_toggle), "amoled oled pure black أسود", SettingsGroup.APPEARANCE, 1)
+        entry(qString(R.string.appearance_font_title), "font text scale size خط حجم النص", SettingsGroup.APPEARANCE, 2)
+        entry(qString(R.string.appearance_screen_size_title), "interface screen size scale 75 80 85 90 95 100 حجم الواجهة", SettingsGroup.APPEARANCE, 3)
+        entry(qString(R.string.appearance_lang_title), "language arabic english rtl اللغة عربي", SettingsGroup.APPEARANCE, 4)
+        entry(qString(R.string.appearance_icon_title), "icon banner launcher أيقونة بانر", SettingsGroup.APPEARANCE, 5)
+        entry(qString(R.string.settings_choose_background), "wallpaper profile background خلفية", SettingsGroup.APPEARANCE, 1)
 
         entry(qString(R.string.home_hero_label), "hero spotlight بانر", SettingsGroup.LAYOUT, 1)
         entry(qString(R.string.home_poster_labels_label), "poster titles labels عناوين ملصقات", SettingsGroup.LAYOUT, 1)
@@ -539,6 +546,8 @@ fun SettingsScreen(
         entry(qString(R.string.home_card_style_title), "poster card size shape corner radius بطاقات حجم شكل حواف", SettingsGroup.LAYOUT, 2)
         entry(qString(R.string.home_cw_title), "continue watching sort resume history متابعة المشاهدة", SettingsGroup.LAYOUT, 3)
         entry(qString(R.string.home_interface_mode), "interface mode display layout tv phone auto وضع الواجهة عرض", SettingsGroup.LAYOUT, 4)
+        if (collectionsUi != null) entry(qString(R.string.collections_title), "collections folders مجموعات مجلدات",
+            SettingsGroup.LAYOUT, subPage = SettingsSubPage.COLLECTIONS)
         entry(qString(R.string.home_row_order_title), "home row order sort reorder ترتيب صفوف الرئيسية", SettingsGroup.LAYOUT, subPage = SettingsSubPage.HOME_ROW_ORDER)
         if (showsSidebar) entry(qString(R.string.appearance_sidebar_title), "sidebar rail navigation auto-hide الشريط الجانبي إخفاء", SettingsGroup.LAYOUT, 6)
 
@@ -627,11 +636,14 @@ fun SettingsScreen(
                     expandRequest = expandOnSearch(SettingsGroup.LAYOUT, 4),
                     onUpdateSettings = onUpdateSettings,
                     onOpenRowOrder = { setActiveSubPage(SettingsSubPage.HOME_ROW_ORDER) },
+                    onOpenCollections = if (collectionsUi != null) {
+                        { setActiveSubPage(SettingsSubPage.COLLECTIONS) }
+                    } else null,
                     onResetSection = {
                         val d = AppSettings()
                         onUpdateSettings { current ->
                             if (targetGroup == SettingsGroup.APPEARANCE) current.copy(
-                                theme = d.theme, accentColor = d.accentColor,
+                                theme = d.theme, accentColor = d.accentColor, amoledPureBlack = false,
                                 fontChoice = d.fontChoice, fontScale = d.fontScale,
                                 screenScalePercent = d.screenScalePercent, language = d.language,
                                 appIcon = d.appIcon,
@@ -654,6 +666,20 @@ fun SettingsScreen(
                 )
             }
 
+            targetSubPage == SettingsSubPage.COLLECTIONS && collectionsUi != null -> {
+                Column(Modifier.fillMaxSize()) {
+                    val backFocus = remember { FocusRequester() }
+                    LaunchedEffect(Unit) {
+                        if (isTv) {
+                            withFrameNanos { }
+                            runCatching { backFocus.requestFocus() }
+                        }
+                    }
+                    SubPageTopBar(qString(R.string.collections_title), closeSubPage, backFocus)
+                    CollectionsEditor(collectionsUi)
+                }
+            }
+
             targetSubPage == SettingsSubPage.HOME_ROW_ORDER -> {
                 HomeRowOrderSubPage(
                     addons = addons,
@@ -661,6 +687,9 @@ fun SettingsScreen(
                     tmdbConfig = tmdbConfig,
                     hiddenCatalogKeys = settings.hiddenCatalogKeys,
                     homeRowOrder = settings.homeRowOrder,
+                    collectionRows = collectionsUi?.items.orEmpty()
+                        .filter { it.pinned && it.folders.isNotEmpty() }
+                        .map { HomeRowDescriptor(it.rowKey, it.name, qString(R.string.collections_title)) },
                     isTv = isTv,
                     listState = screenMemory?.settingsSubPageListState(SettingsSubPage.HOME_ROW_ORDER) ?: rememberLazyListState(),
                     screenMemory = screenMemory,
@@ -749,6 +778,7 @@ fun SettingsScreen(
 
             else -> {
                 SettingsSubPageContent(
+                    screenMemory = screenMemory,
                     subPage = if (targetSubPage != SettingsSubPage.NONE) targetSubPage
                         else when (targetGroup) {
                             SettingsGroup.PROFILE -> SettingsSubPage.PROFILES
@@ -845,6 +875,35 @@ fun SettingsScreen(
         val focusScope = rememberCoroutineScope()
         var paneFocused by remember { mutableStateOf(false) }
         var groupsFocused by remember { mutableStateOf(false) }
+        val settingsWindowFocused = LocalWindowInfo.current.isWindowFocused
+        LaunchedEffect(searchSelectionNonce, searchFocusPending, settingsWindowFocused, selectedGroup, activeSubPage) {
+            val destination = searchDestination ?: return@LaunchedEffect
+            if (!searchFocusPending || !settingsWindowFocused ||
+                selectedGroup != destination.group || activeSubPage != SettingsSubPage.NONE) return@LaunchedEffect
+
+            withFrameNanos { }
+            val list = screenMemory?.settingsListState(selectedGroup)
+            val row = destination.row
+            if (row != null) {
+                list?.requestScrollToItem(row)
+                withFrameNanos { }
+                // A collapsed card must finish mounting its controls before requesting focus.
+                if (expandOnSearch(selectedGroup, row) > 0 &&
+                    (selectedGroup == SettingsGroup.PLAYBACK && row == 7 ||
+                        selectedGroup == SettingsGroup.LAYOUT && row == 4 ||
+                        selectedGroup == SettingsGroup.ADVANCED && row == 4)) {
+                    kotlinx.coroutines.delay(220)
+                }
+            }
+            val focused = row?.let { screenMemory?.tryFocusSearchControl(selectedGroup, it, destination.title) } == true
+            if (!focused) {
+                list?.requestScrollToItem(0)
+                withFrameNanos { }
+                runCatching { entryFocus.requestFocus() }
+                if (!paneFocused) paneFocusManager.moveFocus(towardContent)
+            }
+            searchFocusPending = false
+        }
         BackHandler(enabled = !showSearchDialog && activeSubPage == SettingsSubPage.NONE && paneFocused) {
             runCatching { groupFocusRequesters.getValue(selectedGroup).requestFocus() }
         }
@@ -891,7 +950,7 @@ fun SettingsScreen(
                             .frostedSheen(cornerRadius = 14.dp, intensity = 0.65f)
                             .tvClickable(
                                 onFocusChangedState = { searchFocused = it },
-                                onClick = { showSearchDialog = true }
+                                onClick = { searchAccepted = false; showSearchDialog = true }
                             )
                     ) {
                         Row(
@@ -995,7 +1054,7 @@ fun SettingsScreen(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(qString(R.string.settings_title), fontSize = 24.sp, fontFamily = FontFamily.Serif,
                         fontWeight = FontWeight.Bold, color = LumaTextPrimary)
-                    SelectablePillOption(qString(R.string.search_button), false, onClick = { showSearchDialog = true })
+                    SelectablePillOption(qString(R.string.search_button), false, onClick = { searchAccepted = false; showSearchDialog = true })
                 }
                 LazyColumn(
                     state = screenMemory?.settingsRailListState ?: rememberLazyListState(),
@@ -1030,6 +1089,8 @@ fun SettingsScreen(
             onDismiss = { showSearchDialog = false },
             onSelect = { entry ->
                 compactGroupOpen = true
+                searchAccepted = true
+                searchFocusPending = showsSidebar && entry.subPage == SettingsSubPage.NONE
                 searchDestination = entry
                 searchSelectionNonce += 1
                 setSelectedGroup(entry.group)
@@ -1202,6 +1263,7 @@ private fun AppearanceSectionPane(
     expandRequest: Int = 0,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onOpenRowOrder: () -> Unit,
+    onOpenCollections: (() -> Unit)? = null,
     onResetSection: () -> Unit
 ) {
     val palette = LocalQuernPalette.current
@@ -1227,8 +1289,17 @@ private fun AppearanceSectionPane(
 
         if (appearance) {
             rememberedSettingsItem(screenMemory, group, "theme_amoled", 1) {
+                val themeBtnFocus = remember { FocusRequester() }
+                val amoledRowFocus = remember { FocusRequester() }
+                val bgBtnFocus = remember { FocusRequester() }
                 SettingSectionCard(title = qString(R.string.appearance_theme_title)) {
-                    SettingsPicker(qString(R.string.appearance_choose_theme), Modifier.settingsPaneEntry()) {
+                    SettingsPicker(
+                        qString(R.string.appearance_choose_theme),
+                        Modifier
+                            .settingsPaneEntry()
+                            .focusRequester(themeBtnFocus)
+                            .focusProperties { down = amoledRowFocus }
+                    ) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1236,108 +1307,61 @@ private fun AppearanceSectionPane(
                             AppThemePreset.entries.forEach { preset ->
                                 val selected = settings.theme == preset
                                 var focused by remember { mutableStateOf(false) }
+                                val background = com.quern.app.ui.components.profileBackgroundFor(preset.backgroundKey)
                                 Surface(
-                                    color = when {
-                                        focused -> preset.accentColor
-                                        selected -> preset.surfaceElevatedTint
-                                        else -> palette.surfaceElevated
-                                    },
-                                    shape = RoundedCornerShape(14.dp),
-                                    border = if (focused) {
-                                        BorderStroke(2.dp, preset.focusRingColor)
-                                    } else null,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(14.dp))
+                                    color = palette.surfaceElevated,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = if (focused || selected) BorderStroke(2.dp, preset.focusRingColor) else null,
+                                    modifier = Modifier.width(114.dp)
+                                        .clip(RoundedCornerShape(12.dp))
                                         .tvClickable(
                                             onFocusChangedState = { focused = it },
                                             onClick = {
-                                                onUpdateSettings { it.copy(theme = preset) }
+                                                onUpdateSettings { it.withCrystalTheme(preset) }
                                             }
                                         )
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(22.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    Brush.linearGradient(
-                                                        listOf(preset.accentColor, preset.backgroundColor)
-                                                    )
-                                                ),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            if (selected) {
-                                                Icon(Icons.Default.Check, null, tint = preset.onAccentColor, modifier = Modifier.size(13.dp))
-                                            }
+                                    Column {
+                                        Box(Modifier.fillMaxWidth().height(54.dp)) {
+                                            ProfileBackgroundSurface(background, customUrl = null, isTile = true)
                                         }
                                         Text(
                                             text = if (isAr) preset.displayNameAr else preset.displayNameEn,
-                                            color = if (focused) preset.onAccentColor else LumaTextPrimary,
+                                            color = if (selected || focused) preset.focusRingColor else LumaTextPrimary,
                                             fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(8.dp)
                                         )
                                     }
                                 }
                             }
                         }
                     }
-                }
-            }
-
-            // 2. Independent Accent Color Override
-            rememberedSettingsItem(screenMemory, group, "accent_color", 2) {
-                SettingSectionCard(title = qString(R.string.appearance_accent_title)) {
-                    HelpTextLine(qString(R.string.appearance_accent_help))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        AccentColorChoice.entries.forEach { choice ->
-                            val selected = settings.accentColor == choice
-                            var focused by remember { mutableStateOf(false) }
-                            val swatchColor = choice.colorHex?.let { Color(it) } ?: settings.theme.accentColor
-                            Surface(
-                                color = if (focused) palette.accent else if (selected) palette.surfaceElevated else palette.surface,
-                                shape = RoundedCornerShape(999.dp),
-                                border = if (focused) BorderStroke(2.dp, palette.focusRing) else null,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .tvClickable(
-                                        onFocusChangedState = { focused = it },
-                                        onClick = { onUpdateSettings { it.copy(accentColor = choice) } }
-                                    )
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .clip(CircleShape)
-                                            .background(swatchColor)
-                                    )
-                                    Text(
-                                        text = if (isAr) choice.labelAr else choice.labelEn,
-                                        color = if (focused) palette.onAccent else LumaTextPrimary,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    Spacer(Modifier.height(10.dp))
+                    SettingToggleRow(
+                        label = qString(R.string.appearance_amoled_toggle),
+                        checked = settings.amoledPureBlack,
+                        modifier = Modifier
+                            .focusRequester(amoledRowFocus)
+                            .focusProperties {
+                                up = themeBtnFocus
+                                down = bgBtnFocus
+                            },
+                        onCheckedChange = { enabled -> onUpdateSettings { it.copy(amoledPureBlack = enabled) } }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    ActiveProfileBackgroundCard(
+                        settings = settings,
+                        modifier = Modifier
+                            .focusRequester(bgBtnFocus)
+                            .focusProperties { up = amoledRowFocus },
+                        onUpdateSettings = onUpdateSettings
+                    )
                 }
             }
 
             // 4. Font Family & Text Scale
-            rememberedSettingsItem(screenMemory, group, "font_and_scale", 3) {
+            rememberedSettingsItem(screenMemory, group, "font_and_scale", 2) {
                 SettingSectionCard(title = qString(R.string.appearance_font_title)) {
                     HelpTextLine(qString(R.string.appearance_font_help))
                     FlowRow(
@@ -1369,7 +1393,7 @@ private fun AppearanceSectionPane(
             }
 
             // 4b. Interface Size (Full-screen LocalDensity scale, synced per device class)
-            rememberedSettingsItem(screenMemory, group, "screen_size", 4) {
+            rememberedSettingsItem(screenMemory, group, "screen_size", 3) {
                 val steps = remember { listOf(75, 80, 85, 90, 95, 100) }
                 val stepRequesters = remember { steps.associateWith { FocusRequester() } }
                 val activeStep by rememberUpdatedState(
@@ -1409,7 +1433,7 @@ private fun AppearanceSectionPane(
             }
 
             // 5. Language (System Default + Manual, RTL-safe)
-            rememberedSettingsItem(screenMemory, group, "language", 5) {
+            rememberedSettingsItem(screenMemory, group, "language", 4) {
                 SettingSectionCard(title = qString(R.string.appearance_lang_title)) {
                     HelpTextLine(qString(R.string.appearance_lang_help))
                     FlowRow(
@@ -1427,7 +1451,7 @@ private fun AppearanceSectionPane(
                 }
             }
 
-            rememberedSettingsItem(screenMemory, group, "app_icon", 6) {
+            rememberedSettingsItem(screenMemory, group, "app_icon", 5) {
                 SettingSectionCard(title = qString(R.string.appearance_icon_title)) {
                     HelpTextLine(qString(R.string.appearance_icon_help))
                     SettingsPicker(qString(R.string.appearance_icon_title)) {
@@ -1436,9 +1460,6 @@ private fun AppearanceSectionPane(
                         }
                     }
                 }
-            }
-            rememberedSettingsItem(screenMemory, group, "active_background", 7) {
-                ActiveProfileBackgroundCard(settings, onUpdateSettings)
             }
         } else {
             rememberedSettingsItem(screenMemory, group, "home_visibility", 1) {
@@ -1584,10 +1605,12 @@ private fun AppearanceSectionPane(
 
             // 4. Continue Watching (Show/Hide, Sort, Action on Select)
             rememberedSettingsItem(screenMemory, group, "continue_watching", 3) {
+                val cwToggleFocus = remember { FocusRequester() }
                 SettingSectionCard(title = qString(R.string.home_cw_title)) {
                     SettingToggleRow(
                         label = qString(R.string.home_cw_show),
                         checked = settings.showContinueWatching,
+                        modifier = Modifier.focusRequester(cwToggleFocus),
                         onCheckedChange = { v -> onUpdateSettings { it.copy(showContinueWatching = v) } }
                     )
 
@@ -1603,6 +1626,7 @@ private fun AppearanceSectionPane(
                                 SelectablePillOption(
                                     label = if (isAr) sort.labelAr else sort.labelEn,
                                     selected = settings.continueWatchingSort == sort,
+                                    modifier = Modifier.focusProperties { up = cwToggleFocus },
                                     onClick = { onUpdateSettings { it.copy(continueWatchingSort = sort) } }
                                 )
                             }
@@ -1667,6 +1691,13 @@ private fun AppearanceSectionPane(
                                 onUpdateSettings { it.copy(sidebarAutoHide = true) }
                             }
                         }
+                    }
+                }
+            }
+            if (onOpenCollections != null) {
+                rememberedSettingsItem(screenMemory, group, "collections", if (showsSidebar) 7 else 6) {
+                    SettingSectionCard(qString(R.string.collections_title)) {
+                        SelectablePillOption(qString(R.string.collections_manage), false, onClick = onOpenCollections)
                     }
                 }
             }
@@ -1996,10 +2027,13 @@ private fun PlaybackSectionPane(
         }
 
         rememberedSettingsItem(screenMemory, SettingsGroup.PLAYBACK, "automation", 6) {
+            val autoPlayFocus = remember { FocusRequester() }
+            val skipOutroFocus = remember { FocusRequester() }
             SettingSectionCard(title = qString(R.string.playback_automation_title)) {
                 SettingToggleRow(
                     label = qString(R.string.playback_autoplay_label),
                     checked = settings.autoPlayNext,
+                    modifier = Modifier.focusRequester(autoPlayFocus),
                     onCheckedChange = { v -> onUpdateSettings { it.copy(autoPlayNext = v) } }
                 )
                 if (settings.autoPlayNext) {
@@ -2011,6 +2045,10 @@ private fun PlaybackSectionPane(
                             SelectablePillOption(
                                 label = "${sec}s",
                                 selected = settings.nextEpisodeCountdownSec == sec,
+                                modifier = Modifier.focusProperties {
+                                    up = autoPlayFocus
+                                    down = skipOutroFocus
+                                },
                                 onClick = { onUpdateSettings { it.copy(nextEpisodeCountdownSec = sec) } }
                             )
                         }
@@ -2020,6 +2058,7 @@ private fun PlaybackSectionPane(
                 SettingToggleRow(
                     label = qString(R.string.playback_skip_outro_label),
                     checked = settings.skipOutroEnabled,
+                    modifier = Modifier.focusRequester(skipOutroFocus),
                     onCheckedChange = { v -> onUpdateSettings { it.copy(skipOutroEnabled = v) } }
                 )
                 HelpTextLine(qString(R.string.playback_skip_outro_help))
@@ -2452,6 +2491,7 @@ private fun SystemSectionPane(
                     }
 
                     Spacer(Modifier.height(12.dp))
+                    val whatsNewToggleFocus = remember { FocusRequester() }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2467,6 +2507,7 @@ private fun SystemSectionPane(
                             SelectablePillOption(
                                 label = if (isAr) ch.labelAr else ch.labelEn,
                                 selected = settings.updateChannel == ch,
+                                modifier = Modifier.focusProperties { down = whatsNewToggleFocus },
                                 onClick = {
                                     if (settings.updateChannel != ch) {
                                         onUpdateSettings { it.copy(updateChannel = ch) }
@@ -2484,6 +2525,7 @@ private fun SystemSectionPane(
                     SettingToggleRow(
                         label = qString(R.string.update_show_whats_new_after_label),
                         checked = settings.showWhatsNewAfterUpdate,
+                        modifier = Modifier.focusRequester(whatsNewToggleFocus),
                         onCheckedChange = { enabled ->
                             onUpdateSettings { it.copy(showWhatsNewAfterUpdate = enabled) }
                         }
@@ -3107,6 +3149,7 @@ private fun SettingsSubPageContent(
     onRetryPinMigration: () -> Unit = {},
     companionUrl: String,
     account: AccountUi,
+    screenMemory: ScreenMemory? = null,
     listState: LazyListState = rememberLazyListState(),
     onBack: () -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
@@ -3170,12 +3213,12 @@ private fun SettingsSubPageContent(
 
         when (subPage) {
             SettingsSubPage.ACCOUNT -> {
-                item(key = "quern_account") {
+                rememberedSettingsItem(screenMemory, SettingsGroup.ACCOUNT, "quern_account", 1) {
                     QuernAccountCard(account = account)
                 }
 
                 // Portable Settings Backup (Strictly NO Secrets)
-                item(key = "settings_export_import") {
+                rememberedSettingsItem(screenMemory, SettingsGroup.ACCOUNT, "settings_export_import", 2) {
                     var showExportDialog by remember { mutableStateOf(false) }
                     var showImportDialog by remember { mutableStateOf(false) }
                     var portable by remember { mutableStateOf(false) }
@@ -3391,7 +3434,7 @@ private fun SettingsSubPageContent(
             }
 
             SettingsSubPage.INTEGRATION_HUB -> {
-                item(key = "integration_services") {
+                rememberedSettingsItem(screenMemory, SettingsGroup.INTEGRATIONS, "integration_services", 1) {
                     var showStremioDialog by remember { mutableStateOf(false) }
                     val stremioBtnFocus = remember { FocusRequester() }
                     DialogFocusReturnEffect(isOpen = showStremioDialog, isTv = isTv, openerFocus = stremioBtnFocus)
@@ -3466,7 +3509,7 @@ private fun SettingsSubPageContent(
 
                 }
                 if (isTvDevice) {
-                    item(key = "phone_companion") {
+                    rememberedSettingsItem(screenMemory, SettingsGroup.INTEGRATIONS, "phone_companion", 2) {
                         QuernCompanionSignInCard(
                             url = addonsQrUrl,
                             session = companionSession,
@@ -3481,7 +3524,7 @@ private fun SettingsSubPageContent(
             }
 
             SettingsSubPage.PROFILES -> {
-                item(key = "profiles_manager") {
+                rememberedSettingsItem(screenMemory, SettingsGroup.PROFILE, "profiles_manager", 1) {
                     ProfilesManagerSection(
                         settings = settings,
                         pinMigrationState = pinMigrationState,
@@ -3490,7 +3533,7 @@ private fun SettingsSubPageContent(
                         onUpdateSettings = onUpdateSettings
                     )
                 }
-                item(key = "clear_profile_history") {
+                rememberedSettingsItem(screenMemory, SettingsGroup.PROFILE, "clear_profile_history", 2) {
                     ClearProfileHistoryCard(settings.activeProfile, onClearProfileHistory)
                 }
             }
@@ -3594,15 +3637,17 @@ private fun SettingsChoiceRow(label: String, content: @Composable androidx.compo
 
 
 @Composable
-private fun ActiveProfileBackgroundCard(settings: AppSettings, onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit) {
+private fun ActiveProfileBackgroundCard(
+    settings: AppSettings,
+    modifier: Modifier = Modifier,
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
+) {
     val profile = settings.activeProfile
     var selecting by remember { mutableStateOf(false) }
     val opener = remember { FocusRequester() }
     DialogFocusReturnEffect(selecting, LocalQuernLayout.current == QuernLayoutClass.TV, opener)
-    SettingSectionCard(qString(R.string.profile_choose_background)) {
-        SelectablePillOption(qString(R.string.settings_choose_background), false, Modifier.focusRequester(opener)) {
-            selecting = true
-        }
+    SelectablePillOption(qString(R.string.settings_choose_background), false, modifier.focusRequester(opener)) {
+        selecting = true
     }
     if (selecting) {
         AlertDialog(
@@ -3611,7 +3656,7 @@ private fun ActiveProfileBackgroundCard(settings: AppSettings, onUpdateSettings:
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                     com.quern.app.ui.components.ProfileBackgroundPicker(
-                        selectedKey = profile.backgroundKey,
+                        selectedKey = profile.backgroundKey ?: settings.theme.backgroundKey,
                         customUrl = profile.backgroundUrl,
                         onSelectPreset = { key ->
                             onUpdateSettings { current ->
@@ -3695,9 +3740,9 @@ internal fun SettingSectionCard(
 ) {
     val palette = LocalQuernPalette.current
     Surface(
-        color = Color.White.copy(alpha = 0.035f),
+        color = if (palette.amoled) palette.surface else Color.White.copy(alpha = 0.035f),
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+        border = BorderStroke(1.dp, if (palette.amoled) palette.border else Color.White.copy(alpha = 0.08f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(20.dp)) {
@@ -3714,6 +3759,7 @@ internal fun SelectablePillOption(
     selected: Boolean,
     modifier: Modifier = Modifier,
     onFocused: () -> Unit = {},
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     val palette = LocalQuernPalette.current
@@ -3731,10 +3777,11 @@ internal fun SelectablePillOption(
         shape = RoundedCornerShape(999.dp),
         border = if (focused) BorderStroke(2.dp, palette.focusRing) else null,
         modifier = modifier
-            .rememberSettingsControlFocus("pill:$label")
+            .rememberSettingsControlFocus("pill:$label", searchPreferred = selected)
             .then(compactTouchTarget())
             .clip(RoundedCornerShape(999.dp))
             .tvClickable(
+                enabled = enabled,
                 onFocusChangedState = { focused = it },
                 onFocused = onFocused,
                 onClick = onClick
@@ -3779,8 +3826,8 @@ private fun SettingToggleRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .then(if (enabled) Modifier.rememberSettingsControlFocus("toggle:$label") else Modifier)
-            .then(if (isCompact) Modifier.heightIn(min = 48.dp) else Modifier)
             .clip(RoundedCornerShape(12.dp))
             .background(if (enabled && focused) palette.accent else Color.Transparent)
             .border(
@@ -3808,13 +3855,7 @@ private fun SettingToggleRow(
             checked = checked,
             onCheckedChange = null,
             enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedTrackColor = Color.White,
-                checkedThumbColor = Color(0xFF11151E),
-                uncheckedTrackColor = Color.Transparent,
-                uncheckedBorderColor = Color.White.copy(alpha = if (focused) 1f else 0.60f),
-                uncheckedThumbColor = Color.White.copy(alpha = if (focused) 1f else 0.70f)
-            ),
+            colors = quernSwitchColors(onAccentSurface = enabled && focused),
             modifier = Modifier.focusProperties { canFocus = false }
         )
     }

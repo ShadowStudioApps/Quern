@@ -95,6 +95,7 @@ fun SearchScreen(
     onSearchSubmit: () -> Unit,
     onExitToSidebar: (() -> Unit)? = null,
     personTitle: String? = null,
+    folderTitle: String? = null,
     onItemClick: (MediaItem) -> Unit
 ) {
     val palette = LocalQuernPalette.current
@@ -165,7 +166,7 @@ fun SearchScreen(
             )
     ) {
         Text(
-            text = personTitle ?: qString(R.string.search_everywhere_title),
+            text = folderTitle ?: personTitle ?: qString(R.string.search_everywhere_title),
             color = LumaTextPrimary,
             fontSize = if (isTv) 26.sp else 22.sp,
             fontFamily = FontFamily.Serif,
@@ -174,84 +175,87 @@ fun SearchScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        Surface(
-            color = Color.White.copy(alpha = 0.035f),
-            shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically
+        if (folderTitle == null) {
+            Surface(
+                color = Color.White.copy(alpha = 0.035f),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                OutlinedTextField(
-                    value = fieldValue,
-                    onValueChange = { updated ->
-                        fieldValue = updated
-                        if (updated.text != query) onQueryChange(updated.text)
-                    },
-                    readOnly = isTvDevice && !editingSearch,
-                    placeholder = { Text(qString(R.string.search_placeholder), color = LumaTextSecondary, maxLines = 1) },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = palette.focusRing) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = {
-                        keyboard?.hide()
-                        editingSearch = false
-                        onSearchSubmit()
-                    }),
-                    shape = RoundedCornerShape(999.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = palette.glassElevated,
-                        unfocusedContainerColor = palette.glassSurface,
-                        focusedBorderColor = palette.focusRing,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.08f),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White
-                    ),
-                    modifier = Modifier.weight(1f)
-                        .focusRequester(searchInputFocus)
-                        .onFocusChanged { if (!it.hasFocus) editingSearch = false }
-                        .onPreviewKeyEvent { event ->
-                            if (isTvDevice && onExitToSidebar != null && event.key == towardSidebar &&
-                                (!editingSearch || fieldValue.selection == TextRange.Zero)
-                            ) {
-                                if (event.type == KeyEventType.KeyDown) {
-                                    keyboard?.hide()
-                                    editingSearch = false
-                                    onExitToSidebar()
-                                }
-                                true
-                            } else if (isTvDevice && !editingSearch &&
-                                (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter)
-                            ) {
-                                if (event.type == KeyEventType.KeyUp) editingSearch = true
-                                true
-                            } else false
-                        }
-                )
-                Spacer(Modifier.width(10.dp))
-                Surface(
-                    color = Color.White,
-                    shape = RoundedCornerShape(999.dp),
-                    border = if (submitFocused) BorderStroke(2.dp, palette.accent) else null,
-                    modifier = Modifier.heightIn(min = 48.dp).tvClickable(
-                        onFocusChangedState = { submitFocused = it },
-                        onClick = {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = fieldValue,
+                        onValueChange = { updated ->
+                            fieldValue = updated
+                            if (updated.text != query) onQueryChange(updated.text)
+                        },
+                        readOnly = isTvDevice && !editingSearch,
+                        placeholder = { Text(qString(R.string.search_placeholder), color = LumaTextSecondary, maxLines = 1) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = palette.focusRing) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = {
                             keyboard?.hide()
                             editingSearch = false
                             onSearchSubmit()
-                        }
+                        }),
+                        shape = RoundedCornerShape(999.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = palette.glassElevated,
+                            unfocusedContainerColor = palette.glassSurface,
+                            focusedBorderColor = palette.focusRing,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.08f),
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        modifier = Modifier.weight(1f)
+                            .focusRequester(searchInputFocus)
+                            .onFocusChanged { if (!it.hasFocus) editingSearch = false }
+                            .onPreviewKeyEvent { event ->
+                                if (isTvDevice && onExitToSidebar != null && event.key == towardSidebar &&
+                                    (!editingSearch || fieldValue.selection == TextRange.Zero)
+                                ) {
+                                    if (event.type == KeyEventType.KeyDown) {
+                                        keyboard?.hide()
+                                        editingSearch = false
+                                        onExitToSidebar()
+                                    }
+                                    true
+                                } else if (isTvDevice && !editingSearch &&
+                                    (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter)
+                                ) {
+                                    if (event.type == KeyEventType.KeyUp) editingSearch = true
+                                    true
+                                } else false
+                            }
                     )
-                ) {
-                    Text(
-                        qString(R.string.search_button),
-                        color = Color.Black,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 15.dp)
-                    )
+                    Spacer(Modifier.width(10.dp))
+                    Surface(
+                        color = Color.White,
+                        shape = RoundedCornerShape(999.dp),
+                        border = if (submitFocused) BorderStroke(2.dp, palette.accent) else null,
+                        modifier = Modifier.heightIn(min = 48.dp).tvClickable(
+                            onFocusChangedState = { submitFocused = it },
+                            onClick = {
+                                keyboard?.hide()
+                                editingSearch = false
+                                onSearchSubmit()
+                            }
+                        )
+                    ) {
+                        Text(
+                            qString(R.string.search_button),
+                            color = Color.Black,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 15.dp)
+                        )
+                    }
                 }
             }
+
         }
 
         Spacer(Modifier.height(18.dp))
@@ -264,9 +268,9 @@ fun SearchScreen(
                         modifier = Modifier.align(Alignment.Center)
                     )
                 }
-                results.isEmpty() && query.isNotBlank() -> {
+                results.isEmpty() && (query.isNotBlank() || folderTitle != null) -> {
                     Text(
-                        text = qString(R.string.search_no_results, query),
+                        text = qString(R.string.search_no_results, folderTitle ?: query),
                         color = LumaTextSecondary,
                         modifier = Modifier.align(Alignment.Center)
                     )

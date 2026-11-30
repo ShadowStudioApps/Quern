@@ -83,6 +83,7 @@ internal fun HomeRowOrderSubPage(
     tmdbConfig: TmdbConfig,
     hiddenCatalogKeys: Set<String>,
     homeRowOrder: List<String>,
+    collectionRows: List<com.quern.app.domain.model.HomeRowDescriptor> = emptyList(),
     isTv: Boolean,
     listState: LazyListState = rememberLazyListState(),
     screenMemory: ScreenMemory? = null,
@@ -93,13 +94,13 @@ internal fun HomeRowOrderSubPage(
     val palette = LocalQuernPalette.current
     val isCompact = LocalQuernLayout.current == QuernLayoutClass.COMPACT
 
-    val defaultRows = remember(addons, mediaServers, tmdbConfig, hiddenCatalogKeys) {
+    val defaultRows = remember(addons, mediaServers, tmdbConfig, hiddenCatalogKeys, collectionRows) {
         buildDefaultHomeRowDescriptors(
             addons = addons,
             mediaServers = mediaServers,
             tmdbConfig = tmdbConfig,
             hiddenCatalogKeys = hiddenCatalogKeys
-        )
+        ) + collectionRows
     }
     val defaultKeys = remember(defaultRows) { defaultRows.map { it.key } }
 

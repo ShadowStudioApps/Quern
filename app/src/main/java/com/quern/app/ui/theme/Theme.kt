@@ -68,15 +68,17 @@ data class QuernPalette(
     val border: Color,
     val ambientGlow: Color = Color(0xFF294E7A),
     val isGlossy: Boolean = false,
-    val isMonochrome: Boolean = false
+    val isMonochrome: Boolean = false,
+    val amoled: Boolean = false,
+    val crystalBackgroundKey: String = AppThemePreset.ONYX.backgroundKey
 ) {
     /** Frosted translucent card surface that lets the blurred theme backdrop breathe through. */
     val glassSurface: Color
-        get() = surface.copy(alpha = if (isGlossy) 0.64f else 0.58f)
+        get() = if (amoled) surface else surface.copy(alpha = if (isGlossy) 0.64f else 0.58f)
 
     /** Slightly denser frosted pill/input surface for high contrast over blurred glows. */
     val glassElevated: Color
-        get() = surfaceElevated.copy(alpha = if (isGlossy) 0.74f else 0.68f)
+        get() = if (amoled) surfaceElevated else surfaceElevated.copy(alpha = if (isGlossy) 0.74f else 0.68f)
 }
 
 /**
@@ -210,10 +212,9 @@ private val QuernTypography = Typography(
 
 @Composable
 fun QuernTheme(
-    themePreset: AppThemePreset = AppThemePreset.GLOSSY_BLACK,
-    amoledPureBlack: Boolean = true,
+    themePreset: AppThemePreset = AppThemePreset.ONYX,
+    amoledPureBlack: Boolean = false,
     language: AppLanguage = AppLanguage.SYSTEM,
-    accentOverrideHex: Long? = null,
     fontScaleMultiplier: Float = 1.0f,
     fontFamilyChoice: FontFamily = FontFamily.Default,
     content: @Composable () -> Unit
@@ -229,43 +230,26 @@ fun QuernTheme(
         baseContext.createConfigurationContext(cfg).resources
     }
 
-    val resolvedAccent = accentOverrideHex?.let { Color(it) } ?: themePreset.accentColor
-    val resolvedOnAccent = if (accentOverrideHex != null) {
-        // Exact WCAG 2.1 crossover luminance (sqrt(1.05 * 0.05) - 0.05 = 0.1791): guarantees >= 4.58:1 contrast
-        if (resolvedAccent.luminance() > 0.1791f) Color(0xFF04070D) else Color.White
-    } else {
-        themePreset.onAccentColor
-    }
-    val resolvedFocusRing = if (accentOverrideHex != null) {
-        // Blend slightly toward white so D-Pad focus rings always pop clearly on dark/AMOLED surfaces
-        Color(
-            red = (resolvedAccent.red * 0.65f + 0.35f).coerceIn(0f, 1f),
-            green = (resolvedAccent.green * 0.65f + 0.35f).coerceIn(0f, 1f),
-            blue = (resolvedAccent.blue * 0.65f + 0.35f).coerceIn(0f, 1f),
-            alpha = 1f
-        )
-    } else {
-        themePreset.focusRingColor
-    }
-
-    val isGlossy = themePreset == AppThemePreset.GLOSSY_BLACK
-    val isMonochrome = isGlossy || themePreset == AppThemePreset.LIGHT_GRAY
-    val bg = if (isGlossy || amoledPureBlack) Color(0xFF000000) else themePreset.backgroundColor
-    val surf = themePreset.surfaceTint
-    val elev = themePreset.surfaceElevatedTint
-    val border = themePreset.borderTint
+    val isGlossy = themePreset == AppThemePreset.ONYX && !amoledPureBlack
+    val isMonochrome = themePreset == AppThemePreset.ONYX || themePreset == AppThemePreset.SILVER
+    val bg = if (amoledPureBlack) Color.Black else themePreset.backgroundColor
+    val surf = if (amoledPureBlack) Color(0xFF050505) else themePreset.surfaceTint
+    val elev = if (amoledPureBlack) Color(0xFF101010) else themePreset.surfaceElevatedTint
+    val border = if (amoledPureBlack) Color(0xFF373737) else themePreset.borderTint
 
     val palette = QuernPalette(
         background = bg,
         surface = surf,
         surfaceElevated = elev,
-        accent = resolvedAccent,
-        focusRing = resolvedFocusRing,
-        onAccent = resolvedOnAccent,
+        accent = themePreset.accentColor,
+        focusRing = themePreset.focusRingColor,
+        onAccent = themePreset.onAccentColor,
         border = border,
         ambientGlow = themePreset.ambientGlowColor,
         isGlossy = isGlossy,
-        isMonochrome = isMonochrome
+        isMonochrome = isMonochrome,
+        amoled = amoledPureBlack,
+        crystalBackgroundKey = themePreset.backgroundKey
     )
 
     val scaledTypography = remember(fontScaleMultiplier, fontFamilyChoice) {
@@ -279,7 +263,7 @@ fun QuernTheme(
         )
     }
 
-    val colorScheme = darkColorScheme(
+    val themeScheme = darkColorScheme(
         primary = palette.accent,
         onPrimary = palette.onAccent,
         secondary = palette.focusRing,
@@ -294,6 +278,14 @@ fun QuernTheme(
         outline = palette.border,
         error = LumaRed
     )
+
+    val colorScheme = if (amoledPureBlack) themeScheme.copy(
+        surfaceContainer = surf,
+        surfaceContainerLow = surf,
+        surfaceContainerLowest = Color.Black,
+        surfaceContainerHigh = elev,
+        surfaceContainerHighest = elev
+    ) else themeScheme
 
     val layoutDir = if (effectiveLang.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
     val baseDensity = LocalDensity.current

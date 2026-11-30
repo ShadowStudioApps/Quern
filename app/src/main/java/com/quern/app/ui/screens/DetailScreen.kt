@@ -62,7 +62,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -80,10 +80,13 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
+import com.quern.app.ui.components.DetailScrimTransformation
 import com.quern.app.ui.components.LocalQuernLayout
 import com.quern.app.ui.components.QuernLayoutClass
+import com.quern.app.ui.components.upgradeTmdbBackdropUrl
 import com.quern.app.BuildConfig
 import com.quern.app.R
 import com.quern.app.domain.model.Episode
@@ -184,26 +187,46 @@ fun DetailScreen(
 
     val artworkUrl = item.backdropUrl ?: item.posterUrl
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val detailMelt = remember(isTv, isRtl) {
-        HeroMeltTransformation(
-            aspectBucket = if (isTv) 26 else 16,
+    val isCompactDetail = LocalQuernLayout.current == QuernLayoutClass.COMPACT
+    val useFullScreenBackdrop = !isCompactDetail
+
+    val fullBackdropReq = remember(artworkUrl, useFullScreenBackdrop, isRtl) {
+        if (!useFullScreenBackdrop || artworkUrl.isNullOrBlank()) null else {
+            val dm = context.resources.displayMetrics
+            val targetW = dm.widthPixels.coerceIn(720, 1920)
+            val targetH = dm.heightPixels.coerceIn(405, 1080)
+            ImageRequest.Builder(context)
+                .data(upgradeTmdbBackdropUrl(artworkUrl, targetW))
+                .size(targetW, targetH)
+                .precision(Precision.INEXACT)
+                .transformations(DetailScrimTransformation(isRtl = isRtl))
+                // Release full-screen bitmap immediately when Details closes (disk cache still avoids re-fetching).
+                .memoryCachePolicy(CachePolicy.DISABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .crossfade(true)
+                .build()
+        }
+    }
+    val compactDetailMelt = remember(isCompactDetail, isRtl) {
+        if (!isCompactDetail) null else HeroMeltTransformation(
+            aspectBucket = 16,
             fadeStartEdge = true,
             isRtl = isRtl,
             bottomFadeStart = 0.44f,
             startFadeEnd = 0.48f,
             bakeTextShadow = true,
             textShadowCenterY = 0.48f,
-            textShadowRadiusFrac = if (isTv) 0.50f else 0.85f,
+            textShadowRadiusFrac = 0.85f,
             bakeTopWhisper = false
         )
     }
-    val backdropReq = remember(artworkUrl, detailMelt) {
-        if (artworkUrl.isNullOrBlank()) null else {
+    val compactBackdropReq = remember(artworkUrl, compactDetailMelt) {
+        if (compactDetailMelt == null || artworkUrl.isNullOrBlank()) null else {
             ImageRequest.Builder(context)
                 .data(artworkUrl)
                 .size(HERO_DECODE_WIDTH_PX, HERO_DECODE_HEIGHT_PX)
                 .precision(Precision.INEXACT)
-                .transformations(detailMelt)
+                .transformations(compactDetailMelt)
                 .crossfade(true)
                 .build()
         }
@@ -213,10 +236,25 @@ fun DetailScreen(
         formatRuntimeReadable(detail.runtime)
     }
 
-    // Transparent root: falls back to QuernApp's ProfileBackgroundLayer when artworkUrl is null.
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Blurred ambient title backdrop (48x27 bilinear stretch + dark veil + vignette) behind both stages.
-        AmbientBlurredBackdrop(imageUrl = artworkUrl)
+    // Transparent root (pure black with AMOLED); falls back to QuernApp's ProfileBackgroundLayer when artworkUrl is null.
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (palette.amoled) Modifier.background(Color.Black) else Modifier)
+    ) {
+        if (useFullScreenBackdrop) {
+            if (fullBackdropReq != null) {
+                AsyncImage(
+                    model = fullBackdropReq,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        } else {
+            // Compact phones keep their blurred ambient backdrop + melted top artwork layout.
+            AmbientBlurredBackdrop(imageUrl = artworkUrl)
+        }
 
         AnimatedContent(
             targetState = showStreamsOverlay,
@@ -244,19 +282,18 @@ fun DetailScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .drawBehind {
+                            .drawWithCache {
                                 val rtl = layoutDirection == LayoutDirection.Rtl
-                                drawRect(
-                                    Brush.horizontalGradient(
-                                        colorStops = arrayOf(
-                                            0.0f to Color.Black.copy(alpha = 0.20f),
-                                            0.45f to Color.Black.copy(alpha = 0.28f),
-                                            1.0f to Color.Black.copy(alpha = 0.54f)
-                                        ),
-                                        startX = if (rtl) size.width else 0f,
-                                        endX = if (rtl) 0f else size.width
-                                    )
+                                val brush = Brush.horizontalGradient(
+                                    colorStops = arrayOf(
+                                        0.0f to Color.Black.copy(alpha = 0.24f),
+                                        0.45f to Color.Black.copy(alpha = 0.42f),
+                                        1.0f to Color.Black.copy(alpha = 0.72f)
+                                    ),
+                                    startX = if (rtl) size.width else 0f,
+                                    endX = if (rtl) 0f else size.width
                                 )
+                                onDrawBehind { drawRect(brush) }
                             }
                     )
 
@@ -442,22 +479,19 @@ fun DetailScreen(
                 }
 
                 Box(modifier = Modifier.fillMaxSize()) {
-                    // Crisp upper hero artwork melting smoothly to transparent into the blurred
-                    // ambient backdrop (both readability shadow and alpha melt baked once via
-                    // HeroMeltTransformation — zero offscreen FBO and zero per-frame radial gradients).
-                    if (backdropReq != null) {
+                    // Compact phones keep their melted upper hero artwork over AmbientBlurredBackdrop.
+                    if (compactBackdropReq != null) {
                         AsyncImage(
-                            model = backdropReq,
+                            model = compactBackdropReq,
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .fillMaxHeight(if (isTv) 0.68f else 0.50f)
+                                .fillMaxHeight(0.50f)
                                 .align(Alignment.TopCenter)
                         )
                     }
 
-                    val isCompactDetail = LocalQuernLayout.current == QuernLayoutClass.COMPACT
                     val navBarBottom = if (isTv) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                     val detailsListState = rememberLazyListState()
                     val castListState = rememberLazyListState()
@@ -882,9 +916,19 @@ fun DetailScreen(
                                                 shape = RoundedCornerShape(14.dp)
                                             )
                                     ) {
-                                        if (backdropReq != null) {
+                                        val trailerThumbReq = remember(artworkUrl) {
+                                            if (artworkUrl.isNullOrBlank()) null else {
+                                                ImageRequest.Builder(context)
+                                                    .data(artworkUrl)
+                                                    .size(480, 270)
+                                                    .precision(Precision.INEXACT)
+                                                    .crossfade(true)
+                                                    .build()
+                                            }
+                                        }
+                                        if (trailerThumbReq != null) {
                                             AsyncImage(
-                                                model = backdropReq,
+                                                model = trailerThumbReq,
                                                 contentDescription = qString(R.string.detail_official_trailer),
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier.fillMaxSize()

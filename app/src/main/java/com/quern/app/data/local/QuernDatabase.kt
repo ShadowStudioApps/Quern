@@ -247,9 +247,10 @@ abstract class SourceMemoryDao {
         FavoriteEntity::class,
         MediaServerEntity::class,
         TombstoneEntity::class,
-        SourceMemoryEntity::class
+        SourceMemoryEntity::class,
+        CollectionSetEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class QuernDatabase : RoomDatabase() {
@@ -259,6 +260,7 @@ abstract class QuernDatabase : RoomDatabase() {
     abstract fun mediaServerDao(): MediaServerDao
     abstract fun tombstoneDao(): TombstoneDao
     abstract fun sourceMemoryDao(): SourceMemoryDao
+    abstract fun collectionDao(): CollectionDao
 
     companion object {
         /**
@@ -267,8 +269,14 @@ abstract class QuernDatabase : RoomDatabase() {
          */
         fun build(context: Context, legacyProfileId: String): QuernDatabase =
             Room.databaseBuilder(context.applicationContext, QuernDatabase::class.java, "quern.db")
-                .addMigrations(migration1To2(legacyProfileId), MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(migration1To2(legacyProfileId), MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
+
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS collection_sets (id INTEGER NOT NULL PRIMARY KEY, payload TEXT NOT NULL)")
+            }
+        }
 
         internal val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {

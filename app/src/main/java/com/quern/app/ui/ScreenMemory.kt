@@ -168,6 +168,32 @@ class ScreenMemory {
 
     internal fun getSettingsFocus(group: SettingsGroup): SettingsFocusTarget? = settingsLastFocus[group]
 
+    private data class SearchControl(
+        val id: String,
+        val requester: FocusRequester,
+        val preferred: Boolean
+    )
+    private val searchControls = mutableMapOf<Pair<SettingsGroup, Int>, MutableList<SearchControl>>()
+
+    internal fun registerSearchControl(group: SettingsGroup, row: Int, id: String,
+                                       requester: FocusRequester, preferred: Boolean) {
+        searchControls.getOrPut(group to row) { mutableListOf() }
+            .add(SearchControl(id, requester, preferred))
+    }
+
+    internal fun unregisterSearchControl(group: SettingsGroup, row: Int, requester: FocusRequester) {
+        val key = group to row
+        searchControls[key]?.let { targets ->
+            targets.removeAll { it.requester === requester }
+            if (targets.isEmpty()) searchControls.remove(key)
+        }
+    }
+
+    internal fun tryFocusSearchControl(group: SettingsGroup, row: Int, title: String): Boolean =
+        searchControls[group to row].orEmpty()
+            .sortedByDescending { if (it.id.substringAfter(':') == title) 2 else if (it.preferred) 1 else 0 }
+            .any { runCatching { it.requester.requestFocus(); true }.getOrDefault(false) }
+
     internal fun registerSettingsControl(
         group: SettingsGroup,
         rowKey: String,
@@ -271,13 +297,15 @@ internal fun SettingsRowFocusScope(
  * Settings and returning restores focus to the exact row and control.
  */
 @Composable
-internal fun Modifier.rememberSettingsControlFocus(controlId: String): Modifier {
+internal fun Modifier.rememberSettingsControlFocus(controlId: String, searchPreferred: Boolean = false): Modifier {
     val scope = LocalSettingsRowScope.current ?: return this
     val controlKey = "${scope.rowKey}:$controlId"
     val requester = remember(scope.group, controlKey) { FocusRequester() }
-    DisposableEffect(scope.memory, scope.group, scope.rowKey, controlKey, requester) {
+    DisposableEffect(scope.memory, scope.group, scope.rowKey, controlKey, requester, searchPreferred) {
         scope.memory.registerSettingsControl(scope.group, scope.rowKey, controlKey, requester)
+        scope.memory.registerSearchControl(scope.group, scope.rowIndex, controlId, requester, searchPreferred)
         onDispose {
+            scope.memory.unregisterSearchControl(scope.group, scope.rowIndex, requester)
             scope.memory.unregisterSettingsControl(scope.group, scope.rowKey, controlKey, requester)
         }
     }

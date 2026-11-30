@@ -36,138 +36,71 @@ enum class AppThemePreset(
     val ambientGlowHex: Long,
     val borderTintHex: Long = 0x00000000
 ) {
-    GLOSSY_BLACK(
-        id = "glossy_black",
-        displayNameEn = "Glossy Black",
-        displayNameAr = "أسود لامع داكن",
-        accentHex = 0xFF232732,
-        focusRingHex = 0xFFF1F5F9,
-        onAccentHex = 0xFFFFFFFF,
-        backgroundHex = 0xFF000000,
-        surfaceTintHex = 0xFF0B0C10,
-        surfaceElevatedTintHex = 0xFF161922,
-        ambientGlowHex = 0xFF2A303D
+    ONYX(
+        id = "onyx", displayNameEn = "Onyx", displayNameAr = "أونيكس",
+        accentHex = 0xFF989DA4, focusRingHex = 0xFFD4D8DE, onAccentHex = 0xFF070910,
+        backgroundHex = 0xFF030303, surfaceTintHex = 0xFF030303,
+        surfaceElevatedTintHex = 0xFF101112, ambientGlowHex = 0xFF32353A
     ),
-    LIGHT_DARK_BLUE(
-        id = "light_dark_blue",
-        displayNameEn = "Nordic Slate",
-        displayNameAr = "أزرق إسكندنافي",
-        accentHex = 0xFF4A7CB0,
-        focusRingHex = 0xFF9CD0FF,
-        onAccentHex = 0xFFFFFFFF,
-        backgroundHex = 0xFF0B1422,
-        surfaceTintHex = 0xFF132238,
-        surfaceElevatedTintHex = 0xFF1C3250,
-        ambientGlowHex = 0xFF294E7A
+    SLATE(
+        id = "slate", displayNameEn = "Slate", displayNameAr = "سليت",
+        accentHex = 0xFF9BB0CA, focusRingHex = 0xFFCDDDF1, onAccentHex = 0xFF070910,
+        backgroundHex = 0xFF121C2B, surfaceTintHex = 0xFF121C2B,
+        surfaceElevatedTintHex = 0xFF1E2B3C, ambientGlowHex = 0xFF344761
     ),
-    LIGHT_GRAY(
-        id = "light_gray",
-        displayNameEn = "Platinum Mist",
-        displayNameAr = "بلاتيني رمادي",
-        accentHex = 0xFFE2E8F0,
-        focusRingHex = 0xFFFFFFFF,
-        onAccentHex = 0xFF090B10,
-        backgroundHex = 0xFF16181F,
-        surfaceTintHex = 0xFF21242E,
-        surfaceElevatedTintHex = 0xFF2D313F,
-        ambientGlowHex = 0xFF475569
+    SILVER(
+        id = "silver", displayNameEn = "Silver", displayNameAr = "فضي",
+        accentHex = 0xFFC4CBD4, focusRingHex = 0xFFF1F4F7, onAccentHex = 0xFF070910,
+        backgroundHex = 0xFF181A1F, surfaceTintHex = 0xFF181A1F,
+        surfaceElevatedTintHex = 0xFF252830, ambientGlowHex = 0xFF454953
     ),
-    OCEAN_BLUE(
-        id = "ocean_blue",
-        displayNameEn = "Ocean Deep",
-        displayNameAr = "أزرق محيطي عميق",
-        accentHex = 0xFF2997FF,
-        focusRingHex = 0xFF8CD3FF,
-        onAccentHex = 0xFF03101F,
-        backgroundHex = 0xFF06162B,
-        surfaceTintHex = 0xFF0C2547,
-        surfaceElevatedTintHex = 0xFF143766,
-        ambientGlowHex = 0xFF12549E
-    ),
-    EMERALD(
-        id = "emerald",
-        displayNameEn = "Forest Emerald",
-        displayNameAr = "زمردي طبيعي",
-        accentHex = 0xFF10B981,
-        focusRingHex = 0xFF6EE7B7,
-        onAccentHex = 0xFF03150E,
-        backgroundHex = 0xFF051A13,
-        surfaceTintHex = 0xFF0B2E23,
-        surfaceElevatedTintHex = 0xFF134535,
-        ambientGlowHex = 0xFF0B6649
-    ),
-    CRIMSON(
-        id = "crimson",
-        displayNameEn = "Velvet Crimson",
-        displayNameAr = "قرمزي مخملي",
-        accentHex = 0xFFF43F5E,
-        focusRingHex = 0xFFFDA4AF,
-        onAccentHex = 0xFFFFFFFF,
-        backgroundHex = 0xFF1C080F,
-        surfaceTintHex = 0xFF2E0F1A,
-        surfaceElevatedTintHex = 0xFF421726,
-        ambientGlowHex = 0xFF881337
-    ),
-    AMBER_GOLD(
-        id = "amber_gold",
-        displayNameEn = "Royal Gold",
-        displayNameAr = "ذهبي ملكي",
-        accentHex = 0xFFF59E0B,
-        focusRingHex = 0xFFFDE68A,
-        onAccentHex = 0xFF140D02,
-        backgroundHex = 0xFF1A1306,
-        surfaceTintHex = 0xFF2B200B,
-        surfaceElevatedTintHex = 0xFF3F2E11,
-        ambientGlowHex = 0xFF854D0E
-    ),
-    MIDNIGHT_CONSOLE(
-        id = "midnight_console",
-        displayNameEn = "Midnight Cyan",
-        displayNameAr = "سماوي ليلي",
-        accentHex = 0xFF06B6D4,
-        focusRingHex = 0xFF67E8F9,
-        onAccentHex = 0xFF04131D,
-        backgroundHex = 0xFF071126,
-        surfaceTintHex = 0xFF0F2045,
-        surfaceElevatedTintHex = 0xFF183166,
-        ambientGlowHex = 0xFF0E5A82
-    ),
-    EMBER(
-        id = "ember",
-        displayNameEn = "Sunset Ember",
-        displayNameAr = "غروب دافئ",
-        accentHex = 0xFFFB923C,
-        focusRingHex = 0xFFFED7AA,
-        onAccentHex = 0xFF170802,
-        backgroundHex = 0xFF1D0C06,
-        surfaceTintHex = 0xFF30160C,
-        surfaceElevatedTintHex = 0xFF472112,
-        ambientGlowHex = 0xFF9A3412
+    SAPPHIRE(
+        id = "sapphire", displayNameEn = "Sapphire", displayNameAr = "ياقوت أزرق",
+        accentHex = 0xFF1FC1FB, focusRingHex = 0xFF91DFFF, onAccentHex = 0xFF070910,
+        backgroundHex = 0xFF021743, surfaceTintHex = 0xFF021743,
+        surfaceElevatedTintHex = 0xFF102951, ambientGlowHex = 0xFF114B82
     ),
     AURORA(
-        id = "aurora",
-        displayNameEn = "Northern Aurora",
-        displayNameAr = "شفق قطبي",
-        accentHex = 0xFF2DD4BF,
-        focusRingHex = 0xFF99F6E4,
-        onAccentHex = 0xFF031A14,
-        backgroundHex = 0xFF05181D,
-        surfaceTintHex = 0xFF0B2C34,
-        surfaceElevatedTintHex = 0xFF12424D,
-        ambientGlowHex = 0xFF115E59
+        id = "aurora", displayNameEn = "Aurora", displayNameAr = "الشفق",
+        accentHex = 0xFF9490EF, focusRingHex = 0xFFC9C4FF, onAccentHex = 0xFF070910,
+        backgroundHex = 0xFF02051C, surfaceTintHex = 0xFF02051C,
+        surfaceElevatedTintHex = 0xFF141536, ambientGlowHex = 0xFF213E5A
     ),
-    OBSIDIAN_VIOLET(
-        id = "obsidian_violet",
-        displayNameEn = "Royal Violet",
-        displayNameAr = "بنفسجي ملكي",
-        accentHex = 0xFFA855F7,
-        focusRingHex = 0xFFE9D5FF,
-        onAccentHex = 0xFFFFFFFF,
-        backgroundHex = 0xFF140A26,
-        surfaceTintHex = 0xFF22123F,
-        surfaceElevatedTintHex = 0xFF321C5C,
-        ambientGlowHex = 0xFF6B21A8
+    AMBER(
+        id = "amber", displayNameEn = "Amber", displayNameAr = "كهرماني",
+        accentHex = 0xFFF5D195, focusRingHex = 0xFFFFE9C6, onAccentHex = 0xFF070910,
+        backgroundHex = 0xFF0E0805, surfaceTintHex = 0xFF0E0805,
+        surfaceElevatedTintHex = 0xFF24170D, ambientGlowHex = 0xFF4C3319
     );
+
+    val backgroundKey: String get() = "crystal_$id"
+
+    companion object {
+        fun fromStored(theme: String?, accent: String? = null): AppThemePreset? {
+            val key = theme?.uppercase(java.util.Locale.ROOT)
+            val current = entries.firstOrNull { it.name == key }
+            if (current != null && (key != "AURORA" || accent == null || accent == "THEME_DEFAULT")) {
+                return current
+            }
+            val accentMatch = when (accent?.uppercase(java.util.Locale.ROOT)) {
+                "OCEAN_BLUE", "CYAN" -> SAPPHIRE
+                "SLATE_BLUE" -> SLATE
+                "ICE_GRAY" -> SILVER
+                "EMERALD", "AURORA_MINT", "OBSIDIAN_VIOLET" -> AURORA
+                "CRIMSON", "AMBER_GOLD", "EMBER_ORANGE" -> AMBER
+                else -> null
+            }
+            return accentMatch ?: when (key) {
+                "GLOSSY_BLACK" -> ONYX
+                "LIGHT_DARK_BLUE" -> SLATE
+                "LIGHT_GRAY" -> SILVER
+                "OCEAN_BLUE", "MIDNIGHT_CONSOLE" -> SAPPHIRE
+                "EMERALD", "AURORA", "OBSIDIAN_VIOLET" -> AURORA
+                "CRIMSON", "AMBER_GOLD", "EMBER" -> AMBER
+                else -> null
+            }
+        }
+    }
 
     val accentColor: Color get() = Color(accentHex)
     val focusRingColor: Color get() = Color(focusRingHex)
@@ -376,8 +309,8 @@ data class UserProfile(
 
 data class AppSettings(
     val language: AppLanguage = AppLanguage.SYSTEM,
-    val theme: AppThemePreset = AppThemePreset.GLOSSY_BLACK,
-    val amoledPureBlack: Boolean = true,
+    val theme: AppThemePreset = AppThemePreset.ONYX,
+    val amoledPureBlack: Boolean = false,
     val accentColor: AccentColorChoice = AccentColorChoice.THEME_DEFAULT,
     val fontChoice: AppFontChoice = AppFontChoice.DEFAULT,
     val fontScale: FontScalePreset = FontScalePreset.STANDARD,
@@ -431,3 +364,13 @@ data class AppSettings(
     val effectiveLanguage: AppLanguage
         get() = language.resolveEffective()
 }
+
+
+fun AppSettings.withCrystalTheme(preset: AppThemePreset): AppSettings = copy(
+    theme = preset,
+    accentColor = AccentColorChoice.THEME_DEFAULT,
+    profiles = profiles.map { profile ->
+        if (profile.id == activeProfileId) profile.copy(backgroundKey = preset.backgroundKey, backgroundUrl = null)
+        else profile
+    }
+)

@@ -38,7 +38,7 @@ data class QuernSyncBundle(
     val addonUrls: List<String> = emptyList(),
     val language: String = "SYSTEM",
     val theme: String = "GLOSSY_BLACK",
-    val amoledPureBlack: Boolean = true,
+    val amoledPureBlack: Boolean = false,
     val subtitleLanguage: String = "ARABIC",
     val audioLanguage: String = "ORIGINAL",
     val navigationStyle: String = "SIDEBAR_LEFT"
@@ -66,7 +66,7 @@ class CloudSyncManager(
             addonUrls = addons,
             language = s.language.name,
             theme = s.theme.name,
-            amoledPureBlack = s.amoledPureBlack,
+            amoledPureBlack = false,
             subtitleLanguage = s.subtitleLanguage.name,
             audioLanguage = s.audioLanguage.name,
             navigationStyle = s.navigationStyle.name
@@ -91,8 +91,7 @@ class CloudSyncManager(
         settingsStore.update { cur ->
             cur.copy(
                 language = runCatching { com.quern.app.domain.model.AppLanguage.valueOf(bundle.language) }.getOrDefault(cur.language),
-                theme = runCatching { com.quern.app.domain.model.AppThemePreset.valueOf(bundle.theme) }.getOrDefault(cur.theme),
-                amoledPureBlack = bundle.amoledPureBlack,
+                theme = com.quern.app.domain.model.AppThemePreset.fromStored(bundle.theme) ?: cur.theme,
                 subtitleLanguage = runCatching { com.quern.app.domain.model.SubtitleLanguage.valueOf(bundle.subtitleLanguage) }.getOrDefault(cur.subtitleLanguage),
                 audioLanguage = runCatching { com.quern.app.domain.model.AudioLanguage.valueOf(bundle.audioLanguage) }.getOrDefault(cur.audioLanguage),
                 navigationStyle = runCatching { com.quern.app.domain.model.NavigationStyle.valueOf(bundle.navigationStyle) }.getOrDefault(cur.navigationStyle)

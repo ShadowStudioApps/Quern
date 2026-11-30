@@ -87,6 +87,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -455,13 +456,19 @@ internal val LocalAppIconOption = staticCompositionLocalOf { AppIconOption.AMOLE
 @Composable
 fun QuernBrandMark(
     size: Dp = 28.dp,
+    tint: Color? = null,
     modifier: Modifier = Modifier
 ) {
-    val foreground = appIconArtwork(LocalAppIconOption.current).foreground
+    val drawableRes = if (tint != null) {
+        R.drawable.prism_icon_monochrome
+    } else {
+        appIconArtwork(LocalAppIconOption.current).foreground
+    }
     Image(
-        painter = painterResource(foreground),
+        painter = painterResource(drawableRes),
         contentDescription = null,
-        // The launcher foreground includes adaptive-mask padding. Fill the existing logo slot.
+        colorFilter = tint?.let { ColorFilter.tint(it) },
+        // The launcher foreground and monochrome vector include adaptive-mask padding. Fill the existing logo slot.
         modifier = modifier.size(size).graphicsLayer {
             scaleX = 2.4f
             scaleY = 2.4f
@@ -1235,9 +1242,9 @@ fun LumaMediaCarouselRow(
                     LumaPosterCard(
                         item = item,
                         cardSize = cardSize,
-                        cardShape = cardShape,
+                        cardShape = if (row.id.startsWith("collection_")) CardShapePreset.LANDSCAPE else cardShape,
                         cardCorner = cardCorner,
-                        showPosterLabels = showPosterLabels,
+                        showPosterLabels = showPosterLabels || row.id.startsWith("collection_"),
                         onClick = {
                             onSaveScroll?.invoke(rowListState.firstVisibleItemIndex, rowListState.firstVisibleItemScrollOffset)
                             onItemSelectedKey?.invoke(itemKey, index)
@@ -1392,12 +1399,12 @@ fun LumaPosterCard(
                 AsyncImage(
                     model = imageModel,
                     contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
+                    contentScale = if (item.id.startsWith("folder_")) ContentScale.Fit else ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
                 Box(modifier = Modifier.fillMaxSize().padding(8.dp)) {
-                    Text(
+                    if (!item.id.startsWith("folder_")) Text(
                         text = item.origin.displayName.uppercase(),
                         color = Color.White.copy(alpha = 0.55f),
                         fontSize = 8.sp,

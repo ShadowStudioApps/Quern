@@ -16,6 +16,11 @@ import com.quern.app.data.local.WatchHistoryEntity
 import com.quern.app.data.metadata.TmdbClient
 import com.quern.app.data.metadata.TraktClient
 import com.quern.app.data.servers.MediaServerManager
+import com.quern.app.data.local.CollectionStore
+import com.quern.app.domain.model.CollectionFolder
+import com.quern.app.domain.model.FolderSource
+import com.quern.app.domain.model.HomeCollection
+import com.quern.app.domain.model.CollectionSourceOption
 import com.quern.app.domain.model.CatalogRow
 import com.quern.app.domain.model.MediaDetail
 import com.quern.app.domain.model.MediaItem
@@ -260,10 +265,27 @@ class QuernRepository(
         historyDao.deleteAllForProfile(profileId)
     }
 
+    val collectionStore = CollectionStore(database)
+
+    suspend fun collectionCatalogOptions(): List<CollectionSourceOption> =
+        addonRepository.planHomeCatalogSpecs(includeDisabled = true).distinctBy { it.visibilityKey }.map { spec ->
+            CollectionSourceOption(spec.visibilityKey,
+                "${spec.catalog.name ?: spec.catalog.id} · ${spec.addon.manifest.name}")
+        }
+
+    suspend fun loadCollectionFolder(folder: CollectionFolder): List<MediaItem> =
+        if (folder.source == FolderSource.CATALOG) {
+            addonRepository.planHomeCatalogSpecs().firstOrNull { it.visibilityKey == folder.sourceId }
+                ?.let { addonRepository.fetchCatalogSpecRow(it)?.items }.orEmpty()
+        } else {
+            tmdbClient.collectionTitles(folder)
+        }
+
     private sealed interface HomeRowTask {
         val key: String
         data class Server(override val key: String, val config: MediaServerConfig) : HomeRowTask
         data class Tmdb(override val key: String, val spec: TmdbHomeRowSpec) : HomeRowTask
+        data class Collection(override val key: String, val collection: HomeCollection) : HomeRowTask
         data class Addon(override val key: String, val spec: HomeCatalogSpec) : HomeRowTask
     }
 
@@ -272,6 +294,15 @@ class QuernRepository(
         tasks.map { task ->
             async {
                 when (task) {
+                    is HomeRowTask.Collection -> listOf(
+                        CatalogRow(
+                            id = task.key, title = task.collection.name, origin = SourceOrigin.DIRECT,
+                            items = task.collection.folders.map { folder ->
+                                MediaItem(id = "folder_${folder.id}", title = folder.title,
+                                    type = folder.mediaType, posterUrl = folder.image, origin = SourceOrigin.DIRECT)
+                            }
+                        )
+                    )
                     is HomeRowTask.Server -> serverManager.getCatalogRowsForServer(task.config)
                     is HomeRowTask.Tmdb -> listOfNotNull(tmdbClient.fetchHomeCatalogRow(task.spec))
                     is HomeRowTask.Addon -> listOfNotNull(addonRepository.fetchCatalogSpecRow(task.spec))
@@ -300,8 +331,10 @@ class QuernRepository(
         val addonTasks = addonRepository.planHomeCatalogSpecs(hiddenCatalogKeys, homeRowOrder).map { spec ->
             HomeRowTask.Addon(spec.rowId, spec)
         }
+        val collections = collectionStore.read().filter { it.pinned && it.folders.isNotEmpty() }
+            .map { HomeRowTask.Collection(it.rowKey, it) }
         val orderedTasks = applyHomeRowOrder(
-            defaultItems = serverTasks + tmdbTasks + addonTasks,
+            defaultItems = serverTasks + tmdbTasks + addonTasks + collections,
             homeRowOrder = homeRowOrder
         ) { it.key }
 

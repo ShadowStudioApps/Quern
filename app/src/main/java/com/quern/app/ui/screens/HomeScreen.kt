@@ -116,8 +116,10 @@ import com.quern.app.ui.HOME_ROW_CONTINUE
 import com.quern.app.ui.HOME_ROW_HERO
 import com.quern.app.ui.ScreenMemory
 import com.quern.app.ui.components.AmbientBlurredBackdrop
+import com.quern.app.ui.components.HomeAmbientBackdropState
 import com.quern.app.ui.components.HomeEdgeScrolling
 import com.quern.app.ui.components.LocalContentFocusMemory
+import com.quern.app.ui.components.LocalHomeAmbientBackdrop
 import com.quern.app.ui.components.LumaHeroBanner
 import com.quern.app.ui.components.LumaMediaCarouselRow
 import com.quern.app.ui.components.LocalQuernLayout
@@ -254,11 +256,11 @@ fun HomeScreen(
 
     val filteredRows = remember(rows, selectedCategory, hideUnreleasedContent, currentYear) {
         val base = when (selectedCategory) {
-            "Movies" -> rows.mapNotNull { r ->
+            "Movies" -> rows.filterNot { it.id.startsWith("collection_") }.mapNotNull { r ->
                 val items = r.items.filter { it.type == MediaType.MOVIE }
                 if (items.isEmpty()) null else r.copy(items = items)
             }
-            "Series" -> rows.mapNotNull { r ->
+            "Series" -> rows.filterNot { it.id.startsWith("collection_") }.mapNotNull { r ->
                 val items = r.items.filter { it.type == MediaType.SERIES }
                 if (items.isEmpty()) null else r.copy(items = items)
             }
@@ -288,8 +290,8 @@ fun HomeScreen(
         }
     }
 
-    val firstFilteredRow = filteredRows.firstOrNull()
-    val firstRawRow = rows.firstOrNull()
+    val firstFilteredRow = filteredRows.firstOrNull { !it.id.startsWith("collection_") }
+    val firstRawRow = rows.firstOrNull { !it.id.startsWith("collection_") }
     val featuredSlides = remember(firstFilteredRow, firstRawRow) {
         val primary = firstFilteredRow?.items.orEmpty()
         val fallback = firstRawRow?.items.orEmpty()
@@ -637,8 +639,8 @@ fun HomeScreen(
                             cardCorner = cardCorner,
                             showPosterLabels = showPosterLabels,
                             onItemClick = onItemClick,
-                            onItemFocused = onPosterFocused,
-                            onPreloadNextItems = onPreloadNextItems,
+                            onItemFocused = onPosterFocused.takeUnless { row.id.startsWith("collection_") },
+                            onPreloadNextItems = onPreloadNextItems.takeUnless { row.id.startsWith("collection_") },
                             firstItemFocusRequester = if (attachFirstRow) firstRowFocusRequester else null,
                             onFirstItemAttachedChanged = if (attachFirstRow) onCatFirstAttachedChanged else null,
                             initialScrollIndex = saved.first,
@@ -788,7 +790,7 @@ fun HomeScreen(
                             cardCorner = cardCorner,
                             showPosterLabels = showPosterLabels,
                             onItemClick = onItemClick,
-                            onItemFocused = if (isTv) onPosterFocused else null,
+                            onItemFocused = if (isTv && !row.id.startsWith("collection_")) onPosterFocused else null,
                             initialScrollIndex = saved.first,
                             initialScrollOffset = saved.second,
                             onSaveScroll = { i, o -> screenMemory?.saveHomeRowScroll(row.id, i, o) },
@@ -1016,6 +1018,28 @@ private fun HomeAmbientBackdropLayer(
     activeHeroState: StateFlow<Pair<MediaItem, Int>?>,
     ambientAlpha: Float = 1f
 ) {
+    val rootBackdrop = LocalHomeAmbientBackdrop.current
+    if (rootBackdrop != null) {
+        val owner = remember { Any() }
+        DisposableEffect(rootBackdrop, owner) {
+            onDispose {
+                if (rootBackdrop.value.owner === owner) {
+                    rootBackdrop.value = HomeAmbientBackdropState()
+                }
+            }
+        }
+        LaunchedEffect(rootBackdrop, activeHeroState, ambientAlpha, owner) {
+            activeHeroState.collect { activePair ->
+                val item = activePair?.first
+                rootBackdrop.value = HomeAmbientBackdropState(
+                    imageUrl = item?.backdropUrl ?: item?.posterUrl,
+                    alpha = ambientAlpha,
+                    owner = owner
+                )
+            }
+        }
+        return
+    }
     val activePair by activeHeroState.collectAsState()
     val item = activePair?.first
     val imageUrl = item?.backdropUrl ?: item?.posterUrl

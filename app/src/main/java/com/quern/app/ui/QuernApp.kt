@@ -2,6 +2,9 @@
 
 package com.quern.app.ui
 
+import com.quern.app.domain.model.CollectionFolder
+import com.quern.app.ui.screens.CollectionsUi
+import com.quern.app.ui.screens.LocalCollections
 import com.quern.app.ui.screens.clearProfilePin
 import com.quern.app.ui.screens.addAndActivateProfile
 import androidx.activity.compose.BackHandler
@@ -61,10 +64,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.focus.focusProperties
@@ -75,6 +81,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -98,9 +105,12 @@ import com.quern.app.data.sync.PendingDeviceLink
 import com.quern.app.domain.model.ContinueWatchingAction
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.player.QuernPlayerScreen
+import com.quern.app.ui.components.AmbientBlurredBackdrop
 import com.quern.app.ui.components.ContentFocusMemory
 import com.quern.app.ui.components.DeviceLinkApproveDialog
+import com.quern.app.ui.components.HomeAmbientBackdropState
 import com.quern.app.ui.components.LocalContentFocusMemory
+import com.quern.app.ui.components.LocalHomeAmbientBackdrop
 import com.quern.app.ui.components.QuernAlertDialog
 import com.quern.app.ui.components.LocalAppIconOption
 import com.quern.app.ui.components.QuernBrandMark
@@ -183,7 +193,6 @@ fun QuernApp(
             themePreset = settings.theme,
             amoledPureBlack = settings.amoledPureBlack,
             language = settings.language,
-            accentOverrideHex = settings.accentColor.colorHex,
             fontScaleMultiplier = settings.fontScale.multiplier,
             fontFamilyChoice = settings.fontChoice.fontFamily
         ) {
@@ -204,6 +213,28 @@ fun QuernApp(
         var settingsInitialSubPage by remember { mutableStateOf(SettingsSubPage.NONE) }
         var settingsNavNonce by remember { mutableIntStateOf(0) }
         var showingDetail by remember { mutableStateOf(false) }
+        var openFolder by remember(settings.activeProfileId) { mutableStateOf<CollectionFolder?>(null) }
+        var folderTitles by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+        var folderLoading by remember { mutableStateOf(false) }
+        val folderMemory = remember(openFolder?.id) { ScreenMemory() }
+        LaunchedEffect(openFolder) {
+            val folder = openFolder ?: return@LaunchedEffect
+            try {
+                folderTitles = viewModel.loadCollectionFolder(folder)
+                if (folderTitles.isNotEmpty()) {
+                    val item = folderTitles.first()
+                    folderMemory.recordSearchTarget("${item.origin}_${item.type}_${item.id}", 0)
+                    folderMemory.requestSearchRestore()
+                }
+            } finally {
+                folderLoading = false
+            }
+        }
+        BackHandler(enabled = !showingDetail && currentTab == QuernTab.HOME && openFolder != null) {
+            openFolder = null
+            screenMemory.requestHomeRestore()
+        }
+
         var wasPlaying by remember { mutableStateOf(false) }
         // "Who's watching?" at launch when there is more than one profile; also opened from the rail
         // or after the first account sync pulls multiple profiles onto a new device.
@@ -234,7 +265,8 @@ fun QuernApp(
         BackHandler(enabled = showingDetail) {
             viewModel.cancelBestSourceSearch()
             showingDetail = false
-            screenMemory.requestRestoreForTab(currentTab)
+            if (currentTab == QuernTab.HOME && openFolder != null) folderMemory.requestSearchRestore()
+            else screenMemory.requestRestoreForTab(currentTab)
         }
         BackHandler(enabled = !showingDetail && currentTab != QuernTab.HOME) {
             currentTab = QuernTab.HOME
@@ -506,7 +538,8 @@ fun QuernApp(
                         onBack = {
                             viewModel.cancelBestSourceSearch()
                             showingDetail = false
-                            screenMemory.requestRestoreForTab(currentTab)
+                            if (currentTab == QuernTab.HOME && openFolder != null) folderMemory.requestSearchRestore()
+                            else screenMemory.requestRestoreForTab(currentTab)
                         },
                         onToggleFavorite = { item -> viewModel.toggleFavorite(item, isFav) },
                         onSelectSeason = { viewModel.selectSeason(it) },
@@ -536,121 +569,143 @@ fun QuernApp(
                 } else {
                     when (tab) {
                         QuernTab.HOME -> {
-                            val homeRows by viewModel.homeRows.collectAsState()
-                            val isLoadingHome by viewModel.isLoadingHome.collectAsState()
-                            val continueWatching by viewModel.continueWatching.collectAsState()
-                            val companionSession by viewModel.companionSession.collectAsState()
-                            val debridStatuses by viewModel.debridStatuses.collectAsState()
-                            val activeBadge = remember(debridStatuses) {
-                                debridStatuses.entries.firstOrNull { it.value.isConnected }?.key?.displayName
+                            val folder = openFolder
+                            if (folder == null) {
+                                val homeRows by viewModel.homeRows.collectAsState()
+                                val isLoadingHome by viewModel.isLoadingHome.collectAsState()
+                                val continueWatching by viewModel.continueWatching.collectAsState()
+                                val companionSession by viewModel.companionSession.collectAsState()
+                                val debridStatuses by viewModel.debridStatuses.collectAsState()
+                                val activeBadge = remember(debridStatuses) {
+                                    debridStatuses.entries.firstOrNull { it.value.isConnected }?.key?.displayName
+                                }
+                                val homeAccount by viewModel.accountState.collectAsState()
+                                val homeSync by viewModel.syncStatus.collectAsState()
+                                val waitingForFirstPull = homeAccount.isSignedIn &&
+                                    homeSync.firstPullAttemptedFor != homeAccount.userId
+                                val homeAddons by viewModel.addons.collectAsState()
+                                val showEmptyTvQr = isTvHardware(context) &&
+                                    currentTab == QuernTab.HOME && !showingDetail && homeAddons.isEmpty()
+                                val collectionSet by viewModel.collections.collectAsState()
+                                HomeScreen(
+                                    rows = homeRows,
+                                    continueWatching = continueWatching,
+                                    isLoading = isLoadingHome || waitingForFirstPull,
+                                    isTv = isTv,
+                                    onItemClick = { item ->
+                                        if (item.id.startsWith("folder_") && item.origin == com.quern.app.domain.model.SourceOrigin.DIRECT) {
+                                            collectionSet.asSequence().flatMap { it.folders.asSequence() }
+                                                .firstOrNull { "folder_${it.id}" == item.id }?.let {
+                                                    folderTitles = emptyList()
+                                                    folderLoading = true
+                                                    openFolder = it
+                                                }
+                                        } else openItemDetail(item)
+                                    },
+                                    onContinueClick = { progress ->
+                                        val resumedDirect = settings.continueWatchingAction == ContinueWatchingAction.RESUME_DIRECT &&
+                                            viewModel.resumeWatchProgress(progress)
+                                        if (!resumedDirect) {
+                                            openItemDetail(
+                                                MediaItem(
+                                                    id = progress.contentId.substringBefore(":"),
+                                                    title = progress.title,
+                                                    type = progress.type,
+                                                    posterUrl = progress.posterUrl,
+                                                    backdropUrl = progress.backdropUrl
+                                                )
+                                            )
+                                        }
+                                    },
+                                    onResumeDirect = { progress ->
+                                        if (!viewModel.resumeWatchProgress(progress)) {
+                                            openItemDetail(
+                                                MediaItem(
+                                                    id = progress.contentId.substringBefore(":"),
+                                                    title = progress.title,
+                                                    type = progress.type,
+                                                    posterUrl = progress.posterUrl,
+                                                    backdropUrl = progress.backdropUrl
+                                                )
+                                            )
+                                        }
+                                    },
+                                    onResolveHeroMeta = { item -> viewModel.resolveHeroMeta(item) },
+                                    onOpenAddons = {
+                                        settingsInitialGroup = SettingsGroup.ADDONS
+                                        settingsInitialSubPage = SettingsSubPage.NONE
+                                        settingsNavNonce += 1
+                                        currentTab = QuernTab.SETTINGS
+                                    },
+                                    onOpenServers = {
+                                        settingsInitialGroup = SettingsGroup.ADDONS
+                                        settingsInitialSubPage = SettingsSubPage.MEDIA_SERVERS
+                                        settingsNavNonce += 1
+                                        currentTab = QuernTab.SETTINGS
+                                    },
+                                    onRefresh = { viewModel.refreshHome() },
+                                    emptyTvQr = if (showEmptyTvQr) {
+                                        {
+                                            val state by viewModel.accountState.collectAsState()
+                                            HomeEmptyTvQr(
+                                                signedIn = state.isSignedIn,
+                                                signInQr = { refreshRequester ->
+                                                    TvDeviceLinkQrPanel(
+                                                        account = accountUi(),
+                                                        titleRes = R.string.home_qr_sign_in,
+                                                        stepsRes = R.string.home_qr_sign_in_steps,
+                                                        refreshModifier = Modifier.focusRequester(refreshRequester)
+                                                    )
+                                                },
+                                                addonQr = {
+                                                    QuernCompanionSignInCard(
+                                                        url = viewModel.addonsCompanionUrl,
+                                                        session = companionSession,
+                                                        onRefreshSession = viewModel::refreshCompanionSession,
+                                                        onBindServer = viewModel::acquireCompanionServer,
+                                                        onUnbindServer = viewModel::releaseCompanionServer,
+                                                        titleRes = R.string.home_qr_add_addons
+                                                    )
+                                                },
+                                                onOpenAddons = {
+                                                    settingsInitialGroup = SettingsGroup.ADDONS
+                                                    settingsInitialSubPage = SettingsSubPage.NONE
+                                                    settingsNavNonce += 1
+                                                    currentTab = QuernTab.SETTINGS
+                                                }
+                                            )
+                                        }
+                                    } else null,
+                                    activeServiceBadge = activeBadge,
+                                    showHeroBanner = settings.showHeroBanner,
+                                    showPosterLabels = settings.showPosterLabels,
+                                    hideUnreleasedContent = settings.hideUnreleasedContent,
+                                    showContinueWatching = settings.showContinueWatching,
+                                    continueWatchingSort = settings.continueWatchingSort,
+                                    cardSize = settings.cardSize,
+                                    cardShape = settings.cardShape,
+                                    cardCorner = settings.cardCorner,
+                                    updateBannerRelease = if (updateState.showHomeBanner) updateState.available else null,
+                                    onOpenUpdate = {
+                                        settingsInitialGroup = SettingsGroup.ABOUT
+                                        settingsInitialSubPage = SettingsSubPage.NONE
+                                        settingsNavNonce += 1
+                                        currentTab = QuernTab.SETTINGS
+                                    },
+                                    onDismissUpdate = { viewModel.dismissUpdateBanner() },
+                                    hasCustomProfileBackground = settings.activeProfile.hasCustomBackground(),
+                                    screenMemory = screenMemory
+                                )
+                            } else {
+                                SearchScreen(
+                                    query = "", results = folderTitles, isSearching = folderLoading,
+                                    isTv = isTv, cardSize = settings.cardSize,
+                                    cardShape = settings.cardShape, cardCorner = settings.cardCorner,
+                                    showPosterLabels = settings.showPosterLabels,
+                                    screenMemory = folderMemory, folderTitle = folder.title,
+                                    onQueryChange = {}, onSearchSubmit = {}, onItemClick = openItemDetail
+                                )
                             }
-                            val homeAccount by viewModel.accountState.collectAsState()
-                            val homeSync by viewModel.syncStatus.collectAsState()
-                            val waitingForFirstPull = homeAccount.isSignedIn &&
-                                homeSync.firstPullAttemptedFor != homeAccount.userId
-                            val homeAddons by viewModel.addons.collectAsState()
-                            val showEmptyTvQr = isTvHardware(context) &&
-                                currentTab == QuernTab.HOME && !showingDetail && homeAddons.isEmpty()
-                            HomeScreen(
-                                rows = homeRows,
-                                continueWatching = continueWatching,
-                                isLoading = isLoadingHome || waitingForFirstPull,
-                                isTv = isTv,
-                                onItemClick = openItemDetail,
-                                onContinueClick = { progress ->
-                                    val resumedDirect = settings.continueWatchingAction == ContinueWatchingAction.RESUME_DIRECT &&
-                                        viewModel.resumeWatchProgress(progress)
-                                    if (!resumedDirect) {
-                                        openItemDetail(
-                                            MediaItem(
-                                                id = progress.contentId.substringBefore(":"),
-                                                title = progress.title,
-                                                type = progress.type,
-                                                posterUrl = progress.posterUrl,
-                                                backdropUrl = progress.backdropUrl
-                                            )
-                                        )
-                                    }
-                                },
-                                onResumeDirect = { progress ->
-                                    if (!viewModel.resumeWatchProgress(progress)) {
-                                        openItemDetail(
-                                            MediaItem(
-                                                id = progress.contentId.substringBefore(":"),
-                                                title = progress.title,
-                                                type = progress.type,
-                                                posterUrl = progress.posterUrl,
-                                                backdropUrl = progress.backdropUrl
-                                            )
-                                        )
-                                    }
-                                },
-                                onResolveHeroMeta = { item -> viewModel.resolveHeroMeta(item) },
-                                onOpenAddons = {
-                                    settingsInitialGroup = SettingsGroup.ADDONS
-                                    settingsInitialSubPage = SettingsSubPage.NONE
-                                    settingsNavNonce += 1
-                                    currentTab = QuernTab.SETTINGS
-                                },
-                                onOpenServers = {
-                                    settingsInitialGroup = SettingsGroup.ADDONS
-                                    settingsInitialSubPage = SettingsSubPage.MEDIA_SERVERS
-                                    settingsNavNonce += 1
-                                    currentTab = QuernTab.SETTINGS
-                                },
-                                onRefresh = { viewModel.refreshHome() },
-                                emptyTvQr = if (showEmptyTvQr) {
-                                    {
-                                        val state by viewModel.accountState.collectAsState()
-                                        HomeEmptyTvQr(
-                                            signedIn = state.isSignedIn,
-                                            signInQr = { refreshRequester ->
-                                                TvDeviceLinkQrPanel(
-                                                    account = accountUi(),
-                                                    titleRes = R.string.home_qr_sign_in,
-                                                    stepsRes = R.string.home_qr_sign_in_steps,
-                                                    refreshModifier = Modifier.focusRequester(refreshRequester)
-                                                )
-                                            },
-                                            addonQr = {
-                                                QuernCompanionSignInCard(
-                                                    url = viewModel.addonsCompanionUrl,
-                                                    session = companionSession,
-                                                    onRefreshSession = viewModel::refreshCompanionSession,
-                                                    onBindServer = viewModel::acquireCompanionServer,
-                                                    onUnbindServer = viewModel::releaseCompanionServer,
-                                                    titleRes = R.string.home_qr_add_addons
-                                                )
-                                            },
-                                            onOpenAddons = {
-                                                settingsInitialGroup = SettingsGroup.ADDONS
-                                                settingsInitialSubPage = SettingsSubPage.NONE
-                                                settingsNavNonce += 1
-                                                currentTab = QuernTab.SETTINGS
-                                            }
-                                        )
-                                    }
-                                } else null,
-                                activeServiceBadge = activeBadge,
-                                showHeroBanner = settings.showHeroBanner,
-                                showPosterLabels = settings.showPosterLabels,
-                                hideUnreleasedContent = settings.hideUnreleasedContent,
-                                showContinueWatching = settings.showContinueWatching,
-                                continueWatchingSort = settings.continueWatchingSort,
-                                cardSize = settings.cardSize,
-                                cardShape = settings.cardShape,
-                                cardCorner = settings.cardCorner,
-                                updateBannerRelease = if (updateState.showHomeBanner) updateState.available else null,
-                                onOpenUpdate = {
-                                    settingsInitialGroup = SettingsGroup.ABOUT
-                                    settingsInitialSubPage = SettingsSubPage.NONE
-                                    settingsNavNonce += 1
-                                    currentTab = QuernTab.SETTINGS
-                                },
-                                onDismissUpdate = { viewModel.dismissUpdateBanner() },
-                                hasCustomProfileBackground = settings.activeProfile.hasCustomBackground(),
-                                screenMemory = screenMemory
-                            )
                         }
 
                         QuernTab.SEARCH -> {
@@ -714,87 +769,98 @@ fun QuernApp(
                             val checkingHealthUrls by viewModel.checkingHealthUrls.collectAsState()
                             val isRefreshingAddons by viewModel.isRefreshingAddons.collectAsState()
                             val quernRes = LocalQuernResources.current ?: context.resources
-                            SettingsScreen(
-                                settings = settings,
-                                pinMigrationState = pinMigrationState,
-                                onRetryPinMigration = { viewModel.retryPinMigrationIfNeeded() },
-                                companionUrl = viewModel.companionUrl,
-                                addonsQrUrl = viewModel.addonsCompanionUrl,
-                                companionSession = companionSession,
-                                onRefreshCompanionSession = { viewModel.refreshCompanionSession() },
-                                onBindCompanionServer = { viewModel.acquireCompanionServer() },
-                                onUnbindCompanionServer = { viewModel.releaseCompanionServer() },
-                                account = accountUi(),
-                                addons = addons,
-                                debridStatuses = debridStatuses,
-                                getDebridKey = { viewModel.repository.debridManager.getApiKey(it) },
-                                mediaServers = mediaServers,
-                                tmdbConfig = tmdbConfig,
-                                traktState = traktState,
-                                traktDeviceCode = traktDeviceCode,
-                                isTv = isTv,
-                                initialGroup = settingsInitialGroup,
-                                initialSubPage = settingsInitialSubPage,
-                                navigationNonce = settingsNavNonce,
-                                screenMemory = screenMemory,
-                                addonHealthMap = addonHealthMap,
-                                checkingHealthUrls = checkingHealthUrls,
-                                isRefreshingAddons = isRefreshingAddons,
-                                onUpdateSettings = { viewModel.updateSettings(it) },
-                                onSyncStremio = { email, pass -> viewModel.syncFromStremio(email, pass) },
-                                onImportJsonBackup = { raw -> viewModel.importJsonBackup(raw) },
-                                onInstallAddon = { url, done -> viewModel.installAddon(url) { done() } },
-                                onToggleAddon = { url, enabled -> viewModel.toggleAddonEnabled(url, enabled) },
-                                onMoveAddonUp = { url -> viewModel.moveAddonUp(url) },
-                                onMoveAddonDown = { url -> viewModel.moveAddonDown(url) },
-                                onRemoveAddon = { url -> viewModel.removeAddon(url) },
-                                onCheckAddonHealth = { url -> viewModel.checkAddonHealth(url) },
-                                onCheckAllAddonsHealth = { viewModel.checkAllAddonsHealth() },
-                                onRefreshAddons = {
-                                    viewModel.refreshInstalledAddons(
-                                        formatToast = { ok, total ->
-                                            quernRes.getString(R.string.addons_refreshed_toast, ok, total)
-                                        },
-                                        emptyToast = quernRes.getString(R.string.addons_refresh_empty_toast)
-                                    )
-                                },
-                                onToggleCatalogVisibility = { key -> viewModel.toggleCatalogVisibility(key) },
-                                onRefreshHome = { viewModel.refreshHome() },
-                                onShowToast = { viewModel.showToast(it) },
-                                onApplyPreset = { preset, label ->
-                                    viewModel.applyDevicePreset(preset)
-                                    viewModel.showToast(label)
-                                },
-                                onExportPortableCode = viewModel::exportPortableCode,
-                                onImportPortableCode = viewModel::importPortableCode,
-                                onExportSettingsCode = { viewModel.exportSettingsCode() },
-                                onExportSettingsJson = { viewModel.exportSettingsJson() },
-                                onImportSettingsCode = { viewModel.importSettingsCode(it) },
-                                onSaveDebridKey = { type, key -> viewModel.saveDebridKey(type, key) },
-                                onSaveMediaServer = { cfg, cb -> viewModel.saveMediaServer(cfg, cb) },
-                                onExitSettingsContent = { railFocusSyncSignal += 1 },
-                                onClearProfileHistory = viewModel::clearProfileWatchHistory,
-                                onDeleteMediaServer = { viewModel.deleteMediaServer(it) },
-                                onSaveTmdb = { key, lang -> viewModel.saveTmdbConfig(key, lang) },
-                                onStartTraktAuth = { id, sec -> viewModel.startTraktDeviceAuth(id, sec) },
-                                onConfirmTraktAuth = { id, sec -> viewModel.confirmTraktDeviceAuth(id, sec) },
-                                onDisconnectTrakt = { viewModel.disconnectTrakt() },
-                                onClearCache = {
-                                    context.imageLoader.memoryCache?.clear()
-                                    context.imageLoader.diskCache?.clear()
-                                    viewModel.showLocalizedToast(R.string.toast_cache_cleared)
-                                },
-                                updateState = updateState,
-                                onCheckForUpdates = { viewModel.checkForUpdatesManual() },
-                                onDownloadAndInstallUpdate = { viewModel.downloadAndInstallUpdate(context) },
-                                onDismissUpdate = { viewModel.dismissUpdateBanner() },
-                                onOpenUnknownSourcesSettings = { viewModel.openUnknownSourcesSettings(context) },
-                                onLoadCurrentVersionNotes = { viewModel.loadCurrentVersionNotes() },
-                                onClearCurrentVersionNotes = { viewModel.clearCurrentVersionNotesState() },
-                                onDebugSimulatePostUpdate = if (com.quern.app.BuildConfig.DEBUG) {
-                                    { viewModel.debugSimulatePostUpdate() }
-                                } else null
-                            )
+                            val collections by viewModel.collections.collectAsState()
+                            CompositionLocalProvider(LocalCollections provides CollectionsUi(
+                                items = collections,
+                                edit = viewModel::editCollections,
+                                export = viewModel::exportCollections,
+                                import = viewModel::importCollections,
+                                options = viewModel::collectionSourceOptions,
+                                catalogs = viewModel::collectionCatalogOptions,
+                                firstPoster = { draft -> viewModel.loadCollectionFolder(draft).firstOrNull()?.posterUrl }
+                            )) {
+                                SettingsScreen(
+                                    settings = settings,
+                                    pinMigrationState = pinMigrationState,
+                                    onRetryPinMigration = { viewModel.retryPinMigrationIfNeeded() },
+                                    companionUrl = viewModel.companionUrl,
+                                    addonsQrUrl = viewModel.addonsCompanionUrl,
+                                    companionSession = companionSession,
+                                    onRefreshCompanionSession = { viewModel.refreshCompanionSession() },
+                                    onBindCompanionServer = { viewModel.acquireCompanionServer() },
+                                    onUnbindCompanionServer = { viewModel.releaseCompanionServer() },
+                                    account = accountUi(),
+                                    addons = addons,
+                                    debridStatuses = debridStatuses,
+                                    getDebridKey = { viewModel.repository.debridManager.getApiKey(it) },
+                                    mediaServers = mediaServers,
+                                    tmdbConfig = tmdbConfig,
+                                    traktState = traktState,
+                                    traktDeviceCode = traktDeviceCode,
+                                    isTv = isTv,
+                                    initialGroup = settingsInitialGroup,
+                                    initialSubPage = settingsInitialSubPage,
+                                    navigationNonce = settingsNavNonce,
+                                    screenMemory = screenMemory,
+                                    addonHealthMap = addonHealthMap,
+                                    checkingHealthUrls = checkingHealthUrls,
+                                    isRefreshingAddons = isRefreshingAddons,
+                                    onUpdateSettings = { viewModel.updateSettings(it) },
+                                    onSyncStremio = { email, pass -> viewModel.syncFromStremio(email, pass) },
+                                    onImportJsonBackup = { raw -> viewModel.importJsonBackup(raw) },
+                                    onInstallAddon = { url, done -> viewModel.installAddon(url) { done() } },
+                                    onToggleAddon = { url, enabled -> viewModel.toggleAddonEnabled(url, enabled) },
+                                    onMoveAddonUp = { url -> viewModel.moveAddonUp(url) },
+                                    onMoveAddonDown = { url -> viewModel.moveAddonDown(url) },
+                                    onRemoveAddon = { url -> viewModel.removeAddon(url) },
+                                    onCheckAddonHealth = { url -> viewModel.checkAddonHealth(url) },
+                                    onCheckAllAddonsHealth = { viewModel.checkAllAddonsHealth() },
+                                    onRefreshAddons = {
+                                        viewModel.refreshInstalledAddons(
+                                            formatToast = { ok, total ->
+                                                quernRes.getString(R.string.addons_refreshed_toast, ok, total)
+                                            },
+                                            emptyToast = quernRes.getString(R.string.addons_refresh_empty_toast)
+                                        )
+                                    },
+                                    onToggleCatalogVisibility = { key -> viewModel.toggleCatalogVisibility(key) },
+                                    onRefreshHome = { viewModel.refreshHome() },
+                                    onShowToast = { viewModel.showToast(it) },
+                                    onApplyPreset = { preset, label ->
+                                        viewModel.applyDevicePreset(preset)
+                                        viewModel.showToast(label)
+                                    },
+                                    onExportPortableCode = viewModel::exportPortableCode,
+                                    onImportPortableCode = viewModel::importPortableCode,
+                                    onExportSettingsCode = { viewModel.exportSettingsCode() },
+                                    onExportSettingsJson = { viewModel.exportSettingsJson() },
+                                    onImportSettingsCode = { viewModel.importSettingsCode(it) },
+                                    onSaveDebridKey = { type, key -> viewModel.saveDebridKey(type, key) },
+                                    onSaveMediaServer = { cfg, cb -> viewModel.saveMediaServer(cfg, cb) },
+                                    onExitSettingsContent = { railFocusSyncSignal += 1 },
+                                    onClearProfileHistory = viewModel::clearProfileWatchHistory,
+                                    onDeleteMediaServer = { viewModel.deleteMediaServer(it) },
+                                    onSaveTmdb = { key, lang -> viewModel.saveTmdbConfig(key, lang) },
+                                    onStartTraktAuth = { id, sec -> viewModel.startTraktDeviceAuth(id, sec) },
+                                    onConfirmTraktAuth = { id, sec -> viewModel.confirmTraktDeviceAuth(id, sec) },
+                                    onDisconnectTrakt = { viewModel.disconnectTrakt() },
+                                    onClearCache = {
+                                        context.imageLoader.memoryCache?.clear()
+                                        context.imageLoader.diskCache?.clear()
+                                        viewModel.showLocalizedToast(R.string.toast_cache_cleared)
+                                    },
+                                    updateState = updateState,
+                                    onCheckForUpdates = { viewModel.checkForUpdatesManual() },
+                                    onDownloadAndInstallUpdate = { viewModel.downloadAndInstallUpdate(context) },
+                                    onDismissUpdate = { viewModel.dismissUpdateBanner() },
+                                    onOpenUnknownSourcesSettings = { viewModel.openUnknownSourcesSettings(context) },
+                                    onLoadCurrentVersionNotes = { viewModel.loadCurrentVersionNotes() },
+                                    onClearCurrentVersionNotes = { viewModel.clearCurrentVersionNotesState() },
+                                    onDebugSimulatePostUpdate = if (com.quern.app.BuildConfig.DEBUG) {
+                                        { viewModel.debugSimulatePostUpdate() }
+                                    } else null
+                                )
+                            }
                         }
                     }
                 }
@@ -807,6 +873,15 @@ fun QuernApp(
             palette = palette
         )
 
+        // Full-screen Home ambient backdrop above ProfileBackgroundLayer and below both the
+        // transparent sidebar veil and page content so no vertical seam appears at the rail edge.
+        val homeAmbientBackdrop = remember { MutableStateFlow(HomeAmbientBackdropState()) }
+        RootHomeAmbientBackdrop(
+            visible = !showingDetail && currentTab == QuernTab.HOME && openFolder == null,
+            stateFlow = homeAmbientBackdrop
+        )
+
+        CompositionLocalProvider(LocalHomeAmbientBackdrop provides homeAmbientBackdrop) {
         if (layoutClass != QuernLayoutClass.COMPACT) {
             val contentFocusMemory = remember { ContentFocusMemory() }
             var handledSidebarFocusSignal by remember { mutableStateOf(0) }
@@ -850,10 +925,6 @@ fun QuernApp(
                                 },
                                 onSelectTab = { currentTab = it }
                             )
-                            Box(
-                                Modifier.width(1.dp).fillMaxHeight()
-                                    .background(Color.White.copy(alpha = 0.08f))
-                            )
                         }
                         Box(
                             Modifier.weight(1f).fillMaxHeight().clipToBounds()
@@ -891,6 +962,7 @@ fun QuernApp(
                     }
                 }
             }
+        }
         }
 
         val isHomeVisible = !profilePickerOpen &&
@@ -932,6 +1004,16 @@ fun QuernApp(
         }
         }
     }
+}
+
+@Composable
+private fun RootHomeAmbientBackdrop(
+    visible: Boolean,
+    stateFlow: StateFlow<HomeAmbientBackdropState>
+) {
+    if (!visible) return
+    val state by stateFlow.collectAsState()
+    AmbientBlurredBackdrop(imageUrl = state.imageUrl, alpha = state.alpha)
 }
 
 @Composable
@@ -1216,6 +1298,7 @@ fun QuernTvNavigationRail(
 
     val hasProfileButton = activeProfile != null && onOpenProfiles != null
 
+    val isAmoled = palette.amoled
     Box(
         modifier = modifier
             .layout { measurable, constraints ->
@@ -1225,7 +1308,31 @@ fun QuernTvNavigationRail(
                 layout(rail.width, rail.height) { rail.placeRelative(0, 0) }
             }
             .fillMaxHeight()
-            .background(Color(0xFF080B12))
+            .drawWithCache {
+                if (isAmoled) {
+                    onDrawBehind { drawRect(Color.Black) }
+                } else {
+                    val isRtl = layoutDirection == LayoutDirection.Rtl
+                    val veil = Brush.horizontalGradient(
+                        colorStops = if (!expanded) {
+                            arrayOf(
+                                0.0f to Color.Black.copy(alpha = 0.22f),
+                                0.55f to Color.Black.copy(alpha = 0.06f),
+                                1.0f to Color.Transparent
+                            )
+                        } else {
+                            arrayOf(
+                                0.0f to Color.Black.copy(alpha = 0.42f),
+                                0.62f to Color.Black.copy(alpha = 0.14f),
+                                1.0f to Color.Transparent
+                            )
+                        },
+                        startX = if (isRtl) size.width else 0f,
+                        endX = if (isRtl) 0f else size.width
+                    )
+                    onDrawBehind { drawRect(veil) }
+                }
+            }
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown && ev.key == toContentKey) {
                     onExitToContent?.invoke() == true
@@ -1245,12 +1352,12 @@ fun QuernTvNavigationRail(
                 .align(if (expanded) Alignment.TopStart else Alignment.TopCenter)
                 .padding(start = if (expanded) 11.dp else 0.dp)
         ) {
-            QuernBrandMark(size = 22.dp)
+            QuernBrandMark(size = 22.dp, tint = palette.accent)
             if (expanded) {
                 Spacer(Modifier.width(9.dp))
                 Text(
                     text = "QUERN",
-                    color = Color.White,
+                    color = palette.accent,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = 2.2.sp,
@@ -1277,10 +1384,19 @@ fun QuernTvNavigationRail(
                 val selected = currentTab == tab
                 val label = tabLabel(tab)
 
-                val itemTint = if (focused) Color(0xFF11151E) else Color.White
+                val itemTint = when {
+                    focused -> palette.onAccent
+                    selected -> palette.accent
+                    else -> Color.White.copy(alpha = 0.80f)
+                }
                 val itemFill = when {
-                    focused -> Color.White
-                    selected -> Color.White.copy(alpha = 0.14f)
+                    focused -> palette.accent
+                    selected -> palette.accent.copy(alpha = 0.22f)
+                    else -> Color.Transparent
+                }
+                val itemBorder = when {
+                    focused -> palette.focusRing
+                    selected -> palette.accent.copy(alpha = 0.45f)
                     else -> Color.Transparent
                 }
 
@@ -1297,8 +1413,8 @@ fun QuernTvNavigationRail(
                         .clip(RailItemShape)
                         .background(itemFill)
                         .border(
-                            1.dp,
-                            if (selected || focused) Color.White.copy(alpha = 0.3f) else Color.Transparent,
+                            if (focused) 1.5.dp else 1.dp,
+                            itemBorder,
                             RailItemShape
                         )
                         .tvClickable(
@@ -1356,10 +1472,10 @@ fun QuernTvNavigationRail(
                     .focusRequester(profileFocusRequester)
                     .focusProperties { up = tabFocusRequesters.getValue(QuernTab.entries.last()) }
                     .clip(RailItemShape)
-                    .background(if (profileFocused) palette.accent else Color.White.copy(alpha = 0.04f))
+                    .background(if (profileFocused) palette.accent else palette.accent.copy(alpha = 0.12f))
                     .then(
-                        if (profileFocused) Modifier.border(1.75.dp, palette.focusRing.copy(alpha = 0.9f), RailItemShape)
-                        else Modifier.border(1.dp, Color.White.copy(alpha = 0.08f), RailItemShape)
+                        if (profileFocused) Modifier.border(1.75.dp, palette.focusRing.copy(alpha = 0.95f), RailItemShape)
+                        else Modifier.border(1.dp, palette.accent.copy(alpha = 0.30f), RailItemShape)
                     )
                     .tvClickable(
                         onFocusChangedState = { profileFocused = it },
@@ -1384,7 +1500,7 @@ fun QuernTvNavigationRail(
                         )
                         Text(
                             text = qString(R.string.profile_picker_title),
-                            color = profileTint.copy(alpha = 0.72f),
+                            color = if (profileFocused) palette.onAccent.copy(alpha = 0.78f) else palette.accent.copy(alpha = 0.85f),
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

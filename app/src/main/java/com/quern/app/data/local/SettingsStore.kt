@@ -58,8 +58,8 @@ import kotlinx.serialization.json.put
 private data class NonSecretSettingsSnapshot(
     val version: Int = 1,
     val language: String = AppLanguage.SYSTEM.name,
-    val theme: String = AppThemePreset.GLOSSY_BLACK.name,
-    val amoledPureBlack: Boolean = true,
+    val theme: String = AppThemePreset.ONYX.name,
+    val amoledPureBlack: Boolean = false,
     val accentColor: String = AccentColorChoice.THEME_DEFAULT.name,
     val fontChoice: String = AppFontChoice.DEFAULT.name,
     val fontScale: String = FontScalePreset.STANDARD.name,
@@ -215,7 +215,6 @@ class SettingsStore(context: Context) {
                     showPosterLabels = true,
                     cardSize = CardSizePreset.COMPACT,
                     cardCorner = CardCornerPreset.SHARP,
-                    amoledPureBlack = true,
                     fontScale = FontScalePreset.STANDARD,
                     bufferProfile = BufferProfile.LOW
                 )
@@ -250,13 +249,7 @@ class SettingsStore(context: Context) {
                 language = str("language")
                     ?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() }
                     ?: curr.language,
-                theme = str("theme")
-                    ?.let { runCatching { AppThemePreset.valueOf(it) }.getOrNull() }
-                    ?: curr.theme,
-                amoledPureBlack = bool("amoledPureBlack") ?: curr.amoledPureBlack,
-                accentColor = str("accentColor")
-                    ?.let { runCatching { AccentColorChoice.valueOf(it) }.getOrNull() }
-                    ?: curr.accentColor,
+                theme = AppThemePreset.fromStored(str("theme"), str("accentColor")) ?: curr.theme,
                 fontChoice = str("fontChoice")
                     ?.let { runCatching { AppFontChoice.valueOf(it) }.getOrNull() }
                     ?: curr.fontChoice,
@@ -322,6 +315,8 @@ class SettingsStore(context: Context) {
         return buildJsonObject {
             put("navigationStyle", s.navigationStyle.name)
             put("sidebarAutoHide", s.sidebarAutoHide)
+            put("amoledModeVersion", 1)
+            put("amoledPureBlack", s.amoledPureBlack)
             put("cardSize", s.cardSize.name)
             put("fontScale", s.fontScale.name)
             put("bufferProfile", s.bufferProfile.name)
@@ -355,6 +350,10 @@ class SettingsStore(context: Context) {
                 else -> curr.preferredExternalPlayerPackage
             }
             curr.copy(
+                theme = AppThemePreset.fromStored(str("theme"), str("accentColor")) ?: curr.theme,
+                amoledPureBlack = if ((values["amoledModeVersion"] as? JsonPrimitive)?.intOrNull == 1) {
+                    (values["amoledPureBlack"] as? JsonPrimitive)?.booleanOrNull ?: curr.amoledPureBlack
+                } else curr.amoledPureBlack,
                 sidebarAutoHide = (values["sidebarAutoHide"] as? JsonPrimitive)?.booleanOrNull
                     ?: curr.sidebarAutoHide,
                 navigationStyle = str("navigationStyle")
@@ -460,9 +459,7 @@ class SettingsStore(context: Context) {
         update { curr ->
             curr.copy(
                 language = runCatching { AppLanguage.valueOf(snap.language) }.getOrDefault(curr.language),
-                theme = runCatching { AppThemePreset.valueOf(snap.theme) }.getOrDefault(curr.theme),
-                amoledPureBlack = snap.amoledPureBlack,
-                accentColor = runCatching { AccentColorChoice.valueOf(snap.accentColor) }.getOrDefault(curr.accentColor),
+                theme = AppThemePreset.fromStored(snap.theme, snap.accentColor) ?: curr.theme,
                 fontChoice = runCatching { AppFontChoice.valueOf(snap.fontChoice) }.getOrDefault(curr.fontChoice),
                 fontScale = runCatching { FontScalePreset.valueOf(snap.fontScale) }.getOrDefault(curr.fontScale),
                 navigationStyle = runCatching { NavigationStyle.valueOf(snap.navigationStyle) }.getOrDefault(curr.navigationStyle),
@@ -515,11 +512,16 @@ class SettingsStore(context: Context) {
         val defaults = AppSettings()
         val lang = prefs.getString("lang", defaults.language.name)
             ?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() } ?: defaults.language
-        val theme = prefs.getString("theme", defaults.theme.name)
-            ?.let { runCatching { AppThemePreset.valueOf(it) }.getOrNull() } ?: defaults.theme
-        val amoled = prefs.getBoolean("amoled_black", defaults.amoledPureBlack)
-        val accent = prefs.getString("accent_color", defaults.accentColor.name)
-            ?.let { runCatching { AccentColorChoice.valueOf(it) }.getOrNull() } ?: defaults.accentColor
+        val theme = AppThemePreset.fromStored(prefs.getString("theme", null),
+            prefs.getString("accent_color", null)) ?: defaults.theme
+        val amoled = if (prefs.getBoolean("amoled_mode_v1", false)) {
+            prefs.getBoolean("amoled_black", false)
+        } else {
+            prefs.edit().putBoolean("amoled_mode_v1", true).putBoolean("amoled_black", false)
+                .putString("theme", theme.name).putString("accent_color", AccentColorChoice.THEME_DEFAULT.name)
+                .commit()
+            false
+        }
         val fontChoice = prefs.getString("font_choice", defaults.fontChoice.name)
             ?.let { runCatching { AppFontChoice.valueOf(it) }.getOrNull() } ?: defaults.fontChoice
         val fontScale = prefs.getString("font_scale", defaults.fontScale.name)
@@ -593,7 +595,7 @@ class SettingsStore(context: Context) {
             language = lang,
             theme = theme,
             amoledPureBlack = amoled,
-            accentColor = accent,
+            accentColor = AccentColorChoice.THEME_DEFAULT,
             fontChoice = fontChoice,
             fontScale = fontScale,
             appIcon = icon,
@@ -645,6 +647,7 @@ class SettingsStore(context: Context) {
             .putString("lang", s.language.name)
             .putString("theme", s.theme.name)
             .putBoolean("amoled_black", s.amoledPureBlack)
+            .putBoolean("amoled_mode_v1", true)
             .putString("accent_color", s.accentColor.name)
             .putString("font_choice", s.fontChoice.name)
             .putString("font_scale", s.fontScale.name)
@@ -705,7 +708,8 @@ class SettingsStore(context: Context) {
             "appIcon",
             "uiModeOverride",
             "screenScalePercent",
-            "matchFrameRate"
+            "matchFrameRate",
+            "amoledPureBlack"
         )
     }
 }

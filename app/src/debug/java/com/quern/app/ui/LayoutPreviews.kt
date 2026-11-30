@@ -102,7 +102,7 @@ private fun PreviewShell(
     val baseDensity = LocalDensity.current
     val scaled = Density(baseDensity.density * (scalePercent / 100f), baseDensity.fontScale)
     CompositionLocalProvider(LocalDensity provides scaled, LocalQuernLayout provides layout) {
-        QuernTheme(themePreset = AppThemePreset.GLOSSY_BLACK, language = AppLanguage.ENGLISH) {
+        QuernTheme(themePreset = AppThemePreset.ONYX, language = AppLanguage.ENGLISH) {
             val palette = LocalQuernPalette.current
             Box(Modifier.fillMaxSize()) {
                 ProfileBackgroundLayer(

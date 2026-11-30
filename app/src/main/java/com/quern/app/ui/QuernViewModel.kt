@@ -30,6 +30,10 @@ import com.quern.app.data.sync.RelayConsumedStatus
 import com.quern.app.data.sync.SyncStatus
 import com.quern.app.data.update.AppUpdateManager
 import com.quern.app.data.update.UpdateUiState
+import com.quern.app.domain.model.CollectionFolder
+import com.quern.app.domain.model.CollectionSourceOption
+import com.quern.app.domain.model.DiscoverBy
+import com.quern.app.domain.model.HomeCollection
 import com.quern.app.domain.model.AppSettings
 import com.quern.app.domain.model.CatalogRow
 import com.quern.app.domain.model.DebridAccountStatus
@@ -53,6 +57,7 @@ import com.quern.app.player.PlaybackRequest
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -368,6 +373,41 @@ class QuernViewModel(
         syncEngine.accountResetPending
     ) { map, resetPending -> if (resetPending) emptyMap() else map }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    private var lastPinnedCollections: List<HomeCollection>? = null
+    val collections = repository.collectionStore.changes
+        .onEach { all ->
+            val pinned = all.filter { it.pinned && it.folders.isNotEmpty() }
+            val previous = lastPinnedCollections
+            lastPinnedCollections = pinned
+            if (previous != null && previous != pinned && !syncEngine.hasPendingAccountReset()) refreshHome()
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    fun editCollections(transform: (List<HomeCollection>) -> List<HomeCollection>) {
+        viewModelScope.launch {
+            runSuspendCatching { repository.collectionStore.update(transform) }
+                .onFailure { _toastMessage.value = localizedMessage(R.string.collections_error) }
+        }
+    }
+
+    fun exportCollections(): String = repository.collectionStore.encode(collections.value)
+
+    fun importCollections(payload: String) {
+        val imported = runCatching { repository.collectionStore.decode(payload) }.getOrElse {
+            _toastMessage.value = localizedMessage(R.string.collections_error)
+            return
+        }
+        editCollections { imported }
+    }
+
+    suspend fun collectionSourceOptions(by: DiscoverBy, type: MediaType, query: String): List<CollectionSourceOption> =
+        repository.tmdbClient.collectionSourceOptions(by, type, query)
+
+    suspend fun collectionCatalogOptions(): List<CollectionSourceOption> = repository.collectionCatalogOptions()
+
+    suspend fun loadCollectionFolder(folder: CollectionFolder): List<MediaItem> =
+        runSuspendCatching { repository.loadCollectionFolder(folder) }.getOrDefault(emptyList())
 
     private val _homeRows = MutableStateFlow<List<CatalogRow>>(emptyList())
     val homeRows: StateFlow<List<CatalogRow>> = _homeRows.asStateFlow()
@@ -1323,7 +1363,8 @@ class QuernViewModel(
                             res.refreshedAddonIds.none { id -> key.startsWith("${id}_") }
                     }
                     val filteredOrder = curr.homeRowOrder.filter { key ->
-                        key.substringBefore("#") in res.allValidCatalogKeys ||
+                        key.startsWith("collection_") ||
+                            key.substringBefore("#") in res.allValidCatalogKeys ||
                             res.refreshedAddonIds.none { id -> key.startsWith("${id}_") }
                     }
                     if (filteredHidden.size != curr.hiddenCatalogKeys.size ||

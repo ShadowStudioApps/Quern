@@ -243,18 +243,18 @@ private fun crystalPreset(
     artwork = ProfileBackgroundArtwork(landscape, portrait, dimAlpha)
 )
 
-val ProfileBackgroundSet: List<ProfileBackgroundPreset> = lightPaintingPresets + listOf(
+val ProfileBackgroundSet: List<ProfileBackgroundPreset> = listOf(
     crystalPreset(
         "crystal_onyx", R.string.profile_bg_crystal_onyx,
         R.drawable.bg_onyx_land, R.drawable.bg_onyx_port
     ),
     crystalPreset(
-        "crystal_silver", R.string.profile_bg_crystal_silver,
-        R.drawable.bg_silver_land, R.drawable.bg_silver_port, dimAlpha = 0.84f
-    ),
-    crystalPreset(
         "crystal_slate", R.string.profile_bg_crystal_slate,
         R.drawable.bg_slate_land, R.drawable.bg_slate_port
+    ),
+    crystalPreset(
+        "crystal_silver", R.string.profile_bg_crystal_silver,
+        R.drawable.bg_silver_land, R.drawable.bg_silver_port, dimAlpha = 0.84f
     ),
     crystalPreset(
         "crystal_sapphire", R.string.profile_bg_crystal_sapphire,
@@ -268,13 +268,13 @@ val ProfileBackgroundSet: List<ProfileBackgroundPreset> = lightPaintingPresets +
         "crystal_amber", R.string.profile_bg_crystal_amber,
         R.drawable.bg_amber_land, R.drawable.bg_amber_port
     )
-)
+) + lightPaintingPresets
 
 private val ProfileBackgroundByKey: Map<String, ProfileBackgroundPreset> =
     ProfileBackgroundSet.associateBy { it.key }
 
 fun profileBackgroundFor(key: String?): ProfileBackgroundPreset =
-    key?.let { ProfileBackgroundByKey[it] } ?: ProfileBackgroundSet.first()
+    key?.let { ProfileBackgroundByKey[it] } ?: lightPaintingPresets.first()
 
 /** True when the profile explicitly chose a non-default background preset or a valid custom HTTPS URL. */
 fun UserProfile?.hasCustomBackground(): Boolean {
@@ -297,7 +297,12 @@ fun ProfileBackgroundLayer(
     modifier: Modifier = Modifier,
     isTile: Boolean = false
 ) {
-    val preset = remember(profile?.backgroundKey) { profileBackgroundFor(profile?.backgroundKey) }
+    if (palette.amoled) {
+        Box(modifier.fillMaxSize().background(Color.Black))
+        return
+    }
+    val key = profile?.backgroundKey ?: palette.crystalBackgroundKey
+    val preset = remember(key) { profileBackgroundFor(key) }
     val customUrl = remember(profile?.backgroundUrl) { normalizeCustomAvatarUrl(profile?.backgroundUrl) }
     ProfileBackgroundSurface(
         preset = preset,

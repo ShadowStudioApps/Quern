@@ -31,8 +31,9 @@ One row per `(user_id, section)`. `payload` is JSON (or an encrypted payload whe
 |---|---|---|
 | `addons` | yes | Installed addons, order, enabled flag, hidden catalogs, and custom Home row order. Manifest URLs often contain personal tokens. |
 | `secrets` | yes | Debrid API keys, media servers (with passwords and tokens), TMDB key, Trakt tokens, profile PIN hashes. |
+| `collections` | no | Account-wide ordered collection sets, folders, pin state, and source IDs. Shared by all profiles and hardware classes. |
 | `settings` | no | Shared entries of `AppSettings` across all devices (excludes `profiles`, `activeProfileId`, `hiddenCatalogKeys`, `homeRowOrder`, and the per-device-class keys in `settings_tv` / `settings_phone`). `hiddenCatalogKeys` and `homeRowOrder` travel in `addons`. |
-| `settings_tv` | no | Per-device-class settings shared across Android TV devices only (`navigationStyle`, `sidebarAutoHide`, `cardSize`, `fontScale`, `bufferProfile`, `playerEngine`, `preferredExternalPlayerPackage`, `appIcon`, `uiModeOverride`, `screenScalePercent`, `matchFrameRate`). Read and written only by TV hardware. |
+| `settings_tv` | no | Per-device-class settings shared across Android TV devices only (`navigationStyle`, `sidebarAutoHide`, `cardSize`, `fontScale`, `bufferProfile`, `playerEngine`, `preferredExternalPlayerPackage`, `appIcon`, `uiModeOverride`, `screenScalePercent`, `matchFrameRate`, `amoledPureBlack`, `amoledModeVersion`). Read and written only by TV hardware. |
 | `settings_phone` | no | Same keys and schema as `settings_tv`, shared across phones/tablets only. Read and written only by non-TV hardware so a phone never overwrites a TV's layout. |
 | `profiles` | no | Profile ids, names, avatar colours (no PINs). `activeProfileId` stays local per device. |
 | `favorites` | no | Library/favorites list, with deletions kept as tombstones. |
@@ -87,7 +88,9 @@ Enum values use their Kotlin `name`. Unknown keys are ignored and unknown enum v
     "appIcon": "SLATE_BLUE",
     "uiModeOverride": "AUTO",
     "screenScalePercent": 100,
-    "matchFrameRate": true
+    "matchFrameRate": true,
+    "amoledPureBlack": false,
+    "amoledModeVersion": 1
   }
 }
 ```
@@ -95,14 +98,22 @@ Device-class routing uses Android hardware TV detection (`UiModeManager.currentM
 - Android TV devices read and write only `settings_tv` and never read or write `settings_phone`.
 - Phones and tablets read and write only `settings_phone` and never read or write `settings_tv`.
 - `sidebarAutoHide` defaults to on for TV hardware and off for phones and tablets. Older snapshots that omit it preserve the local value.
+- AMOLED defaults to off. The first local load clears the old flag once. Only device-class snapshots explicitly stamped with `amoledModeVersion: 1` may change `amoledPureBlack`. Old shared settings, unstamped snapshots and portable codes cannot enable AMOLED.
+- The shared `theme` key now selects a crystal palette. Legacy theme and `accentColor` keys are accepted and folded into the closest palette. Explicit profile background keys are preserved during migration and sync. An absent key uses the current theme's crystal.
 - `matchFrameRate` defaults to on for TV hardware and off for phones. Older snapshots that omit it preserve the local value.
 - Unknown keys in `values` are ignored and unknown enum values keep the device's current value. `screenScalePercent` (`75`–`100`, default `100`) scales root `LocalDensity` edge-to-edge so more posters and rows fit on screen without black borders. `activeProfileId` is never synced so each device still asks "Who's watching?".
+
+### `collections`
+
+The section is an ordered snapshot with `version: 1` and a `collections` array. Each collection has an ID, name, pin flag, and ordered folders. A folder has an ID, title, source kind and source ID, and optionally discover filters, media type, sort and artwork. Source IDs are numeric metadata IDs or a catalog visibility key. Artwork is limited to public metadata image URLs. No access tokens, API keys, server URLs, or manifest URLs are stored. The same JSON serves as the portable collection set.
+
+Collection sets are shared across the account so a user can arrange the same folders on TV and phone. On first link, incoming collections take precedence by ID and locally unique collections are appended. Subsequent updates follow the section revision, including deletions. The existing Home order setting can contain `collection_<id>` keys for pinned rows.
 
 ### `profiles`
 ```json
 { "formatVersion": 1, "profiles": [ { "id": "main", "name": "…", "avatarColorHex": 4282339954, "avatarKey": "astronaut", "avatarUrl": null, "backgroundKey": "aurora", "backgroundUrl": null } ] }
 ```
-`avatarKey` is one of the built-in picture keys in `ui/components/ProfileAvatars.kt` (`fox`, `astronaut`, `person_nora`, …) or `null` for a serif Monogram tinted by `avatarColorHex`. Legacy keys (`paw`, `rocket`, `gamer`, …) map transparently to their closest built-in picture; unknown keys fall back to Monogram. `avatarUrl` is an optional `https://` custom avatar image URL (non-HTTPS values are ignored; load failures fall back to Monogram; older releases ignore the field). `backgroundKey` is one of the built-in light-painting background keys in `ui/components/ProfileBackgrounds.kt` (`midnight`, `ember`, `aurora`, `orchid`, `tide`, `dune`, `nebula`, `monsoon`, `obsidian`) or `null` for `midnight` (theme default); unknown keys fall back to `midnight`. `backgroundUrl` is an optional `https://` custom background image URL (non-HTTPS values are ignored; dimmed for readability and falls back to `backgroundKey` on error; older releases ignore the field). PIN hashes travel only in the encrypted `secrets` section.
+`avatarKey` is one of the built-in picture keys in `ui/components/ProfileAvatars.kt` (`fox`, `astronaut`, `person_nora`, …) or `null` for a serif Monogram tinted by `avatarColorHex`. Legacy keys (`paw`, `rocket`, `gamer`, …) map transparently to their closest built-in picture; unknown keys fall back to Monogram. `avatarUrl` is an optional `https://` custom avatar image URL (non-HTTPS values are ignored; load failures fall back to Monogram; older releases ignore the field). `backgroundKey` is one of the built-in light-painting background keys in `ui/components/ProfileBackgrounds.kt` (`midnight`, `ember`, `aurora`, `orchid`, `tide`, `dune`, `nebula`, `monsoon`, `obsidian`) or one of the six `crystal_*` keys. A null key uses the selected theme’s crystal; unknown keys fall back to `midnight`. `backgroundUrl` is an optional `https://` custom background image URL (non-HTTPS values are ignored; dimmed for readability and falls back to `backgroundKey` on error; older releases ignore the field). PIN hashes travel only in the encrypted `secrets` section.
 
 ### `favorites` and `progress`
 ```json
@@ -128,7 +139,7 @@ Items are per profile: `(profileId, contentId)` is the key. `favorites` items al
   - otherwise this device holds an old key: it stops uploading encrypted sections and asks the user to sign in again. It never overwrites data it couldn't read with an old key.
 - **Merging:**
   - `favorites` and `progress`: per item, the newest `updatedAt` wins (deletions included).
-  - `addons`, `settings`, `settings_tv`, `settings_phone`, `profiles` and `secrets`: the whole section, last writer wins. The website and the TV both edit these deliberately, so the newest edit is the intended one.
+  - `addons`, `settings`, `settings_tv`, `settings_phone`, `profiles`, `secrets`, and `collections`: the whole section, last writer wins. The website and the TV both edit these deliberately, so the newest edit is the intended one.
 - Each device keeps its own `device_<id>` row up to date and never writes another device's row.
 - **Sign-out** on Android asks for confirmation, then flushes pending changes across every section this device owns. If the server is unreachable, the credentials are stale, or a changed section conflicts, the user can cancel or confirm losing unsynced edits on this device. After confirmation and any save, Android clears its local account data, including the current device class's settings (including interface size), storage for all profiles, secrets, tombstones, and sync revisions and hashes. It keeps the installation's device ID. The next sign-in restores server sections without merging in the default placeholder profile. "Delete account" calls `rpc/quern_delete_my_account`, which removes the user and every row, then clears the same local data.
 

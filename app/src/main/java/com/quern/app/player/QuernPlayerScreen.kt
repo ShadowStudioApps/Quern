@@ -1545,8 +1545,8 @@ fun QuernPlayerScreen(
                                 exoPlayer.seekTo(target)
                             },
                             colors = SliderDefaults.colors(
-                                thumbColor = if (seekBarFocused) Color.White else Color(0xFF3B82F6),
-                                activeTrackColor = Color(0xFF3B82F6),
+                                thumbColor = if (seekBarFocused) Color.White else if (palette.amoled) palette.accent else Color(0xFF3B82F6),
+                                activeTrackColor = if (palette.amoled) palette.accent else Color(0xFF3B82F6),
                                 inactiveTrackColor = Color.White.copy(alpha = if (seekBarFocused) 0.40f else 0.24f)
                             ),
                             modifier = Modifier
@@ -1574,7 +1574,7 @@ fun QuernPlayerScreen(
                             size = 44.dp,
                             iconSize = 24.dp,
                             isPrimary = true,
-                            primaryColorOverride = Color(0xFF2F80ED),
+                            primaryColorOverride = if (palette.amoled) palette.accent else Color(0xFF2F80ED),
                             modifier = Modifier.focusRequester(playPauseFocusRequester),
                             onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }
                         )
@@ -1979,7 +1979,7 @@ private fun PlayerMinimalIconButton(
     val palette = LocalQuernPalette.current
     var focused by remember { mutableStateOf(false) }
     val bg = when {
-        focused -> Color(0xFF2F80ED)
+        focused -> if (palette.amoled) palette.accent else Color(0xFF2F80ED)
         highlighted -> palette.accent.copy(alpha = 0.35f)
         else -> Color.Transparent
     }
