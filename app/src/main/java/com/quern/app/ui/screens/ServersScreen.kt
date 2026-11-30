@@ -22,6 +22,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
@@ -52,12 +54,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -73,6 +79,7 @@ import com.quern.app.domain.model.TraktDeviceCode
 import com.quern.app.ui.DialogFocusReturnEffect
 import com.quern.app.ui.components.LumaBadgeChip
 import com.quern.app.ui.components.tvClickable
+import com.quern.app.ui.components.tvTextFieldFocusEscape
 import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LumaAccent
 import com.quern.app.ui.theme.LumaBorder
@@ -543,12 +550,21 @@ private fun DebridServiceCard(
             }
 
             if (editing) {
+                val focusManager = LocalFocusManager.current
+                val keyboard = LocalSoftwareKeyboardController.current
                 OutlinedTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
                     label = { Text("${type.displayName} API Key (${type.apiDocsHint})") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        keyboard?.hide()
+                        if (!focusManager.moveFocus(FocusDirection.Down)) {
+                            focusManager.moveFocus(FocusDirection.Next)
+                        }
+                    }),
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = LumaCyan,
@@ -556,7 +572,7 @@ private fun DebridServiceCard(
                         focusedTextColor = Color.White,
                         unfocusedTextColor = Color.White
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().tvTextFieldFocusEscape()
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
@@ -674,14 +690,23 @@ private fun TmdbConfigCard(
             }
 
             if (editing) {
+                val focusManager = LocalFocusManager.current
+                val keyboard = LocalSoftwareKeyboardController.current
                 OutlinedTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
                     label = { Text(qString(R.string.servers_tmdb_key_label)) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        keyboard?.hide()
+                        if (!focusManager.moveFocus(FocusDirection.Down)) {
+                            focusManager.moveFocus(FocusDirection.Next)
+                        }
+                    }),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().tvTextFieldFocusEscape()
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("en-US" to "English", "ar-SA" to "العربية").forEach { (code, label) ->
@@ -787,13 +812,21 @@ private fun TraktConfigCard(
             }
 
             if (editing) {
+                val focusManager = LocalFocusManager.current
+                val keyboard = LocalSoftwareKeyboardController.current
                 OutlinedTextField(
                     value = clientId,
                     onValueChange = { clientId = it },
                     label = { Text(qString(R.string.servers_trakt_client_id)) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(onNext = {
+                        if (!focusManager.moveFocus(FocusDirection.Down)) {
+                            focusManager.moveFocus(FocusDirection.Next)
+                        }
+                    }),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().tvTextFieldFocusEscape()
                 )
                 OutlinedTextField(
                     value = clientSecret,
@@ -801,8 +834,15 @@ private fun TraktConfigCard(
                     label = { Text(qString(R.string.servers_trakt_client_secret)) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        keyboard?.hide()
+                        if (!focusManager.moveFocus(FocusDirection.Down)) {
+                            focusManager.moveFocus(FocusDirection.Next)
+                        }
+                    }),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().tvTextFieldFocusEscape()
                 )
                 Button(
                     onClick = { onStartAuth(clientId, clientSecret) },
@@ -869,6 +909,18 @@ private fun AddMediaServerDialog(
     var token by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val moveNext = {
+        if (!focusManager.moveFocus(FocusDirection.Down)) {
+            focusManager.moveFocus(FocusDirection.Next)
+        }
+        Unit
+    }
+    val finishField = {
+        keyboard?.hide()
+        moveNext()
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -890,14 +942,18 @@ private fun AddMediaServerDialog(
                     onValueChange = { name = it },
                     label = { Text(qString(R.string.servers_field_name)) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(onNext = { moveNext() }),
+                    modifier = Modifier.fillMaxWidth().tvTextFieldFocusEscape()
                 )
                 OutlinedTextField(
                     value = baseUrl,
                     onValueChange = { baseUrl = it },
                     label = { Text(qString(R.string.servers_field_url, type.defaultPortHint)) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(onNext = { moveNext() }),
+                    modifier = Modifier.fillMaxWidth().tvTextFieldFocusEscape()
                 )
                 OutlinedTextField(
                     value = token,
@@ -912,7 +968,14 @@ private fun AddMediaServerDialog(
                         )
                     },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    keyboardOptions = KeyboardOptions(
+                        imeAction = if (type == MediaServerType.PLEX) ImeAction.Done else ImeAction.Next
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = { moveNext() },
+                        onDone = { finishField() }
+                    ),
+                    modifier = Modifier.fillMaxWidth().tvTextFieldFocusEscape()
                 )
                 if (type != MediaServerType.PLEX) {
                     OutlinedTextField(
@@ -920,7 +983,9 @@ private fun AddMediaServerDialog(
                         onValueChange = { username = it },
                         label = { Text(qString(R.string.servers_field_username)) },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = { moveNext() }),
+                        modifier = Modifier.fillMaxWidth().tvTextFieldFocusEscape()
                     )
                     OutlinedTextField(
                         value = password,
@@ -928,7 +993,9 @@ private fun AddMediaServerDialog(
                         label = { Text(qString(R.string.servers_field_password)) },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth()
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { finishField() }),
+                        modifier = Modifier.fillMaxWidth().tvTextFieldFocusEscape()
                     )
                 }
             }

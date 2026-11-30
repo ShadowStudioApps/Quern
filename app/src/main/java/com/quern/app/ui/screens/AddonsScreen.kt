@@ -25,6 +25,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -56,13 +58,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -77,6 +84,7 @@ import com.quern.app.ui.components.QuernCompanionSignInCard
 import com.quern.app.ui.components.isTvHardware
 import com.quern.app.ui.components.quernSwitchColors
 import com.quern.app.ui.components.tvClickable
+import com.quern.app.ui.components.tvTextFieldFocusEscape
 import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LumaGreen
 import com.quern.app.ui.theme.LumaRed
@@ -493,6 +501,8 @@ private fun AddonUrlInstallerCard(
 
     if (showUrlDialog) {
         var draftUrl by remember(manifestUrlInput) { mutableStateOf(manifestUrlInput) }
+        val focusManager = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
         AlertDialog(
             onDismissRequest = { showUrlDialog = false },
             containerColor = palette.surfaceElevated,
@@ -509,13 +519,23 @@ private fun AddonUrlInstallerCard(
                         onValueChange = { draftUrl = it },
                         label = { Text("https://.../manifest.json") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = {
+                            keyboard?.hide()
+                            if (!focusManager.moveFocus(FocusDirection.Down)) {
+                                focusManager.moveFocus(FocusDirection.Next)
+                            }
+                        }),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = palette.focusRing,
                             unfocusedBorderColor = palette.border,
                             focusedTextColor = Color.White,
                             unfocusedTextColor = Color.White
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().tvTextFieldFocusEscape()
                     )
                 }
             },

@@ -143,6 +143,8 @@ import androidx.compose.ui.unit.sp
 import com.quern.app.BuildConfig
 import com.quern.app.R
 import com.quern.app.ui.components.QuernAlertDialog
+import com.quern.app.ui.components.TvMultilineOutlinedTextField
+import com.quern.app.ui.components.tvTextFieldFocusEscape
 import com.quern.app.data.addons.AddonHealthResult
 import com.quern.app.data.companion.CompanionSessionState
 import com.quern.app.ui.components.QuernCompanionSignInCard
@@ -676,7 +678,7 @@ fun SettingsScreen(
                         }
                     }
                     SubPageTopBar(qString(R.string.collections_title), closeSubPage, backFocus)
-                    CollectionsEditor(collectionsUi)
+                    CollectionsEditor(collectionsUi, anchorFocus = backFocus)
                 }
             }
 
@@ -1006,10 +1008,12 @@ fun SettingsScreen(
                                 true
                             },
                         onSelect = {
-                            setSelectedGroup(grp)
-                            setActiveSubPage(SettingsSubPage.NONE)
-                            screenMemory?.settingsSubPageReturnTarget = null
-                            screenMemory?.settingsRestoreFocusToContent = false
+                            if (grp != selectedGroup) {
+                                setSelectedGroup(grp)
+                                setActiveSubPage(SettingsSubPage.NONE)
+                                screenMemory?.settingsSubPageReturnTarget = null
+                                screenMemory?.settingsRestoreFocusToContent = false
+                            }
                         }
                     )
                 }
@@ -2854,7 +2858,7 @@ private fun SystemSectionPane(
             containerColor = palette.surfaceElevated,
             title = { Text("Non-Secret Settings JSON (Debug)", color = Color.White, fontWeight = FontWeight.Bold) },
             text = {
-                OutlinedTextField(
+                TvMultilineOutlinedTextField(
                     value = snapshotJson,
                     onValueChange = {},
                     readOnly = true,
@@ -3314,7 +3318,7 @@ private fun SettingsSubPageContent(
                                     Text(qString(codeHelp), color = LumaTextSecondary, fontSize = 12.sp)
                                     if (exportedCode.isNotBlank()) {
                                         if (!portable) QrCodeCard(content = exportedCode, size = 150.dp)
-                                        OutlinedTextField(
+                                        TvMultilineOutlinedTextField(
                                             value = exportedCode,
                                             onValueChange = {},
                                             readOnly = true,
@@ -3348,7 +3352,7 @@ private fun SettingsSubPageContent(
                             text = {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(qString(codeHelp), color = LumaTextSecondary, fontSize = 12.sp)
-                                    OutlinedTextField(
+                                    TvMultilineOutlinedTextField(
                                         value = draftCode,
                                         onValueChange = { draftCode = it },
                                         placeholder = { Text(if (portable) "QUERN1:..." else "QUERN-CFG-1:...", fontSize = 12.sp) },
@@ -3400,9 +3404,10 @@ private fun SettingsSubPageContent(
                                         color = LumaTextSecondary,
                                         fontSize = 12.sp
                                     )
-                                    OutlinedTextField(
+                                    TvMultilineOutlinedTextField(
                                         value = jsonBackupInput,
                                         onValueChange = { jsonBackupInput = it },
+                                        maxLines = 6,
                                         label = { Text(qString(R.string.account_json_backup_field)) },
                                         colors = OutlinedTextFieldDefaults.colors(
                                             focusedBorderColor = palette.focusRing,
@@ -3455,6 +3460,8 @@ private fun SettingsSubPageContent(
                     if (showStremioDialog) {
                         var stEmail by remember { mutableStateOf("") }
                         var stPass by remember { mutableStateOf("") }
+                        val stFocusManager = LocalFocusManager.current
+                        val stKeyboard = LocalSoftwareKeyboardController.current
                         AlertDialog(
                             onDismissRequest = { showStremioDialog = false },
                             containerColor = palette.surfaceElevated,
@@ -3467,13 +3474,19 @@ private fun SettingsSubPageContent(
                                         onValueChange = { stEmail = it },
                                         label = { Text(qString(R.string.account_stremio_email)) },
                                         singleLine = true,
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                        keyboardActions = KeyboardActions(onNext = {
+                                            if (!stFocusManager.moveFocus(FocusDirection.Down)) {
+                                                stFocusManager.moveFocus(FocusDirection.Next)
+                                            }
+                                        }),
                                         colors = OutlinedTextFieldDefaults.colors(
                                             focusedBorderColor = palette.focusRing,
                                             unfocusedBorderColor = palette.border,
                                             focusedTextColor = Color.White,
                                             unfocusedTextColor = Color.White
                                         ),
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier.fillMaxWidth().tvTextFieldFocusEscape()
                                     )
                                     OutlinedTextField(
                                         value = stPass,
@@ -3481,13 +3494,20 @@ private fun SettingsSubPageContent(
                                         label = { Text(qString(R.string.account_stremio_password)) },
                                         singleLine = true,
                                         visualTransformation = PasswordVisualTransformation(),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                        keyboardActions = KeyboardActions(onDone = {
+                                            stKeyboard?.hide()
+                                            if (!stFocusManager.moveFocus(FocusDirection.Down)) {
+                                                stFocusManager.moveFocus(FocusDirection.Next)
+                                            }
+                                        }),
                                         colors = OutlinedTextFieldDefaults.colors(
                                             focusedBorderColor = palette.focusRing,
                                             unfocusedBorderColor = palette.border,
                                             focusedTextColor = Color.White,
                                             unfocusedTextColor = Color.White
                                         ),
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier.fillMaxWidth().tvTextFieldFocusEscape()
                                     )
                                 }
                             },
@@ -4188,6 +4208,8 @@ private fun ProfilesManagerSection(
 
     settings.profiles.firstOrNull { it.id == renameProfileId }?.let { profile ->
         var name by remember(profile.id) { mutableStateOf(profile.name) }
+        val renameFocusManager = LocalFocusManager.current
+        val renameKeyboard = LocalSoftwareKeyboardController.current
         QuernAlertDialog(
             onDismissRequest = { renameProfileId = null },
             title = { Text(qString(R.string.profile_name_label)) },
@@ -4196,7 +4218,15 @@ private fun ProfilesManagerSection(
                     value = name,
                     onValueChange = { name = it },
                     singleLine = true,
-                    label = { Text(qString(R.string.profile_name_label)) }
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        renameKeyboard?.hide()
+                        if (!renameFocusManager.moveFocus(FocusDirection.Down)) {
+                            renameFocusManager.moveFocus(FocusDirection.Next)
+                        }
+                    }),
+                    label = { Text(qString(R.string.profile_name_label)) },
+                    modifier = Modifier.fillMaxWidth().tvTextFieldFocusEscape()
                 )
             },
             confirmButton = {

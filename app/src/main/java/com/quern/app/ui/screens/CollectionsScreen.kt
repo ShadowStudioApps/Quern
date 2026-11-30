@@ -10,22 +10,34 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.quern.app.R
 import com.quern.app.domain.model.*
+import com.quern.app.ui.DialogFocusReturnEffect
+import com.quern.app.ui.components.LocalQuernLayout
 import com.quern.app.ui.components.QuernAlertDialog
+import com.quern.app.ui.components.QuernLayoutClass
+import com.quern.app.ui.components.TvMultilineOutlinedTextField
+import com.quern.app.ui.components.tvTextFieldFocusEscape
 import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LumaTextPrimary
 import com.quern.app.ui.theme.LumaTextSecondary
@@ -53,7 +65,7 @@ private fun <T> List<T>.move(from: Int, direction: Int): List<T> {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun CollectionsEditor(ui: CollectionsUi) {
+internal fun CollectionsEditor(ui: CollectionsUi, anchorFocus: FocusRequester? = null) {
     var opened by remember { mutableStateOf<String?>(null) }
     var editingName by remember { mutableStateOf(false) }
     var newCollection by remember { mutableStateOf(false) }
@@ -65,7 +77,36 @@ internal fun CollectionsEditor(ui: CollectionsUi) {
     var code by remember { mutableStateOf("") }
     val palette = LocalQuernPalette.current
     val clipboard = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val isTv = LocalQuernLayout.current == QuernLayoutClass.TV
+    val newCollectionFocus = remember { FocusRequester() }
+    val newFolderFocus = remember { FocusRequester() }
     val selected = ui.items.firstOrNull { it.id == opened }
+    var hadSelected by remember { mutableStateOf(false) }
+
+    LaunchedEffect(selected?.id) {
+        if (selected != null) {
+            hadSelected = true
+            if (isTv) {
+                withFrameNanos { }
+                runCatching { newFolderFocus.requestFocus() }
+            }
+        } else if (hadSelected) {
+            hadSelected = false
+            if (isTv) {
+                withFrameNanos { }
+                runCatching { newCollectionFocus.requestFocus() }
+            }
+        }
+    }
+
+    val anyDialogOpen = editingName || deleting != null || transfer != null || (editingFolder && selected != null)
+    DialogFocusReturnEffect(
+        isOpen = anyDialogOpen,
+        isTv = isTv,
+        openerFocus = if (selected != null) newFolderFocus else newCollectionFocus
+    )
 
     BackHandler(enabled = selected != null) { opened = null }
 
@@ -86,7 +127,11 @@ internal fun CollectionsEditor(ui: CollectionsUi) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        SelectablePillOption(qString(R.string.collections_new), true) {
+                        SelectablePillOption(
+                            qString(R.string.collections_new),
+                            true,
+                            Modifier.focusRequester(newCollectionFocus)
+                        ) {
                             name = ""
                             newCollection = true
                             editingName = true
@@ -123,7 +168,10 @@ internal fun CollectionsEditor(ui: CollectionsUi) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        SelectablePillOption(qString(R.string.collections_folders), false) { opened = collection.id }
+                        SelectablePillOption(qString(R.string.collections_folders), false) {
+                            runCatching { anchorFocus?.requestFocus() }
+                            opened = collection.id
+                        }
                         SelectablePillOption(qString(R.string.collections_pin), collection.pinned) {
                             changeCollection(collection.id) { it.copy(pinned = !it.pinned) }
                         }
@@ -152,13 +200,20 @@ internal fun CollectionsEditor(ui: CollectionsUi) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        SelectablePillOption(qString(R.string.common_close), false) { opened = null }
+                        SelectablePillOption(qString(R.string.common_close), false) {
+                            runCatching { anchorFocus?.requestFocus() }
+                            opened = null
+                        }
                         SelectablePillOption(qString(R.string.collections_edit), false) {
                             newCollection = false
                             name = selected.name
                             editingName = true
                         }
-                        SelectablePillOption(qString(R.string.collections_new_folder), true) {
+                        SelectablePillOption(
+                            qString(R.string.collections_new_folder),
+                            true,
+                            Modifier.focusRequester(newFolderFocus)
+                        ) {
                             folder = null
                             editingFolder = true
                         }
@@ -222,8 +277,16 @@ internal fun CollectionsEditor(ui: CollectionsUi) {
                     value = name,
                     onValueChange = { name = it.take(120) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        keyboard?.hide()
+                        if (!focusManager.moveFocus(FocusDirection.Down)) {
+                            focusManager.moveFocus(FocusDirection.Next)
+                        }
+                    }),
                     colors = fieldColors,
-                    label = { Text(qString(R.string.collections_name)) }
+                    label = { Text(qString(R.string.collections_name)) },
+                    modifier = Modifier.fillMaxWidth().tvTextFieldFocusEscape()
                 )
             },
             confirmButton = {
@@ -268,7 +331,7 @@ internal fun CollectionsEditor(ui: CollectionsUi) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (importing) Text(qString(R.string.collections_replace), color = LumaTextSecondary, fontSize = 13.sp)
-                    OutlinedTextField(
+                    TvMultilineOutlinedTextField(
                         value = code,
                         onValueChange = { code = it.take(250_000) },
                         readOnly = !importing,
@@ -319,13 +382,22 @@ private fun CollectionFolderDialog(ui: CollectionsUi, folder: CollectionFolder?,
     var type by remember { mutableStateOf(folder?.mediaType ?: MediaType.MOVIE) }
     var sort by remember { mutableStateOf(folder?.sort ?: CollectionSort.POPULAR) }
     var query by remember { mutableStateOf("") }
+    var searchNonce by remember { mutableIntStateOf(0) }
+    var lastImmediateNonce by remember { mutableIntStateOf(0) }
     var sourceId by remember { mutableStateOf(folder?.sourceId.orEmpty()) }
     var sourceLabel by remember { mutableStateOf("") }
     var image by remember { mutableStateOf(folder?.image) }
     var pendingSave by remember { mutableStateOf<CollectionFolder?>(null) }
-    val options by produceState(emptyList<CollectionSourceOption>(), source, discoverBy, type, query) {
-        value = emptyList()
-        if (source == FolderSource.DISCOVER) delay(300)
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val options by produceState(emptyList<CollectionSourceOption>(), source, discoverBy, type, query, searchNonce) {
+        val immediate = searchNonce != lastImmediateNonce
+        if (immediate) {
+            lastImmediateNonce = searchNonce
+        } else {
+            value = emptyList()
+            if (source == FolderSource.DISCOVER) delay(300)
+        }
         value = when (source) {
             FolderSource.CATALOG -> ui.catalogs()
             FolderSource.DISCOVER -> ui.options(discoverBy, type, query)
@@ -366,8 +438,15 @@ private fun CollectionFolderDialog(ui: CollectionsUi, folder: CollectionFolder?,
                         OutlinedTextField(
                             value = name,
                             onValueChange = { name = it.take(120) },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().tvTextFieldFocusEscape(),
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = {
+                                keyboard?.hide()
+                                if (!focusManager.moveFocus(FocusDirection.Down)) {
+                                    focusManager.moveFocus(FocusDirection.Next)
+                                }
+                            }),
                             colors = fieldColors,
                             label = { Text(qString(R.string.collections_name)) }
                         )
@@ -417,8 +496,16 @@ private fun CollectionFolderDialog(ui: CollectionsUi, folder: CollectionFolder?,
                                 value = query,
                                 onValueChange = { query = it.take(120) },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = {
+                                    searchNonce += 1
+                                    keyboard?.hide()
+                                    if (!focusManager.moveFocus(FocusDirection.Down)) {
+                                        focusManager.moveFocus(FocusDirection.Next)
+                                    }
+                                }),
                                 colors = fieldColors,
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().tvTextFieldFocusEscape(),
                                 label = { Text(qString(if (discoverBy == DiscoverBy.NETWORK) R.string.collections_search_show else R.string.search_button)) }
                             )
                         }
@@ -430,8 +517,15 @@ private fun CollectionFolderDialog(ui: CollectionsUi, folder: CollectionFolder?,
                             value = sourceId,
                             onValueChange = { sourceId = it.filter(Char::isDigit).take(10); image = null },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = {
+                                keyboard?.hide()
+                                if (!focusManager.moveFocus(FocusDirection.Down)) {
+                                    focusManager.moveFocus(FocusDirection.Next)
+                                }
+                            }),
                             colors = fieldColors,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().tvTextFieldFocusEscape(),
                             label = { Text(qString(R.string.collections_tmdb_list)) }
                         )
                     }

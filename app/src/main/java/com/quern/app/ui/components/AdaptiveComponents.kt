@@ -51,6 +51,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Info
@@ -59,17 +61,22 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -82,6 +89,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.Offset
@@ -94,16 +106,23 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.painterResource
 import com.quern.app.domain.model.AppIconOption
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -212,6 +231,142 @@ fun Modifier.tvClickable(
             enabled = enabled,
             onClick = onClick
         )
+}
+
+/**
+ * Lets TV D-pad UP / DOWN escape a single-line text field cleanly instead of trapping focus
+ * inside the field after the soft keyboard closes (mirrors the profile PIN field pattern).
+ */
+@Composable
+fun Modifier.tvTextFieldFocusEscape(): Modifier {
+    val focusManager = LocalFocusManager.current
+    return this.onPreviewKeyEvent { event ->
+        if (event.type == KeyEventType.KeyDown) {
+            when (event.key) {
+                Key.DirectionDown -> {
+                    if (!focusManager.moveFocus(FocusDirection.Down)) {
+                        focusManager.moveFocus(FocusDirection.Next)
+                    }
+                    true
+                }
+                Key.DirectionUp -> {
+                    focusManager.moveFocus(FocusDirection.Up)
+                    true
+                }
+                else -> false
+            }
+        } else {
+            false
+        }
+    }
+}
+
+/**
+ * Multi-line scrollable [OutlinedTextField] that stays scrollable with TV D-pad UP / DOWN while
+ * escaping focus downward when the cursor is on the last line and upward when on the first line.
+ */
+@Composable
+fun TvMultilineOutlinedTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    readOnly: Boolean = false,
+    maxLines: Int = Int.MAX_VALUE,
+    label: (@Composable () -> Unit)? = null,
+    placeholder: (@Composable () -> Unit)? = null,
+    colors: TextFieldColors = OutlinedTextFieldDefaults.colors()
+) {
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val textMeasurer = rememberTextMeasurer()
+    val textStyle = LocalTextStyle.current
+    val density = LocalDensity.current
+    var tfv by remember { mutableStateOf(TextFieldValue(value, TextRange(if (readOnly) 0 else value.length))) }
+    LaunchedEffect(value) {
+        if (tfv.text != value) {
+            tfv = TextFieldValue(value, TextRange(if (readOnly) 0 else value.length))
+        }
+    }
+    var fieldWidthPx by remember { mutableIntStateOf(0) }
+    var stalledDownCursor by remember { mutableIntStateOf(-1) }
+    var stalledUpCursor by remember { mutableIntStateOf(-1) }
+
+    OutlinedTextField(
+        value = tfv,
+        onValueChange = { updated ->
+            stalledDownCursor = -1
+            stalledUpCursor = -1
+            if (readOnly) {
+                tfv = updated.copy(text = value)
+            } else {
+                tfv = updated
+                onValueChange(updated.text)
+            }
+        },
+        readOnly = readOnly,
+        maxLines = maxLines,
+        label = label,
+        placeholder = placeholder,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = {
+            keyboard?.hide()
+            if (!focusManager.moveFocus(FocusDirection.Down)) {
+                focusManager.moveFocus(FocusDirection.Next)
+            }
+        }),
+        colors = colors,
+        modifier = modifier
+            .onSizeChanged { fieldWidthPx = it.width }
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.DirectionDown, Key.DirectionUp -> {
+                        val text = tfv.text
+                        val cursor = tfv.selection.end.coerceIn(0, text.length)
+                        val innerWidthPx = (fieldWidthPx - with(density) { 32.dp.roundToPx() }).coerceAtLeast(1)
+                        val layout = if (text.isEmpty() || fieldWidthPx <= 0) null else {
+                            textMeasurer.measure(
+                                text = text,
+                                style = textStyle,
+                                constraints = Constraints(maxWidth = innerWidthPx)
+                            )
+                        }
+                        if (event.key == Key.DirectionDown) {
+                            stalledUpCursor = -1
+                            val onLastLine = layout == null || cursor >= text.length ||
+                                layout.getLineForOffset(cursor) >= layout.lineCount - 1
+                            if (onLastLine || stalledDownCursor == cursor) {
+                                stalledDownCursor = -1
+                                if (!focusManager.moveFocus(FocusDirection.Down)) {
+                                    focusManager.moveFocus(FocusDirection.Next)
+                                }
+                                true
+                            } else {
+                                stalledDownCursor = cursor
+                                false
+                            }
+                        } else {
+                            stalledDownCursor = -1
+                            val onFirstLine = layout == null || cursor == 0 ||
+                                layout.getLineForOffset(cursor) == 0
+                            if (onFirstLine || stalledUpCursor == cursor) {
+                                stalledUpCursor = -1
+                                focusManager.moveFocus(FocusDirection.Up)
+                                true
+                            } else {
+                                stalledUpCursor = cursor
+                                false
+                            }
+                        }
+                    }
+                    else -> {
+                        stalledDownCursor = -1
+                        stalledUpCursor = -1
+                        false
+                    }
+                }
+            }
+    )
 }
 
 /**
