@@ -325,6 +325,7 @@ class SettingsStore(context: Context) {
             put("appIcon", s.appIcon.name)
             put("uiModeOverride", s.uiModeOverride.name)
             put("screenScalePercent", s.screenScalePercent)
+            put("pluginsEnabled", s.pluginsEnabled)
             put("matchFrameRate", s.matchFrameRate)
         }
     }
@@ -379,6 +380,7 @@ class SettingsStore(context: Context) {
                 screenScalePercent = (values["screenScalePercent"] as? JsonPrimitive)?.intOrNull
                     ?.coerceIn(75, 100)
                     ?: curr.screenScalePercent,
+                pluginsEnabled = (values["pluginsEnabled"] as? JsonPrimitive)?.booleanOrNull ?: curr.pluginsEnabled,
                 matchFrameRate = (values["matchFrameRate"] as? JsonPrimitive)?.booleanOrNull
                     ?: curr.matchFrameRate
             )
@@ -712,6 +714,7 @@ class SettingsStore(context: Context) {
             "uiModeOverride",
             "screenScalePercent",
             "matchFrameRate",
+            "pluginsEnabled",
             "amoledPureBlack"
         )
     }

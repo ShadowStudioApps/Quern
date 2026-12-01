@@ -89,7 +89,7 @@ class AppContainer(context: Context) {
 
     val tmdbClient = TmdbClient(httpClient, json, vault)
     val traktClient = TraktClient(httpClient, json, vault)
-    val pluginRepositoryManager = PluginRepositoryManager(database.pluginDao())
+    val pluginRepositoryManager = PluginRepositoryManager(database)
     val pluginStreamRunner = PluginStreamRunner(context.applicationContext, database.pluginDao())
 
     val repository = QuernRepository(
@@ -118,6 +118,8 @@ class AppContainer(context: Context) {
     val syncEngine = QuernSyncEngine(
         context = context.applicationContext,
         account = quernAccount,
+        pluginManager = pluginRepositoryManager,
+        releasePluginSandbox = pluginStreamRunner::releaseSandbox,
         database = database,
         settingsStore = settingsStore,
         addonDao = database.addonDao(),

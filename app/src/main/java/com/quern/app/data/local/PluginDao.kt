@@ -50,8 +50,24 @@ data class InstalledPluginEntity(
     val priority: Int = 0
 )
 
+/** Portable state plus a local flag for installations awaiting validation or consent. */
+@Entity(tableName = "plugin_sync_state")
+data class PluginSyncEntity(@PrimaryKey val repoId: String, val payload: String, val pending: Boolean)
+
 @Dao
 interface PluginDao {
+    @Query("SELECT * FROM plugin_sync_state ORDER BY repoId")
+    suspend fun syncRows(): List<PluginSyncEntity>
+
+    @Query("SELECT * FROM plugin_sync_state ORDER BY repoId")
+    fun observeSyncRows(): Flow<List<PluginSyncEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveSyncRow(row: PluginSyncEntity)
+
+    @Query("DELETE FROM plugin_sync_state WHERE repoId = :repoId")
+    suspend fun deleteSyncRow(repoId: String)
+
     // Repositories
     @Query("SELECT * FROM plugin_repositories ORDER BY priority ASC, name ASC")
     fun observeRepositories(): Flow<List<PluginRepositoryEntity>>
@@ -103,6 +119,9 @@ interface PluginDao {
 
     @Query("UPDATE installed_plugins SET enabled = :enabled, autoDisabled = CASE WHEN :enabled = 1 THEN 0 ELSE autoDisabled END, consecutiveFailures = CASE WHEN :enabled = 1 THEN 0 ELSE consecutiveFailures END WHERE repoId = :repoId AND pluginId = :pluginId")
     suspend fun setPluginEnabled(repoId: String, pluginId: String, enabled: Boolean)
+
+    @Query("UPDATE installed_plugins SET enabled = :enabled, priority = :priority WHERE repoId = :repoId AND pluginId = :pluginId")
+    suspend fun applySyncedChoice(repoId: String, pluginId: String, enabled: Boolean, priority: Int)
 
     @Query("UPDATE installed_plugins SET priority = :priority WHERE repoId = :repoId AND pluginId = :pluginId")
     suspend fun setPluginPriority(repoId: String, pluginId: String, priority: Int)

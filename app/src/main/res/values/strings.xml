@@ -669,4 +669,6 @@
     <string name="plugins_repo_added">Plugin repository added</string>
     <string name="plugins_repo_updated">Plugin repository updated</string>
     <string name="plugins_repo_removed">Plugin repository removed</string>
+    <string name="plugins_review_repository">Review repository</string>
+    <string name="plugins_repo_identity_changed">The repository identity has changed.</string>
 </resources>

@@ -779,6 +779,7 @@ fun QuernApp(
                             val collections by viewModel.collections.collectAsState()
                             val pluginRepositories by viewModel.pluginRepositories.collectAsState()
                             val installedPlugins by viewModel.installedPlugins.collectAsState()
+                            val pluginDisclosures by viewModel.pluginDisclosures.collectAsState(emptyList())
                             val pendingCompanionPluginUrl by viewModel.pendingCompanionPluginUrl.collectAsState()
                             CompositionLocalProvider(
                                 LocalCollections provides CollectionsUi(
@@ -794,6 +795,7 @@ fun QuernApp(
                                     pluginsEnabled = settings.pluginsEnabled,
                                     repositories = pluginRepositories,
                                     plugins = installedPlugins,
+                                    pendingDisclosures = pluginDisclosures,
                                     pendingCompanionUrl = pendingCompanionPluginUrl,
                                     companionUrl = viewModel.companionUrl,
                                     companionSession = companionSession,

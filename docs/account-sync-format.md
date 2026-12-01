@@ -37,8 +37,26 @@ One row per `(user_id, section)`. `payload` is JSON (or an encrypted payload whe
 | `settings_phone` | no | Same keys and schema as `settings_tv`, shared across phones/tablets only. Read and written only by non-TV hardware so a phone never overwrites a TV's layout. |
 | `profiles` | no | Profile ids, names, avatar colours (no PINs). `activeProfileId` stays local per device. |
 | `favorites` | no | Library/favorites list, with deletions kept as tombstones. |
+| `plugins` | yes | Per-repository consent, enabled state, order and removals. |
 | `progress` | yes | Watch progress / Continue Watching. Encrypted because it reveals viewing history; `lastStreamUrl` is never synced (it may contain tokens). |
 | `device_<id>` | no | One row per device: name, model, app version, last seen. `<id>` is 12 random lowercase letters, generated once per install. |
+
+### Plugins
+
+The encrypted version-1 payload contains a `repositories` array. Each entry is keyed by
+`repoId`, with `manifestUrl`, `enabled` (default true), `order` (default 0), `updatedAt`
+(Unix milliseconds), optional `acceptedAt` (Unix milliseconds), and `plugins` (default empty).
+Each nested choice contains `pluginId`, `enabled`, and `order`. A deletion contains only
+`repoId`, `updatedAt`, and `deleted: true` and is retained for 60 days. The newest whole
+repository wins. On equal timestamps a deletion wins, then canonical record text breaks ties.
+
+Devices queue incoming installs durably and validate the manifest locally. A missing disclosure
+timestamp requires confirmation in Plugins settings, including for repositories migrated from
+Room v6. Accepted installs retry on subsequent syncs. Script bytes, URLs from manifests, hashes,
+failure counters and circuit-breaker state remain local. Debug loopback repositories are excluded.
+The master `pluginsEnabled` preference belongs to `settings_tv` or `settings_phone`.
+Sign-out and account deletion release the sandbox and clear installed repositories, cached scripts
+and pending restores through the normal account cleanup.
 
 ### `addons`
 ```json

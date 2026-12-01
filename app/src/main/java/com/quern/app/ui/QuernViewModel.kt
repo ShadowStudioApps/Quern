@@ -282,6 +282,7 @@ class QuernViewModel(
     val installedPlugins: StateFlow<List<InstalledPlugin>> = pluginRepositoryManager.plugins
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
+    val pluginDisclosures = pluginRepositoryManager.awaitingConsent
     val pendingCompanionPluginUrl: StateFlow<String?> = pluginRepositoryManager.pendingCompanionUrl
 
     fun setPluginsMasterEnabled(enabled: Boolean) {

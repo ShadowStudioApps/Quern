@@ -250,9 +250,10 @@ abstract class SourceMemoryDao {
         SourceMemoryEntity::class,
         CollectionSetEntity::class,
         PluginRepositoryEntity::class,
-        InstalledPluginEntity::class
+        InstalledPluginEntity::class,
+        PluginSyncEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class QuernDatabase : RoomDatabase() {
@@ -277,9 +278,15 @@ abstract class QuernDatabase : RoomDatabase() {
                     MIGRATION_2_3,
                     MIGRATION_3_4,
                     MIGRATION_4_5,
-                    MIGRATION_5_6
+                    MIGRATION_5_6, MIGRATION_6_7
                 )
                 .build()
+
+        internal val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE plugin_sync_state (repoId TEXT NOT NULL PRIMARY KEY, payload TEXT NOT NULL, pending INTEGER NOT NULL)")
+            }
+        }
 
         /** v5 -> v6: adds plugin_repositories and installed_plugins tables. Existing tables are untouched. */
         internal val MIGRATION_5_6 = object : Migration(5, 6) {

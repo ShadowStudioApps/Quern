@@ -26,6 +26,9 @@ import com.quern.app.data.local.AddonDao
 import com.quern.app.data.local.QuernDatabase
 import com.quern.app.data.local.FavoriteDao
 import com.quern.app.data.local.FavoriteEntity
+import com.quern.app.data.plugins.PluginRepositoryManager
+import com.quern.app.data.plugins.PluginSync
+import com.quern.app.data.plugins.clearPluginAccountData
 import com.quern.app.data.local.TombstoneDao
 import com.quern.app.data.local.TombstoneEntity
 import com.quern.app.data.local.WatchHistoryDao
@@ -114,6 +117,8 @@ class QuernSyncEngine(
     private val account: QuernAccount,
     private val settingsStore: SettingsStore,
     private val database: QuernDatabase,
+    private val pluginManager: PluginRepositoryManager,
+    private val releasePluginSandbox: () -> Unit,
     private val addonDao: AddonDao,
     private val addonRepository: AddonRepository,
     private val debridManager: DebridManager,
@@ -131,6 +136,7 @@ class QuernSyncEngine(
     // Order matters: profiles are applied before secrets so PINs find their profile.
     private enum class Section(val key: String, val encrypted: Boolean) {
         ADDONS("addons", true),
+        PLUGINS("plugins", true),
         COLLECTIONS("collections", false),
         SETTINGS("settings", false),
         SETTINGS_TV("settings_tv", false),
@@ -226,6 +232,7 @@ class QuernSyncEngine(
                         launch {
                             merge(
                                 settingsStore.settings.drop(1).map { Unit },
+                                database.pluginDao().observeSyncRows().drop(1).map { Unit },
                                 addonDao.observeAll().drop(1).map { Unit },
                                 collectionStore.changes.drop(1).map { Unit },
                                 // Debrid keys, servers, TMDB and Trakt live in the vault.
@@ -314,7 +321,10 @@ class QuernSyncEngine(
     }
 
     private fun clearLocalAccountData(sessionCleared: Boolean = true): Boolean {
-        val roomCleared = runCatching { database.clearAllTables() }
+        val roomCleared = runCatching {
+            pluginManager.invalidateAccount()
+            clearPluginAccountData(releasePluginSandbox, database::clearAllTables)
+        }
             .onFailure { Log.w(TAG, "Failed to clear Room tables: ${it.javaClass.simpleName}") }
             .isSuccess
         val debridCleared = runCatching { debridManager.applySyncedKeys(emptyMap()) }
@@ -364,6 +374,7 @@ class QuernSyncEngine(
             val error = runStep {
                 pullAll()
                 activeSections.forEach { pushIfChanged(it) }
+                pluginManager.restoreAccepted()
                 writeDeviceRow()
                 if (!_status.value.keyMismatch && vault.getString(KEY_RESTORE_PENDING).isNotBlank()) {
                     vault.commitStrings(mapOf(KEY_RESTORE_PENDING to ""))
@@ -471,6 +482,7 @@ class QuernSyncEngine(
     }
 
     private suspend fun applyRow(s: Section, row: RemoteRow) {
+        if (s == Section.PLUGINS) require(row.encrypted)
         val text = row.payload ?: return
         val plain = if (row.encrypted) {
             val key = account.encryptionKey() ?: return
@@ -514,6 +526,14 @@ class QuernSyncEngine(
                     )
                 )
                 Log.i(TAG, "Applied ${s.key} revision ${row.revision}")
+                return
+            }
+            Section.PLUGINS -> {
+                val remote = PluginSync.decode(obj)
+                pluginManager.mergeSync(remote)
+                // Hash the server snapshot so a concurrent local edit stays dirty.
+                vault.commitStrings(mapOf(KEY_REV + s.key to row.revision.toString(),
+                    KEY_HASH + s.key to hash(PluginSync.encode(remote))))
                 return
             }
             Section.SETTINGS -> obj.objOrNull("values")?.let(settingsStore::applySyncSettingsValues)
@@ -1072,6 +1092,7 @@ class QuernSyncEngine(
                 put("homeRowOrder", JsonArray(settingsStore.settings.value.homeRowOrder.map { JsonPrimitive(it) }))
             }
         }
+        Section.PLUGINS -> pluginManager.syncPayload()
         Section.SETTINGS -> buildJsonObject {
             put("formatVersion", 1)
             put("values", settingsStore.syncSettingsValues())

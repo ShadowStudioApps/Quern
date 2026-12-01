@@ -76,6 +76,7 @@ import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LumaTextPrimary
 import com.quern.app.ui.theme.LumaTextSecondary
 import com.quern.app.ui.theme.qString
+import com.quern.app.data.plugins.PendingPluginDisclosure
 import java.net.URI
 import kotlinx.coroutines.launch
 
@@ -85,6 +86,7 @@ internal data class PluginsUi(
     val pluginsEnabled: Boolean,
     val repositories: List<PluginRepository>,
     val plugins: List<InstalledPlugin>,
+    val pendingDisclosures: List<PendingPluginDisclosure>,
     val pendingCompanionUrl: String?,
     val companionUrl: String?,
     val companionSession: CompanionSessionState?,
@@ -131,6 +133,7 @@ internal fun PluginsEditor(
     val masterSwitchFocus = remember { FocusRequester() }
     val addButtonFocus = remember { FocusRequester() }
 
+    val mismatchMsg = qString(R.string.plugins_repo_identity_changed)
     val addedMsg = qString(R.string.plugins_repo_added)
     val updatedMsg = qString(R.string.plugins_repo_updated)
     val removedMsg = qString(R.string.plugins_repo_removed)
@@ -158,6 +161,19 @@ internal fun PluginsEditor(
         contentPadding = PaddingValues(bottom = if (isCompact) 96.dp else 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        ui.pendingDisclosures.forEach { (id, url, revision) ->
+            item(key = "disclosure_$id") {
+                SelectablePillOption(qString(R.string.plugins_review_repository) + " · " + id, false) {
+                    scope.launch {
+                        ui.onPreviewRepository(url).onSuccess {
+                            if (it.manifest.id == id && (it.existingRepoId == null || it.existingRepoId == id)) {
+                                pendingDisclosure = it.copy(disclosureRevision = revision)
+                            } else ui.onShowToast(mismatchMsg)
+                        }.onFailure { ui.onShowToast(it.message.orEmpty()) }
+                    }
+                }
+            }
+        }
         // Master Kill Switch Card — full-width focus target like SettingToggleRow
         item(key = "master_switch") {
             var masterFocused by remember { mutableStateOf(false) }

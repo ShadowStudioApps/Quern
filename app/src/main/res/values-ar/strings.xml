@@ -669,4 +669,6 @@
     <string name="plugins_repo_added">تمت إضافة مستودع الإضافات</string>
     <string name="plugins_repo_updated">تم تحديث مستودع الإضافات</string>
     <string name="plugins_repo_removed">تم حذف مستودع الإضافات</string>
+    <string name="plugins_review_repository">مراجعة المستودع</string>
+    <string name="plugins_repo_identity_changed">تغيّرت هوية المستودع.</string>
 </resources>
