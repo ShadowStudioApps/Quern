@@ -1,6 +1,5 @@
 package com.quern.app.data.plugins
 
-import java.net.URI
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -114,20 +113,12 @@ object PluginOutputSanitizer {
         return results
     }
 
-    /**
-     * Allows `https://` or `http://` targeting a public non-LAN hostname only.
-     * Strictly rejects `file://`, `content://`, `javascript:`, `data:`, userinfo, and LAN/loopback hosts.
-     */
-    fun validateStreamUrl(rawUrl: String?): String? {
-        val trimmed = rawUrl?.trim().orEmpty()
-        if (trimmed.isEmpty() || trimmed.any { it.isISOControl() || it.isWhitespace() }) return null
-        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
-        val scheme = uri.scheme?.lowercase() ?: return null
-        if (scheme != "https" && scheme != "http") return null
-        if (!uri.rawUserInfo.isNullOrEmpty()) return null
-        val host = uri.host ?: return null
-        if (PluginManifestValidator.normalizePublicHostname(host) == null) return null
-        return trimmed
+    fun validateStreamUrl(rawUrl: String?): String? =
+        PluginManifestValidator.validatePublicHttpsUrl(rawUrl.orEmpty())
+
+    internal fun sanitizeHeaderValue(raw: String, maxLength: Int): String? {
+        val value = raw.replace("\r", "").replace("\n", "").trim().take(maxLength)
+        return value.takeIf { it.isNotEmpty() && it.all { ch -> ch == '\t' || ch in ' '..'~' } }
     }
 
     fun sanitizeHeaders(rawHeaders: Map<String, String>?): Map<String, String> {
@@ -136,14 +127,8 @@ object PluginOutputSanitizer {
         for ((rawKey, rawValue) in rawHeaders) {
             if (out.size >= MAX_HEADERS_PER_STREAM) break
             val canonicalKey = ALLOWED_HEADERS_BY_LOWER[rawKey.trim().lowercase()] ?: continue
-            val cleanValue = rawValue
-                .replace("\r", "")
-                .replace("\n", "")
-                .trim()
-                .take(MAX_HEADER_VALUE_LENGTH)
-            if (cleanValue.isNotEmpty()) {
-                out[canonicalKey] = cleanValue
-            }
+            val cleanValue = sanitizeHeaderValue(rawValue, MAX_HEADER_VALUE_LENGTH) ?: continue
+            out[canonicalKey] = cleanValue
         }
         return out
     }

@@ -13,13 +13,16 @@ import com.quern.app.domain.model.StreamSource
 import com.quern.app.domain.model.SubtitleTrack
 import com.quern.app.domain.model.PluginValidationResult
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.URI
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.CookieJar
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -71,6 +74,7 @@ class PluginStreamRunner(
         val mediaType = detail.item.type
         if (mediaType != MediaType.MOVIE && mediaType != MediaType.SERIES) return@withContext
 
+        val myGeneration = runGeneration.get()
         val candidates = dao.getActiveRunnablePlugins()
             .map { it.toDomain() }
             .filter { mediaType in it.supportedTypes }
@@ -87,32 +91,40 @@ class PluginStreamRunner(
             episode = episode?.episodeNumber
         )
 
-        val myGeneration = runGeneration.get()
         fun isStillCurrent(): Boolean = coroutineContext.isActive && runGeneration.get() == myGeneration
 
         val accumulated = ArrayList<StreamSource>()
-        val deadlineMs = System.currentTimeMillis() + OVERALL_TIMEOUT_MS
+        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(OVERALL_TIMEOUT_MS)
+        fun remainingMs() = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
 
-        // The 8 s cap decides whether another plugin may START. An in-flight plugin is never
-        // cancelled by the cap: it ends through its own per-plugin timeout, which kills `:plugin`
-        // and counts toward the circuit breaker. (Cancelling it instead left `while(true)` running
-        // and never recorded a failure, so a hanging first plugin blocked the others forever.)
+        // Script downloads and evaluation share the overall budget. Let the runtime's own
+        // evaluation timeout kill the sandbox and report whether the plugin ran out of time.
         run {
             for (plugin in candidates) {
                 if (!isStillCurrent()) break
-                val remainingMs = deadlineMs - System.currentTimeMillis()
-                if (remainingMs < MIN_PLUGIN_START_BUDGET_MS) break
+                val scriptBudgetMs = remainingMs()
+                if (scriptBudgetMs < MIN_PLUGIN_START_BUDGET_MS) break
 
-                val repoManifestUrl = reposById[plugin.repoId]?.manifestUrl
-                val script = resolveCachedOrFetchScript(plugin, repoManifestUrl)
-                if (!isStillCurrent()) break
+                val repoManifestUrl = reposById[plugin.repoId]?.manifestUrl ?: continue
+                // A debug repository can persist across an update. Block it before reading its cache.
+                if (!BuildConfig.DEBUG && PluginManifestValidator.validatePublicHttpsUrl(repoManifestUrl) == null) {
+                    continue
+                }
+                // null = the shared deadline cut the download (not the plugin's fault);
+                // Result(null) = the script could not be downloaded or failed validation.
+                val fetched: Result<String?>? = withTimeoutOrNull(scriptBudgetMs) {
+                    Result.success(resolveCachedOrFetchScript(plugin, repoManifestUrl))
+                }
+                val executionBudgetMs = remainingMs()
+                if (!isStillCurrent() || fetched == null || executionBudgetMs <= 0) break
+                val script = fetched.getOrNull()
                 if (script == null) {
                     dao.recordPluginFailure(plugin.repoId, plugin.pluginId)
                     continue
                 }
 
                 val activeRuntime = getOrCreateRuntime(expectedGeneration = myGeneration) ?: break
-                val perPluginTimeoutMs = minOf(PluginJsRuntime.DEFAULT_TIMEOUT_MS, remainingMs)
+                val perPluginTimeoutMs = minOf(PluginJsRuntime.DEFAULT_TIMEOUT_MS, executionBudgetMs)
                 val hadFullBudget = perPluginTimeoutMs >= PluginJsRuntime.DEFAULT_TIMEOUT_MS
                 val outcome = activeRuntime.evaluateStreams(
                     script = script,
@@ -131,13 +143,14 @@ class PluginStreamRunner(
                             onStreamsUpdated(accumulated.toList())
                         }
                     }
-                    is PluginExecutionResult.TimedOut -> {
-                        // Only blame the plugin when it had its full 6 s; a shortened budget at the
-                        // end of the 8 s window is not the plugin's fault.
-                        if (hadFullBudget) dao.recordPluginFailure(plugin.repoId, plugin.pluginId)
-                    }
+                    is PluginExecutionResult.TimedOut,
                     is PluginExecutionResult.Failed -> {
-                        dao.recordPluginFailure(plugin.repoId, plugin.pluginId)
+                        // Only blame the plugin when it had its full 6 s and the sandbox itself
+                        // worked. A plugin that runs after a slow one gets the leftover budget, and
+                        // must not be paused by the circuit breaker for that.
+                        if (countsAsPluginFailure(outcome, hadFullBudget)) {
+                            dao.recordPluginFailure(plugin.repoId, plugin.pluginId)
+                        }
                     }
                 }
             }
@@ -181,12 +194,15 @@ class PluginStreamRunner(
             .get()
             .build()
 
-        val bytes = runCatching {
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return null
-                readBoundedScript(response.body) ?: return null
+        val bytes = try {
+            client.newCall(request).readPluginResponse { response ->
+                if (response.isSuccessful) readBoundedScript(response.body) else null
             }
-        }.getOrNull() ?: return null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: IOException) {
+            null
+        } ?: return null
 
         val validated = PluginManifestValidator.validateScriptBytes(bytes, plugin.scriptSha256)
         val scriptText = (validated as? PluginValidationResult.Valid)?.value ?: return null
@@ -235,6 +251,20 @@ class PluginStreamRunner(
     companion object {
         const val OVERALL_TIMEOUT_MS: Long = 8_000L
         private const val MIN_PLUGIN_START_BUDGET_MS: Long = 1_500L
+
+        /** Sandbox problems on the host side; never the plugin's fault. */
+        private val INFRASTRUCTURE_ERRORS = setOf("SANDBOX_BIND_FAILED", "SANDBOX_CLOSED", "IPC_SEND_FAILED")
+
+        /**
+         * Whether a timeout or failure should count toward the plugin's circuit breaker: only when
+         * the plugin had its full per-plugin budget and the failure came from the plugin itself.
+         */
+        internal fun countsAsPluginFailure(outcome: PluginExecutionResult, hadFullBudget: Boolean): Boolean =
+            hadFullBudget && when (outcome) {
+                is PluginExecutionResult.TimedOut -> true
+                is PluginExecutionResult.Failed -> outcome.errorCode !in INFRASTRUCTURE_ERRORS
+                is PluginExecutionResult.Success -> false
+            }
 
         /**
          * Maps sanitized [PluginStreamResult] items into Quern [StreamSource] entries ready for

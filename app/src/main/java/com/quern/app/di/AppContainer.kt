@@ -89,7 +89,7 @@ class AppContainer(context: Context) {
 
     val tmdbClient = TmdbClient(httpClient, json, vault)
     val traktClient = TraktClient(httpClient, json, vault)
-    val pluginRepositoryManager = PluginRepositoryManager(database)
+    val pluginRepositoryManager = PluginRepositoryManager(database, settingsStore)
     val pluginStreamRunner = PluginStreamRunner(context.applicationContext, database.pluginDao())
 
     val repository = QuernRepository(

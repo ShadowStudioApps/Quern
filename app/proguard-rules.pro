@@ -43,3 +43,10 @@
 -keep class androidx.media3.** { *; }
 -keep class org.jellyfin.media3.** { *; }
 -keep class com.quern.app.data.local.** { *; }
+
+# quickjs-kt (plugin sandbox): libquickjs.so looks these classes up by name over JNI.
+# Without them, R8 renames kotlin.Unit and every plugin fails with
+# "Cannot convert java type ... to a js value" in release builds only.
+-keep class com.dokar.quickjs.** { *; }
+-keep class kotlin.Unit { *; }
+-keep class kotlin.UByteArray { *; }

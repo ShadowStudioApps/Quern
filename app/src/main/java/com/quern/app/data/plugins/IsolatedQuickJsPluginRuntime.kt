@@ -6,11 +6,12 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
-import android.util.Log
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -39,6 +40,8 @@ class IsolatedQuickJsPluginRuntime(
 
     private val appContext: Context = context.applicationContext
     private val bindMutex = Mutex()
+    private val evaluationMutex = Mutex()
+    private val bindingLock = Any()
     private val pipeWriterExecutor = Executors.newCachedThreadPool { runnable ->
         Thread(runnable, "quern-plugin-pipe").apply { isDaemon = true }
     }
@@ -53,8 +56,7 @@ class IsolatedQuickJsPluginRuntime(
 
     private class InvocationState(
         val fetchBridge: PluginFetchBridge,
-        val deferred: CompletableDeferred<RawSandboxOutcome>,
-        val logCount: AtomicInteger = AtomicInteger(0)
+        val deferred: CompletableDeferred<RawSandboxOutcome>
     )
 
     private sealed interface RawSandboxOutcome {
@@ -85,15 +87,7 @@ class IsolatedQuickJsPluginRuntime(
             return writeUtf8ToPipe(responseJson)
         }
 
-        override fun log(invocationId: String, level: String?, message: String?) {
-            val state = activeInvocations[invocationId] ?: return
-            if (state.logCount.incrementAndGet() > MAX_LOGS_PER_INVOCATION) return
-            // Strip URLs/tokens in logs per security model; keep only short diagnostic text.
-            val clean = message.orEmpty()
-                .replace(Regex("https?://\\S+"), "[url]")
-                .take(160)
-            Log.d(TAG, "[${level?.take(8) ?: "info"}] $clean")
-        }
+        override fun log(invocationId: String, level: String?, message: String?) = Unit
     }
 
     private val resultCallback = object : IPluginResultCallback.Stub() {
@@ -115,8 +109,18 @@ class IsolatedQuickJsPluginRuntime(
         declaredHosts: List<String>,
         request: PluginStreamRequest,
         timeoutMs: Long
+    ): PluginExecutionResult = evaluationMutex.withLock {
+        evaluate(script, declaredHosts, request, timeoutMs)
+    }
+
+    private suspend fun evaluate(
+        script: String,
+        declaredHosts: List<String>,
+        request: PluginStreamRequest,
+        timeoutMs: Long
     ): PluginExecutionResult = withContext(Dispatchers.IO) {
-        val sandbox = ensureBound()
+        val startedNanos = System.nanoTime()
+        val sandbox = ensureBound(minOf(BIND_TIMEOUT_MS, timeoutMs))
             ?: return@withContext PluginExecutionResult.Failed(
                 errorCode = "SANDBOX_BIND_FAILED",
                 message = "Could not bind isolated :plugin service"
@@ -131,8 +135,12 @@ class IsolatedQuickJsPluginRuntime(
         val deferred = CompletableDeferred<RawSandboxOutcome>()
         activeInvocations[invocationId] = InvocationState(fetchBridge, deferred)
 
-        val startedNanos = System.nanoTime()
         try {
+            if (closed) return@withContext PluginExecutionResult.Failed(
+                errorCode = "SANDBOX_CLOSED",
+                message = "Plugin sandbox is closed",
+                sandboxPid = pid
+            )
             val requestJson = json.encodeToString(request)
             runCatching {
                 sandbox.evaluate(invocationId, script, requestJson, hostCallback, resultCallback)
@@ -144,7 +152,8 @@ class IsolatedQuickJsPluginRuntime(
                     sandboxPid = pid
                 )
             }
-            val outcome = withTimeoutOrNull(timeoutMs) { deferred.await() }
+            val elapsedBeforeWait = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos)
+            val outcome = withTimeoutOrNull(timeoutMs - elapsedBeforeWait) { deferred.await() }
             val elapsedMs = (System.nanoTime() - startedNanos) / 1_000_000L
 
             when (outcome) {
@@ -173,7 +182,7 @@ class IsolatedQuickJsPluginRuntime(
                     )
                 }
             }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        } catch (cancelled: CancellationException) {
             // QuickJS cannot be interrupted, so an abandoned invocation must not keep running
             // inside `:plugin`: kill the process (next call spawns a fresh one).
             fetchBridge.cancelAll()
@@ -192,9 +201,10 @@ class IsolatedQuickJsPluginRuntime(
         }
         activeInvocations.clear()
         killAndUnbindNow()
+        pipeWriterExecutor.shutdown()
     }
 
-    private suspend fun ensureBound(): IPluginSandboxService? = bindMutex.withLock {
+    private suspend fun ensureBound(maxWaitMs: Long): IPluginSandboxService? = bindMutex.withLock {
         if (closed) return@withLock null
         val existing = service
         if (existing != null && existing.asBinder().isBinderAlive) {
@@ -207,29 +217,30 @@ class IsolatedQuickJsPluginRuntime(
         conn = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
                 val svc = IPluginSandboxService.Stub.asInterface(binder)
-                if (closed || serviceConnection !== conn) {
-                    runCatching { svc?.terminateProcess() }
-                    runCatching { appContext.unbindService(conn) }
-                    if (!connected.isCompleted) connected.complete(null)
-                    return
+                synchronized(bindingLock) {
+                    if (closed || serviceConnection !== conn) {
+                        if (service?.asBinder() !== binder) runCatching { svc?.terminateProcess() }
+                        connected.complete(null)
+                        return
+                    }
+                    if (svc != null && binder != null) {
+                        val recipient = IBinder.DeathRecipient { handleSandboxDeath(conn) }
+                        runCatching { binder.linkToDeath(recipient, 0) }
+                        deathRecipient = recipient
+                        service = svc
+                        boundPid = runCatching { svc.pid }.getOrDefault(-1)
+                    }
+                    connected.complete(svc)
                 }
-                if (svc != null && binder != null) {
-                    val recipient = IBinder.DeathRecipient { handleSandboxDeath() }
-                    runCatching { binder.linkToDeath(recipient, 0) }
-                    deathRecipient = recipient
-                    service = svc
-                    boundPid = runCatching { svc.pid }.getOrDefault(-1)
-                }
-                if (!connected.isCompleted) connected.complete(svc)
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
-                handleSandboxDeath()
+                handleSandboxDeath(conn)
             }
 
             override fun onBindingDied(name: ComponentName?) {
-                handleSandboxDeath()
-                if (!connected.isCompleted) connected.complete(null)
+                handleSandboxDeath(conn)
+                connected.complete(null)
             }
 
             override fun onNullBinding(name: ComponentName?) {
@@ -237,30 +248,37 @@ class IsolatedQuickJsPluginRuntime(
             }
         }
 
-        serviceConnection = conn
-        val intent = Intent(appContext, PluginSandboxService::class.java)
-        val bound = runCatching {
-            appContext.bindService(intent, conn, Context.BIND_AUTO_CREATE)
-        }.getOrDefault(false)
-
-        if (!bound) {
-            serviceConnection = null
-            return@withLock null
+        synchronized(bindingLock) {
+            if (closed) return@withLock null
+            serviceConnection = conn
+            val intent = Intent(appContext, PluginSandboxService::class.java)
+            val bound = runCatching {
+                appContext.bindService(intent, conn, Context.BIND_AUTO_CREATE)
+            }.getOrDefault(false)
+            if (!bound) {
+                unbindOnly()
+                return@withLock null
+            }
         }
 
-        val svc = withTimeoutOrNull(BIND_TIMEOUT_MS) { connected.await() }
-        if (svc == null) {
-            unbindOnly()
+        try {
+            val svc = withTimeoutOrNull(maxWaitMs) { connected.await() }
+            if (svc == null) killAndUnbindNow()
+            svc
+        } catch (cancelled: CancellationException) {
+            killAndUnbindNow()
+            throw cancelled
         }
-        svc
     }
 
-    private fun handleSandboxDeath() {
-        service = null
-        boundPid = -1
-        for ((_, state) in activeInvocations) {
-            state.fetchBridge.cancelAll()
-            state.deferred.complete(RawSandboxOutcome.ProcessDied)
+    private fun handleSandboxDeath(conn: ServiceConnection) {
+        synchronized(bindingLock) {
+            if (serviceConnection !== conn) return
+            killAndUnbindNow()
+            for ((_, state) in activeInvocations) {
+                state.fetchBridge.cancelAll()
+                state.deferred.complete(RawSandboxOutcome.ProcessDied)
+            }
         }
     }
 
@@ -268,7 +286,7 @@ class IsolatedQuickJsPluginRuntime(
         killAndUnbindNow()
     }
 
-    private fun killAndUnbindNow() {
+    private fun killAndUnbindNow() = synchronized(bindingLock) {
         val svc = service
         service = null
         boundPid = -1
@@ -282,7 +300,7 @@ class IsolatedQuickJsPluginRuntime(
         unbindOnly()
     }
 
-    private fun unbindOnly() {
+    private fun unbindOnly() = synchronized(bindingLock) {
         val conn = serviceConnection
         serviceConnection = null
         if (conn != null) {
@@ -295,21 +313,20 @@ class IsolatedQuickJsPluginRuntime(
         val readEnd = pipe[0]
         val writeEnd = pipe[1]
         val bytes = content.toByteArray(Charsets.UTF_8)
-        pipeWriterExecutor.execute {
-            runCatching {
-                ParcelFileDescriptor.AutoCloseOutputStream(writeEnd).use { out ->
-                    out.write(bytes)
-                    out.flush()
+        try {
+            pipeWriterExecutor.execute {
+                runCatching {
+                    ParcelFileDescriptor.AutoCloseOutputStream(writeEnd).use { out -> out.write(bytes) }
                 }
             }
+        } catch (_: RejectedExecutionException) {
+            writeEnd.close()
         }
         return readEnd
     }
 
     companion object {
-        private const val TAG = "QuernPluginRuntime"
         private const val BIND_TIMEOUT_MS = 5_000L
-        private const val MAX_LOGS_PER_INVOCATION = 20
 
         private val json = Json {
             encodeDefaults = true

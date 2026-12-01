@@ -105,15 +105,6 @@ class PluginSandboxService : Service() {
                 }
             )
 
-            quickJs.defineBinding(
-                name = "quernLog",
-                binding = FunctionBinding<Unit> { args ->
-                    val level = args.getOrNull(0)?.toString()?.take(16) ?: "info"
-                    val message = args.getOrNull(1)?.toString()?.take(256).orEmpty()
-                    runCatching { hostCallback.log(invocationId, level, message) }
-                }
-            )
-
             val resultDeferred = CompletableDeferred<Result<String>>()
             quickJs.defineBinding(
                 name = "__quernResolve",
@@ -210,6 +201,7 @@ class PluginSandboxService : Service() {
 
     companion object {
         private val BOOTSTRAP_SHIM_JS = """
+            globalThis.quernLog = function() {};
             globalThis.quernFetch = async function(url, options) {
                 const opts = (options && typeof options === 'object') ? options : {};
                 const method = (typeof opts.method === 'string') ? opts.method : 'GET';

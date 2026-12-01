@@ -1,8 +1,10 @@
 package com.quern.app.data.plugins
 
 import java.net.InetAddress
+import java.net.Proxy
 import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.Call
+import okhttp3.CookieJar
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
 import okhttp3.Request
@@ -152,6 +154,29 @@ class PluginFetchBridgeTest {
     }
 
     @Test
+    fun usesOnlyDirectRoutesAndDoesNotCarryCredentials() {
+        val client = PluginFetchBridge.defaultClient()
+        assertEquals(Proxy.NO_PROXY, client.proxy)
+        assertEquals(CookieJar.NO_COOKIES, client.cookieJar)
+        assertFalse(client.followRedirects)
+        assertFalse(client.followSslRedirects)
+        assertEquals(5000, client.callTimeoutMillis)
+
+        val bridge = PluginFetchBridge(listOf("example.com"), fakeCallFactory { request ->
+            assertEquals("text/plain", request.header("Accept"))
+            assertEquals(setOf("Accept"), request.headers.names())
+            okResponse(request)
+        })
+        assertTrue(bridge.fetch("https://example.com", headers = mapOf(
+            "Accept" to "text/plain",
+            "Authorization" to "fixture",
+            "Cookie" to "fixture",
+            "X-Quern-Code" to "fixture",
+            "User-Agent" to "bad\u0000value"
+        )).ok)
+    }
+
+    @Test
     fun publicIpGuard_rejectsPrivateLoopbackLinkLocalCgnatAndUla() {
         val blockedIps = listOf(
             "127.0.0.1",
@@ -163,6 +188,8 @@ class PluginFetchBridgeTest {
             "100.64.0.1",
             "0.0.0.0",
             "224.0.0.1",
+            "2001:db8::1",
+            "3fff::1",
             "::1",
             "fe80::1",
             "fc00::1",

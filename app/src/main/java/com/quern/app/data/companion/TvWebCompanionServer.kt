@@ -1,7 +1,6 @@
 package com.quern.app.data.companion
 
 import android.util.Log
-import com.quern.app.BuildConfig
 import com.quern.app.data.QuernRepository
 import com.quern.app.data.local.PinHasher
 import com.quern.app.data.local.SettingsStore
@@ -696,9 +695,13 @@ class TvWebCompanionServer(
             val form = if (rawBody.isNotEmpty()) parseForm(rawBody) else emptyMap()
 
             // Strictly prefer X-Quern-Code header or POST form field (or HttpOnly session cookie on GET); never read ?code= from URLs
-            val submittedCode = headerCode.takeIf { it.isNotBlank() }
-                ?: form["pair_code"]?.takeIf { it.isNotBlank() }
-                ?: if (!method.equals("POST", ignoreCase = true)) cookieCode.takeIf { it.isNotBlank() } else null
+            val isPost = method.equals("POST", ignoreCase = true)
+            val formCode = form["pair_code"]?.takeIf { it.isNotBlank() }
+            val submittedCode = if (isPost && path == "/plugin-repo") {
+                formCode
+            } else {
+                headerCode.takeIf { it.isNotBlank() } ?: formCode ?: cookieCode.takeIf { !isPost && it.isNotBlank() }
+            }
 
             // Enforce pairing code on EVERY endpoint (both GET dashboard and ALL mutating POST endpoints)
             val authResult = verifyPairingCode(submittedCode, remoteIp)
@@ -707,7 +710,8 @@ class TvWebCompanionServer(
                     PairCheckResult.Missing -> {
                         val st = if (method.equals("POST", ignoreCase = true)) "403 Forbidden" else "200 OK"
                         val msg = if (method.equals("POST", ignoreCase = true)) {
-                            "Rejected: Pairing code (X-Quern-Code header or pair_code field) is required."
+                            if (path == "/plugin-repo") "Rejected: The pair_code field is required."
+                            else "Rejected: Pairing code (X-Quern-Code header or pair_code field) is required."
                         } else ""
                         st to msg
                     }
@@ -1093,16 +1097,18 @@ class TvWebCompanionServer(
         }
         "/plugin-repo" -> {
             val url = form["url"].orEmpty().trim()
-            val isDebugLoopback = BuildConfig.DEBUG && url.startsWith("http://127.0.0.1:")
             if (url.isBlank()) {
                 "Please enter a plugin repository manifest URL (e.g. https://example.com/plugins.json)."
-            } else if (!isDebugLoopback && PluginManifestValidator.validatePublicHttpsUrl(url) == null) {
+            } else if (PluginManifestValidator.validatePublicHttpsUrl(url) == null) {
                 "Plugin repository URL must be a valid https:// URL with a public hostname."
             } else if (pluginRepositoryManager == null) {
                 "Plugin manager is unavailable."
             } else {
-                pluginRepositoryManager.queueCompanionRepositoryUrl(url)
-                "Sent plugin repository URL to TV. Review the security disclosure on your TV screen to enable."
+                if (pluginRepositoryManager.queueCompanionRepositoryUrl(url)) {
+                    "Sent plugin repository URL to TV. Review the security disclosure on your TV screen to enable."
+                } else {
+                    "Plugins are disabled on this TV."
+                }
             }
         }
         "/debrid" -> {

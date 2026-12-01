@@ -2,6 +2,7 @@ package com.quern.app.data.plugins
 
 import androidx.room.withTransaction
 import com.quern.app.data.local.QuernDatabase
+import com.quern.app.data.local.SettingsStore
 import com.quern.app.data.local.PluginSyncEntity
 import com.quern.app.BuildConfig
 import com.quern.app.data.local.InstalledPluginEntity
@@ -16,11 +17,15 @@ import com.quern.app.domain.model.PluginValidationResult
 import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -59,7 +64,8 @@ sealed interface PluginRefreshOutcome {
  * Fetches manifests on user action and when restoring accepted account repositories.
  */
 class PluginRepositoryManager(
-    private val database: QuernDatabase
+    private val database: QuernDatabase,
+    private val settingsStore: SettingsStore
 ) {
     private val dao = database.pluginDao()
     private val accountGeneration = java.util.concurrent.atomic.AtomicLong()
@@ -98,12 +104,16 @@ class PluginRepositoryManager(
     val pendingCompanionUrl: StateFlow<String?> = _pendingCompanionUrl.asStateFlow()
 
     /** Called by the TV-only companion server when the user submits a repository URL from their phone. */
-    fun queueCompanionRepositoryUrl(url: String) {
-        val trimmed = url.trim()
-        if (trimmed.isNotEmpty()) {
-            _pendingCompanionUrl.value = trimmed
-        }
+    fun queueCompanionRepositoryUrl(url: String): Boolean {
+        if (!pluginsEnabled()) return false
+        val validUrl = PluginManifestValidator.validatePublicHttpsUrl(url) ?: return false
+        _pendingCompanionUrl.value = validUrl
+        return true
     }
+
+    private fun pluginsEnabled() = settingsStore.settings.value.pluginsEnabled
+
+    private fun disabledError() = IllegalStateException("Plugins are disabled")
 
     fun clearPendingCompanionUrl() {
         _pendingCompanionUrl.value = null
@@ -116,6 +126,7 @@ class PluginRepositoryManager(
      */
     suspend fun previewRepository(rawUrl: String): Result<PendingPluginRepoPreview> =
         withContext(Dispatchers.IO) {
+            if (!pluginsEnabled()) return@withContext Result.failure(disabledError())
             val generation = accountGeneration.get()
             val trimmed = rawUrl.trim()
             val isDebugLoopback = BuildConfig.DEBUG && isLoopbackDebugFixtureUrl(trimmed)
@@ -135,18 +146,30 @@ class PluginRepositoryManager(
                 .get()
                 .build()
 
-            val (bytes, etag) = runCatching {
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        error("HTTP ${response.code} fetching manifest")
+            val (bytes, etag) = try {
+                coroutineScope {
+                    val call = client.newCall(request)
+                    val cancelOnDisable = launch {
+                        settingsStore.settings.first { !it.pluginsEnabled }
+                        call.cancel()
                     }
-                    val bodyBytes = readBoundedManifest(response.body)
-                        ?: error("Manifest exceeds the 256 KB size limit")
-                    bodyBytes to response.header("ETag")
+                    try {
+                        call.readPluginResponse { response ->
+                            check(response.isSuccessful) { "HTTP ${response.code} fetching manifest" }
+                            val bodyBytes = readBoundedManifest(response.body)
+                                ?: error("Manifest exceeds the 256 KB size limit")
+                            bodyBytes to response.header("ETag")
+                        }
+                    } finally {
+                        cancelOnDisable.cancel()
+                    }
                 }
-            }.getOrElse { err ->
-                return@withContext Result.failure(err)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                return@withContext Result.failure(error)
             }
+            if (!pluginsEnabled()) return@withContext Result.failure(disabledError())
 
             val manifest = when (val validated = PluginManifestValidator.validateManifest(bytes, validatorUrl)) {
                 is PluginValidationResult.Valid -> validated.value
@@ -200,6 +223,7 @@ class PluginRepositoryManager(
         }
 
     private suspend fun installValidated(preview: PendingPluginRepoPreview, desired: PluginSyncRecord?): PluginRepository {
+        check(pluginsEnabled()) { "Plugins are disabled" }
         check(preview.accountGeneration == accountGeneration.get())
         val now = System.currentTimeMillis()
         val existingRepo = dao.getRepositoryById(preview.manifest.id)
@@ -266,6 +290,7 @@ class PluginRepositoryManager(
      */
     suspend fun refreshRepository(repoId: String): Result<PluginRefreshOutcome> =
         withContext(Dispatchers.IO) {
+            if (!pluginsEnabled()) return@withContext Result.failure(disabledError())
             val repo = dao.getRepositoryById(repoId)
                 ?: return@withContext Result.failure(IllegalArgumentException("Repository not found"))
             val preview = previewRepository(repo.manifestUrl).getOrElse {
@@ -420,13 +445,15 @@ class PluginRepositoryManager(
 
     /** Retry unavailable manifests independently of server revisions and other account sections. */
     internal suspend fun restoreAccepted() {
+        if (!pluginsEnabled()) return
         for (record in pendingRecords()) {
+            if (!pluginsEnabled()) return
             if ((record.acceptedAt ?: 0) <= 0) continue
             if (dao.getRepositoryById(record.repoId)?.manifestUrl?.let(::isLoopbackDebugFixtureUrl) == true) continue
             val preview = previewRepository(record.manifestUrl ?: continue).getOrNull() ?: continue
             if (preview.manifest.id != record.repoId || preview.existingRepoId?.let { it != record.repoId } == true) continue
             database.withTransaction {
-                if (record in pendingRecords()) {
+                if (pluginsEnabled() && record in pendingRecords()) {
                     installValidated(preview, record)
                     save(record)
                 }

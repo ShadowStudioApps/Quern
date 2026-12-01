@@ -4,10 +4,26 @@ import com.quern.app.domain.model.InstalledPlugin
 import com.quern.app.domain.model.MediaType
 import com.quern.app.domain.model.SourceOrigin
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PluginStreamRunnerTest {
+
+    @Test
+    fun countsAsPluginFailure_onlyWithFullBudgetAndPluginFault() {
+        val timedOut = PluginExecutionResult.TimedOut(elapsedMs = 6_000, sandboxPid = 1)
+        val jsError = PluginExecutionResult.Failed("JS_ERROR", "boom")
+        val bindFailed = PluginExecutionResult.Failed("SANDBOX_BIND_FAILED", "no bind")
+
+        assertTrue(PluginStreamRunner.countsAsPluginFailure(timedOut, hadFullBudget = true))
+        assertTrue(PluginStreamRunner.countsAsPluginFailure(jsError, hadFullBudget = true))
+        // Leftover budget after a slow plugin: never the next plugin's fault.
+        assertFalse(PluginStreamRunner.countsAsPluginFailure(timedOut, hadFullBudget = false))
+        assertFalse(PluginStreamRunner.countsAsPluginFailure(jsError, hadFullBudget = false))
+        // Host-side sandbox problems never count.
+        assertFalse(PluginStreamRunner.countsAsPluginFailure(bindFailed, hadFullBudget = true))
+    }
 
     @Test
     fun toStreamSources_mapsOriginHeadersQualitySizeAndSubtitles() {

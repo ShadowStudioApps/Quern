@@ -14,7 +14,7 @@
 ### Management Actions
 1. **Add repository by URL**:
    - **TV**: Pressing **Add repository** opens a `QuernAlertDialog` with a single-line HTTPS URL field (`tvTextFieldFocusEscape()`, `ImeAction.Done`), **Cancel** and **Continue** buttons. Before saving, Quern fetches `https://example.com/plugins.json`, validates the v1 schema, and shows a **Security & Hosts Disclosure** dialog listing the repository name, plugin count, and every declared network host. **Cancel** is the initial focus.
-   - **TV Phone Companion**: On TV hardware only (`isTvHardware(context)`), the Plugins sub-page also shows a **Add from Phone (QR)** pill backed by `TvWebCompanionServer` (`POST /api/plugins/add`), letting the user paste a repository URL from their phone browser over LAN. The TV still displays the local confirmation/disclosure dialog before enabling it.
+   - **TV Phone Companion**: On TV hardware only (`isTvHardware(context)`), the Plugins sub-page also shows a **Add from Phone (QR)** pill backed by `TvWebCompanionServer` (`POST /plugin-repo`), letting the user paste a repository URL from their phone browser over LAN. The TV still displays the local confirmation/disclosure dialog before enabling it.
    - **Phone / Tablet**: Inline URL field + Paste + **Add repository**, followed by the same disclosure sheet.
 2. **List, Enable/Disable, Reorder, Update, Remove**:
    - Repositories appear as collapsible cards showing repository name, host-only URL (`example.com`), version, last-updated time, and action pills: **Update**, **Move Up / Down**, **Remove** (delete confirmation keeps **Cancel** as initial focus).
@@ -169,7 +169,7 @@ Each plugin script is a self-contained ES module / IIFE defining a global `getSt
 
 #### Output Sanitization
 - Max 30 streams per plugin invocation; excess entries are dropped.
-- Every stream `url` and subtitle `url` must be `https://` (or `http://` only for public non-LAN hosts if playback requires it; private/LAN IPs and `file://`/`content://`/`javascript:` are strictly rejected).
+- Every stream `url` and subtitle `url` must use `https://` with a public hostname and no userinfo.
 - `headers`: max 8 headers per stream, allowlisted keys only (`User-Agent`, `Referer`, `Origin`, `Accept`, `Accept-Language`, `Range`), values stripped of CR/LF and capped at 512 chars.
 - `quality`: normalized to Quern's badge vocabulary (`4K`, `1080p`, `720p`, `480p`, or omitted).
 - `sizeBytes`: ignored if negative or > 500 GB.
@@ -222,7 +222,7 @@ Quern targets `minSdk = 24`, `compileSdk = 35`, ships a single universal release
 - Plugins have **zero access** to Room databases, `SharedPreferences`, `SecureVault`, Debrid API keys, media server credentials, or Quern account tokens.
 - Only two globals are injected:
   1. `quernFetch(url, options)` — host-restricted HTTPS bridge.
-  2. `quernLog(level, message)` — rate-limited debug logger (stripped of URLs/tokens in release logs).
+  2. `quernLog(level, message)` — accepted for script compatibility and discarded without logging.
 
 ### Host-Restricted `quernFetch` Bridge
 - Uses a dedicated OkHttp `Call.Factory` (separate from authenticated Debrid/server/Supabase clients, **no** shared cookie jar, **no** Quern auth interceptors).

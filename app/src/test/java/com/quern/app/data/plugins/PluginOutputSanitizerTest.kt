@@ -81,13 +81,15 @@ class PluginOutputSanitizerTest {
                 {"title":"LAN","url":"https://192.168.1.10/video.mp4"},
                 {"title":"Localhost","url":"https://localhost/video.mp4"},
                 {"title":"UserInfo","url":"https://user:pass@cdn.example.com/video.mp4"},
-                {"title":"GoodHttp","url":"http://cdn.example.com/video.mp4"}
+                {"title":"PlainHttp","url":"http://cdn.example.com/video.mp4"},
+                {"title":"Secure","url":"https://cdn.example.com/video.mp4","subtitles":[{"url":"http://cdn.example.com/en.vtt"}]}
               ]
             }
         """.trimIndent()
         val result = PluginOutputSanitizer.sanitize(raw)
         assertEquals(1, result.size)
-        assertEquals("GoodHttp", result.single().title)
+        assertEquals("Secure", result.single().title)
+        assertTrue(result.single().subtitles.isEmpty())
     }
 
     @Test
@@ -116,6 +118,14 @@ class PluginOutputSanitizerTest {
         val longVal = "a".repeat(800)
         val headers = PluginOutputSanitizer.sanitizeHeaders(mapOf("User-Agent" to longVal))
         assertEquals(512, headers["User-Agent"]?.length)
+    }
+
+    @Test
+    fun dropsControlAndNonAsciiHeaderValues() {
+        val headers = PluginOutputSanitizer.sanitizeHeaders(
+            mapOf("User-Agent" to "bad\u0000value", "Accept" to "bad\u0080value")
+        )
+        assertTrue(headers.isEmpty())
     }
 
     @Test

@@ -323,7 +323,7 @@ object PluginManifestValidator {
         if (trimmed.isEmpty() || trimmed.any { it.isISOControl() || it.isWhitespace() }) return null
         val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
         if (!uri.scheme.equals("https", ignoreCase = true)) return null
-        if (!uri.rawUserInfo.isNullOrEmpty()) return null
+        if (uri.rawUserInfo != null || uri.port > 65535 || uri.port == 0) return null
         val host = uri.host ?: return null
         if (normalizePublicHostname(host) == null) return null
         return trimmed

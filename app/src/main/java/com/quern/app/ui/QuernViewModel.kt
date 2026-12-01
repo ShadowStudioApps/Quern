@@ -71,6 +71,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -536,6 +538,14 @@ class QuernViewModel(
     private var lastScrobbleAction: String? = null
 
     init {
+        viewModelScope.launch {
+            settingsStore.settings.map { it.pluginsEnabled }.distinctUntilChanged().collect { enabled ->
+                if (!enabled) {
+                    releasePluginSandbox()
+                    pluginRepositoryManager.clearPendingCompanionUrl()
+                }
+            }
+        }
         refreshHome()
         viewModelScope.launch {
             if (!syncEngine.hasPendingAccountReset()) {
@@ -922,17 +932,19 @@ class QuernViewModel(
 
         // Launch plugins on their own independent Job so Play/Resume and addon isLoadingStreams
         // never wait on a hanging plugin.
-        pluginStreamsJob = viewModelScope.launch {
-            runSuspendCatching {
-                pluginStreamRunner.fetchStreamsProgressive(
-                    detail = detail,
-                    episode = episode,
-                    pluginsEnabled = settingsStore.settings.value.pluginsEnabled,
-                    onStreamsUpdated = { latestPluginStreams ->
-                        mergeMutex.withLock { pluginStreams = latestPluginStreams }
-                        publishMerged()
-                    }
-                )
+        if (settingsStore.settings.value.pluginsEnabled) {
+            pluginStreamsJob = viewModelScope.launch {
+                runSuspendCatching {
+                    pluginStreamRunner.fetchStreamsProgressive(
+                        detail = detail,
+                        episode = episode,
+                        pluginsEnabled = settingsStore.settings.value.pluginsEnabled,
+                        onStreamsUpdated = { latestPluginStreams ->
+                            mergeMutex.withLock { pluginStreams = latestPluginStreams }
+                            publishMerged()
+                        }
+                    )
+                }
             }
         }
 

@@ -5,8 +5,11 @@ import java.io.IOException
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.Proxy
 import java.net.URI
 import java.net.UnknownHostException
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -15,6 +18,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
 import okhttp3.CookieJar
 import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -85,7 +90,7 @@ class PluginFetchBridge(
 
         val normalizedMethod = method.trim().uppercase().ifEmpty { "GET" }
         if (normalizedMethod != "GET" && normalizedMethod != "POST") {
-            return errorResponse("Unsupported HTTP method '$normalizedMethod' (allowed: GET, POST)")
+            return errorResponse("Unsupported HTTP method (allowed: GET, POST)")
         }
 
         val requestBodyBytes = if (normalizedMethod == "POST" && body != null) {
@@ -104,9 +109,11 @@ class PluginFetchBridge(
         var currentBodyBytes = requestBodyBytes
         val sanitizedRequestHeaders = sanitizeRequestHeaders(headers)
 
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(REQUEST_TIMEOUT_SECONDS)
         var redirects = 0
         while (true) {
             if (cancelled.get()) return errorResponse("Invocation cancelled")
+            if (deadline - System.nanoTime() <= 0) return errorResponse("Request timed out")
 
             val reqBuilder = Request.Builder().url(currentUrl)
             for ((k, v) in sanitizedRequestHeaders) {
@@ -121,6 +128,7 @@ class PluginFetchBridge(
             }
 
             val call = callFactory.newCall(reqBuilder.build())
+            call.timeout().deadlineNanoTime(deadline)
             inFlightCalls.add(call)
             try {
                 if (cancelled.get()) {
@@ -163,8 +171,8 @@ class PluginFetchBridge(
                         )
                     }
                 }
-            } catch (e: IOException) {
-                return errorResponse("Network error: ${e.message ?: e.javaClass.simpleName}")
+            } catch (_: IOException) {
+                return errorResponse("Network request failed")
             } finally {
                 inFlightCalls.remove(call)
             }
@@ -212,10 +220,8 @@ class PluginFetchBridge(
         for ((rawKey, rawVal) in headers) {
             if (out.size >= MAX_REQUEST_HEADERS) break
             val canonical = ALLOWED_REQUEST_HEADERS[rawKey.trim().lowercase()] ?: continue
-            val cleanVal = rawVal.replace("\r", "").replace("\n", "").trim().take(512)
-            if (cleanVal.isNotEmpty()) {
-                out[canonical] = cleanVal
-            }
+            val cleanVal = PluginOutputSanitizer.sanitizeHeaderValue(rawVal, 512) ?: continue
+            out[canonical] = cleanVal
         }
         return out
     }
@@ -270,6 +276,7 @@ class PluginFetchBridge(
         /** Dedicated unauthenticated OkHttpClient with no cookies, no auto-redirects, and public-only DNS. */
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .dns(PublicOnlyDns)
+            .proxy(Proxy.NO_PROXY)
             .cookieJar(CookieJar.NO_COOKIES)
             .followRedirects(false)
             .followSslRedirects(false)
@@ -287,11 +294,11 @@ class PluginFetchBridge(
             override fun lookup(hostname: String): List<InetAddress> {
                 val addresses = Dns.SYSTEM.lookup(hostname)
                 if (addresses.isEmpty()) {
-                    throw UnknownHostException("No DNS records for $hostname")
+                    throw UnknownHostException("No DNS records")
                 }
                 for (address in addresses) {
                     if (!isPublicIpAddress(address)) {
-                        throw UnknownHostException("Blocked non-public IP address for $hostname")
+                        throw UnknownHostException("Blocked non-public IP address")
                     }
                 }
                 return addresses
@@ -311,23 +318,28 @@ class PluginFetchBridge(
 
             return when (address) {
                 is Inet4Address -> isPublicIpv4Bytes(address.address)
-                is Inet6Address -> {
-                    val bytes = address.address
-                    // Reject IPv6 Unique Local Addresses (fc00::/7)
-                    val firstByte = bytes[0].toInt() and 0xFF
-                    if ((firstByte and 0xFE) == 0xFC) return false
-                    // Reject IPv4-mapped IPv6 (::ffff:a.b.c.d) pointing to non-public IPv4
-                    val isIpv4Mapped = (0..9).all { bytes[it] == 0.toByte() } &&
-                        bytes[10] == 0xFF.toByte() &&
-                        bytes[11] == 0xFF.toByte()
-                    if (isIpv4Mapped) {
-                        val v4 = byteArrayOf(bytes[12], bytes[13], bytes[14], bytes[15])
-                        return isPublicIpv4Bytes(v4)
-                    }
-                    true
-                }
+                is Inet6Address -> isPublicIpv6Bytes(address.address)
                 else -> false
             }
+        }
+
+        private fun isPublicIpv6Bytes(bytes: ByteArray): Boolean {
+            val prefix = bytes.take(4).map { it.toInt() and 0xFF }
+            val mapped = bytes.take(10).all { it == 0.toByte() } &&
+                bytes[10] == 0xff.toByte() && bytes[11] == 0xff.toByte()
+            // Allow the standard NAT64 prefix only when its embedded address is public.
+            val nat64 = prefix == listOf(0, 0x64, 0xff, 0x9b) &&
+                bytes.sliceArray(4..11).all { it == 0.toByte() }
+            if (mapped || nat64) return isPublicIpv4Bytes(bytes.copyOfRange(12, 16))
+
+            val (first, second, third, fourth) = prefix
+            if (first !in 0x20..0x3f) return false // Outside global unicast (2000::/3).
+            if (first == 0x20 && second == 0x02) return false // 6to4 translation.
+            if (first == 0x20 && second == 0x01) {
+                if (third < 2) return false // Protocol assignments, including Teredo.
+                if (third == 0x0d && fourth == 0xb8) return false // Documentation.
+            }
+            return first != 0x3f || second != 0xff // Documentation.
         }
 
         private fun isPublicIpv4Bytes(b: ByteArray): Boolean {
@@ -346,9 +358,29 @@ class PluginFetchBridge(
                 o0 == 192 && o1 == 0 && o2 == 2 -> false // TEST-NET-1
                 o0 == 192 && o1 == 168 -> false // 192.168.0.0/16 (private)
                 o0 == 198 && o1 in 18..19 -> false // 198.18.0.0/15 (benchmark)
+                o0 == 198 && o1 == 51 && o2 == 100 -> false // TEST-NET-2
+                o0 == 203 && o1 == 0 && o2 == 113 -> false // TEST-NET-3
+                o0 == 192 && o1 == 88 && o2 == 99 -> false // Deprecated 6to4 relay
                 o0 >= 224 -> false // multicast + reserved + broadcast
                 else -> true
             }
         }
     }
 }
+
+/** Cancel an in-flight manifest or script request when its owning coroutine ends. */
+internal suspend fun <T> Call.readPluginResponse(read: (Response) -> T): T =
+    suspendCancellableCoroutine { continuation ->
+        continuation.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                continuation.resumeWithException(IOException("Plugin network request failed"))
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    if (continuation.isActive) continuation.resumeWith(runCatching { read(it) })
+                }
+            }
+        })
+    }
