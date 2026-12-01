@@ -38,6 +38,7 @@ android {
         targetSdk = 35
         versionCode = 19
         versionName = "1.10.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -71,11 +72,19 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        aidl = true
     }
 
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+        jniLibs {
+            // Ship only arm64-v8a and armeabi-v7a native libraries for quickjs-kt.
+            excludes += listOf(
+                "lib/x86/libquickjs*.so",
+                "lib/x86_64/libquickjs*.so"
+            )
         }
     }
 }
@@ -115,6 +124,10 @@ dependencies {
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
+    implementation(libs.quickjs.kt)
 
     debugImplementation(libs.androidx.ui.tooling)
+    testImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
 }

@@ -14,6 +14,8 @@ import com.quern.app.data.local.SecureVault
 import com.quern.app.data.local.SettingsStore
 import com.quern.app.data.metadata.TmdbClient
 import com.quern.app.data.metadata.TraktClient
+import com.quern.app.data.plugins.PluginRepositoryManager
+import com.quern.app.data.plugins.PluginStreamRunner
 import com.quern.app.data.servers.JellyfinEmbyClient
 import com.quern.app.data.servers.MediaServerManager
 import com.quern.app.data.servers.PlexClient
@@ -87,6 +89,8 @@ class AppContainer(context: Context) {
 
     val tmdbClient = TmdbClient(httpClient, json, vault)
     val traktClient = TraktClient(httpClient, json, vault)
+    val pluginRepositoryManager = PluginRepositoryManager(database.pluginDao())
+    val pluginStreamRunner = PluginStreamRunner(context.applicationContext, database.pluginDao())
 
     val repository = QuernRepository(
         addonRepository = addonRepository,

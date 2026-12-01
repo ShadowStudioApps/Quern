@@ -1,9 +1,12 @@
 package com.quern.app.data.companion
 
 import android.util.Log
+import com.quern.app.BuildConfig
 import com.quern.app.data.QuernRepository
 import com.quern.app.data.local.PinHasher
 import com.quern.app.data.local.SettingsStore
+import com.quern.app.data.plugins.PluginManifestValidator
+import com.quern.app.data.plugins.PluginRepositoryManager
 import com.quern.app.data.sync.AccountCrypto
 import com.quern.app.data.sync.AccountError
 import com.quern.app.data.sync.AccountException
@@ -112,6 +115,7 @@ class TvWebCompanionServer(
     private val settingsStore: SettingsStore,
     private val cloudSyncManager: CloudSyncManager,
     private val quernAccount: QuernAccount,
+    private val pluginRepositoryManager: PluginRepositoryManager? = null,
     appContext: android.content.Context? = null,
     private val onDataChanged: () -> Unit
 ) {
@@ -1063,7 +1067,7 @@ class TvWebCompanionServer(
     """.trimIndent()
 
     private fun tabForPath(path: String): String = when (path) {
-        "/addon", "/addon-remove" -> "addons"
+        "/addon", "/addon-remove", "/plugin-repo" -> "addons"
         "/debrid", "/tmdb" -> "debrid"
         "/server", "/server-remove" -> "servers"
         "/profile-switch", "/profile-create" -> "profiles"
@@ -1086,6 +1090,20 @@ class TvWebCompanionServer(
             val url = form["url"].orEmpty().trim()
             if (url.isNotBlank()) repository.addonRepository.removeAddon(url)
             "Addon removed from TV."
+        }
+        "/plugin-repo" -> {
+            val url = form["url"].orEmpty().trim()
+            val isDebugLoopback = BuildConfig.DEBUG && url.startsWith("http://127.0.0.1:")
+            if (url.isBlank()) {
+                "Please enter a plugin repository manifest URL (e.g. https://example.com/plugins.json)."
+            } else if (!isDebugLoopback && PluginManifestValidator.validatePublicHttpsUrl(url) == null) {
+                "Plugin repository URL must be a valid https:// URL with a public hostname."
+            } else if (pluginRepositoryManager == null) {
+                "Plugin manager is unavailable."
+            } else {
+                pluginRepositoryManager.queueCompanionRepositoryUrl(url)
+                "Sent plugin repository URL to TV. Review the security disclosure on your TV screen to enable."
+            }
         }
         "/debrid" -> {
             val service = runCatching { DebridServiceType.valueOf(form["service"].orEmpty()) }.getOrNull()
@@ -1751,6 +1769,16 @@ class TvWebCompanionServer(
                   <input type="hidden" name="tab" value="addons"/>
                   <input name="url" placeholder="https://.../manifest.json or stremio://..." required/>
                   <button type="submit" class="btn-primary">Install to TV</button>
+                </form>
+              </div>
+
+              <div class="card">
+                <div class="card-head"><h3>Add Plugin Repository URL</h3></div>
+                <form method="POST" action="/plugin-repo" class="inline-form">
+                  $pairField
+                  <input type="hidden" name="tab" value="addons"/>
+                  <input name="url" placeholder="https://example.com/plugins.json" required/>
+                  <button type="submit" class="btn-primary">Send to TV</button>
                 </form>
               </div>
 

@@ -1,6 +1,7 @@
 package com.quern.app
 
 import android.app.Application
+import android.os.Process
 import android.util.Log
 import coil.ImageLoader
 import coil.ImageLoaderFactory
@@ -8,6 +9,7 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.quern.app.data.local.AppIconManager
 import com.quern.app.di.AppContainer
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,6 +23,7 @@ class QuernApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        if (isPluginSandboxProcess()) return
         container = AppContainer(this)
         if (container.syncEngine.hasPendingAccountReset()) {
             runCatching {
@@ -63,4 +66,21 @@ class QuernApplication : Application(), ImageLoaderFactory {
         .crossfade(180)
         .respectCacheHeaders(false)
         .build()
+
+    companion object {
+        /**
+         * API 24+ safe detection for the isolated `:plugin` sandbox process.
+         * Avoids API 28+ `Process.isIsolated()` and `Application.getProcessName()`.
+         */
+        internal fun isPluginSandboxProcess(): Boolean {
+            val appId = Process.myUid() % 100_000
+            if (appId in 90_000..99_999) return true
+            val cmdline = runCatching {
+                File("/proc/self/cmdline").readText(Charsets.ISO_8859_1)
+                    .substringBefore('\u0000')
+                    .trim()
+            }.getOrNull().orEmpty()
+            return cmdline.contains(":plugin")
+        }
+    }
 }

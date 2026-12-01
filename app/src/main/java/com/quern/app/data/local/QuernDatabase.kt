@@ -248,9 +248,11 @@ abstract class SourceMemoryDao {
         MediaServerEntity::class,
         TombstoneEntity::class,
         SourceMemoryEntity::class,
-        CollectionSetEntity::class
+        CollectionSetEntity::class,
+        PluginRepositoryEntity::class,
+        InstalledPluginEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class QuernDatabase : RoomDatabase() {
@@ -261,6 +263,7 @@ abstract class QuernDatabase : RoomDatabase() {
     abstract fun tombstoneDao(): TombstoneDao
     abstract fun sourceMemoryDao(): SourceMemoryDao
     abstract fun collectionDao(): CollectionDao
+    abstract fun pluginDao(): PluginDao
 
     companion object {
         /**
@@ -269,8 +272,39 @@ abstract class QuernDatabase : RoomDatabase() {
          */
         fun build(context: Context, legacyProfileId: String): QuernDatabase =
             Room.databaseBuilder(context.applicationContext, QuernDatabase::class.java, "quern.db")
-                .addMigrations(migration1To2(legacyProfileId), MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(
+                    migration1To2(legacyProfileId),
+                    MIGRATION_2_3,
+                    MIGRATION_3_4,
+                    MIGRATION_4_5,
+                    MIGRATION_5_6
+                )
                 .build()
+
+        /** v5 -> v6: adds plugin_repositories and installed_plugins tables. Existing tables are untouched. */
+        internal val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `plugin_repositories` (" +
+                        "`id` TEXT NOT NULL, `manifestUrl` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                        "`version` TEXT NOT NULL, `enabled` INTEGER NOT NULL, `priority` INTEGER NOT NULL, " +
+                        "`lastUpdatedAt` INTEGER NOT NULL, `manifestEtag` TEXT, PRIMARY KEY(`id`))"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_plugin_repositories_manifestUrl` " +
+                        "ON `plugin_repositories` (`manifestUrl`)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `installed_plugins` (" +
+                        "`repoId` TEXT NOT NULL, `pluginId` TEXT NOT NULL, `name` TEXT NOT NULL, " +
+                        "`version` TEXT NOT NULL, `scriptUrl` TEXT NOT NULL, `scriptSha256` TEXT, " +
+                        "`typesJson` TEXT NOT NULL, `hostsJson` TEXT NOT NULL, `cachedScript` TEXT, " +
+                        "`enabled` INTEGER NOT NULL, `autoDisabled` INTEGER NOT NULL, " +
+                        "`consecutiveFailures` INTEGER NOT NULL, `priority` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`repoId`, `pluginId`))"
+                )
+            }
+        }
 
         internal val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {

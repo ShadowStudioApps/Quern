@@ -188,6 +188,13 @@
             </intent-filter>
         </activity-alias>
 
+        <service
+            android:name=".data.plugins.PluginSandboxService"
+            android:process=":plugin"
+            android:isolatedProcess="true"
+            android:exported="false"
+            android:stopWithTask="true" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -92,6 +92,7 @@ import com.quern.app.R
 import com.quern.app.domain.model.Episode
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaType
+import com.quern.app.domain.model.SourceOrigin
 import com.quern.app.domain.model.StreamSource
 import com.quern.app.ui.DetailUiState
 import com.quern.app.ui.components.AmbientBlurredBackdrop
@@ -1510,12 +1511,19 @@ private fun StreamSourceCard(
                     )
                 }
 
-                if (stream.qualityBadges.isNotEmpty() || stream.isCached || stream.needsDebridResolution) {
+                if (stream.origin == SourceOrigin.PLUGIN ||
+                    stream.qualityBadges.isNotEmpty() ||
+                    stream.isCached ||
+                    stream.needsDebridResolution
+                ) {
                     Spacer(Modifier.height(8.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
+                        if (stream.origin == SourceOrigin.PLUGIN) {
+                            LumaBadgeChip(SourceOrigin.PLUGIN.displayName, palette.accent)
+                        }
                         stream.qualityBadges.take(6).forEach { badge ->
                             Surface(
                                 color = if (badge.startsWith("⚡")) Color(0xFF0E2920) else Color(0xFF0B0E14),

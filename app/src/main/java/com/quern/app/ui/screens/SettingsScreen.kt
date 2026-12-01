@@ -254,7 +254,8 @@ enum class SettingsSubPage {
     INTEGRATIONS,
     TRACKING,
     HOME_ROW_ORDER,
-    COLLECTIONS
+    COLLECTIONS,
+    PLUGINS
 }
 
 private data class SettingsSearchEntry(
@@ -409,7 +410,10 @@ fun SettingsScreen(
         }
     }
     val closeSubPage: () -> Unit = {
-        if (activeSubPage == SettingsSubPage.HOME_ROW_ORDER || activeSubPage == SettingsSubPage.COLLECTIONS) {
+        if (activeSubPage == SettingsSubPage.HOME_ROW_ORDER ||
+            activeSubPage == SettingsSubPage.COLLECTIONS ||
+            activeSubPage == SettingsSubPage.PLUGINS
+        ) {
             screenMemory?.settingsSubPageReturnTarget = null
             screenMemory?.settingsRestoreFocusToContent = true
             screenMemory?.settingsRestoreNonce = (screenMemory?.settingsRestoreNonce ?: 0) + 1
@@ -510,6 +514,7 @@ fun SettingsScreen(
 
     val isTvDevice = isTvHardware(LocalContext.current)
     val collectionsUi = LocalCollections.current
+    val pluginsUi = LocalPlugins.current
     val showsSidebar = LocalQuernLayout.current != QuernLayoutClass.COMPACT
     val searchIndex = buildList {
         fun entry(title: String, keywords: String, group: SettingsGroup, row: Int? = null,
@@ -532,6 +537,14 @@ fun SettingsScreen(
         entry(qString(R.string.addons_check_all), "health check فحص صحة", SettingsGroup.ADDONS, 0)
         entry(qString(R.string.addons_catalogs_label), "catalog visibility show hide كتالوغ إظهار إخفاء", SettingsGroup.ADDONS, if (isTv) 0 else 1)
         entry(qString(R.string.services_media_servers_title), "personal media server خادم خوادم", SettingsGroup.ADDONS, subPage = SettingsSubPage.MEDIA_SERVERS)
+        if (pluginsUi != null) {
+            entry(
+                qString(R.string.plugins_title),
+                "plugins plugin repository repositories script scripts custom sources بلجن إضافات مستودع مستودعات",
+                SettingsGroup.ADDONS,
+                subPage = SettingsSubPage.PLUGINS
+            )
+        }
 
         entry(qString(R.string.appearance_theme_title), "theme المظهر سمة", SettingsGroup.APPEARANCE, 1)
         entry(qString(R.string.appearance_amoled_toggle), "amoled oled pure black أسود", SettingsGroup.APPEARANCE, 1)
@@ -594,9 +607,16 @@ fun SettingsScreen(
                         }
                     )
                     Spacer(Modifier.height(12.dp))
-                    SelectablePillOption(
-                        qString(R.string.services_media_servers_title), false, Modifier.settingsPaneEntry()
-                    ) { setActiveSubPage(SettingsSubPage.MEDIA_SERVERS) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SelectablePillOption(
+                            qString(R.string.services_media_servers_title), false, Modifier.settingsPaneEntry()
+                        ) { setActiveSubPage(SettingsSubPage.MEDIA_SERVERS) }
+                        if (pluginsUi != null) {
+                            SelectablePillOption(
+                                qString(R.string.plugins_title), false
+                            ) { setActiveSubPage(SettingsSubPage.PLUGINS) }
+                        }
+                    }
                     Spacer(Modifier.height(10.dp))
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         AddonsScreen(
@@ -679,6 +699,20 @@ fun SettingsScreen(
                     }
                     SubPageTopBar(qString(R.string.collections_title), closeSubPage, backFocus)
                     CollectionsEditor(collectionsUi, anchorFocus = backFocus)
+                }
+            }
+
+            targetSubPage == SettingsSubPage.PLUGINS && pluginsUi != null -> {
+                Column(Modifier.fillMaxSize()) {
+                    val backFocus = remember { FocusRequester() }
+                    LaunchedEffect(Unit) {
+                        if (isTv) {
+                            withFrameNanos { }
+                            runCatching { backFocus.requestFocus() }
+                        }
+                    }
+                    SubPageTopBar(qString(R.string.plugins_title), closeSubPage, backFocus)
+                    PluginsEditor(pluginsUi, anchorFocus = backFocus)
                 }
             }
 

@@ -351,6 +351,7 @@ data class AppSettings(
     val homeRowOrder: List<String> = emptyList(),
     val updateChannel: UpdateChannel = UpdateChannel.STABLE,
     val showWhatsNewAfterUpdate: Boolean = true,
+    val pluginsEnabled: Boolean = true,
     val activeProfileId: String = "main",
     // A fresh install starts with one profile; users add more from the picker's "+" or Settings.
     // Existing installs keep their saved profiles (SettingsStore only falls back to this when none are stored).

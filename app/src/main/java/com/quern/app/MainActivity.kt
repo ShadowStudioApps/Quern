@@ -36,6 +36,8 @@ class MainActivity : ComponentActivity() {
                 container.quernAccount,
                 container.syncEngine,
                 container.updateManager,
+                container.pluginRepositoryManager,
+                container.pluginStreamRunner,
                 applicationContext
             )
         )[QuernViewModel::class.java]

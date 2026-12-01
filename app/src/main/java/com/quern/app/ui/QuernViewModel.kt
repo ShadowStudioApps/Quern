@@ -14,6 +14,10 @@ import com.quern.app.data.companion.DeviceLinkSessionState
 import com.quern.app.data.companion.TvWebCompanionServer
 import com.quern.app.data.local.PinMigrationState
 import com.quern.app.data.local.SettingsStore
+import com.quern.app.data.plugins.PendingPluginRepoPreview
+import com.quern.app.data.plugins.PluginRefreshOutcome
+import com.quern.app.data.plugins.PluginRepositoryManager
+import com.quern.app.data.plugins.PluginStreamRunner
 import com.quern.app.data.servers.ServerTestResult
 import com.quern.app.data.servers.WebDavEntry
 import com.quern.app.data.sync.CloudSyncManager
@@ -41,10 +45,12 @@ import com.quern.app.domain.model.DebridCloudItem
 import com.quern.app.domain.model.DebridServiceType
 import com.quern.app.domain.model.Episode
 import com.quern.app.domain.model.InstalledAddon
+import com.quern.app.domain.model.InstalledPlugin
 import com.quern.app.domain.model.MediaDetail
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaServerConfig
 import com.quern.app.domain.model.MediaType
+import com.quern.app.domain.model.PluginRepository
 import com.quern.app.domain.model.QuernDevicePreset
 import com.quern.app.domain.model.SourceOrigin
 import com.quern.app.domain.model.StreamSource
@@ -55,7 +61,10 @@ import com.quern.app.domain.model.TraktDeviceCode
 import com.quern.app.domain.model.WatchProgress
 import com.quern.app.player.PlaybackRequest
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.SharingStarted
@@ -88,6 +97,8 @@ class QuernViewModel(
     val quernAccount: QuernAccount,
     val syncEngine: QuernSyncEngine,
     val updateManager: AppUpdateManager,
+    val pluginRepositoryManager: PluginRepositoryManager,
+    val pluginStreamRunner: PluginStreamRunner,
     private val appContext: android.content.Context? = null
 ) : ViewModel() {
 
@@ -243,6 +254,7 @@ class QuernViewModel(
         settingsStore = settingsStore,
         cloudSyncManager = cloudSyncManager,
         quernAccount = quernAccount,
+        pluginRepositoryManager = pluginRepositoryManager,
         appContext = appContext
     ) {
         if (quernAccount.state.value.isSignedIn && deviceLinkState.value.isSignedIn) {
@@ -263,6 +275,51 @@ class QuernViewModel(
 
     val companionSession: StateFlow<CompanionSessionState> = companionServer.sessionState
     val deviceLinkState: StateFlow<DeviceLinkSessionState> = companionServer.deviceLinkState
+
+    val pluginRepositories: StateFlow<List<PluginRepository>> = pluginRepositoryManager.repositories
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    val installedPlugins: StateFlow<List<InstalledPlugin>> = pluginRepositoryManager.plugins
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    val pendingCompanionPluginUrl: StateFlow<String?> = pluginRepositoryManager.pendingCompanionUrl
+
+    fun setPluginsMasterEnabled(enabled: Boolean) {
+        updateSettings { it.copy(pluginsEnabled = enabled) }
+    }
+
+    suspend fun previewPluginRepository(url: String): Result<PendingPluginRepoPreview> =
+        pluginRepositoryManager.previewRepository(url)
+
+    suspend fun confirmInstallPluginRepository(preview: PendingPluginRepoPreview): Result<PluginRepository> =
+        pluginRepositoryManager.confirmInstallRepository(preview)
+
+    suspend fun refreshPluginRepository(repoId: String): Result<PluginRefreshOutcome> =
+        pluginRepositoryManager.refreshRepository(repoId)
+
+    fun setPluginRepositoryEnabled(repoId: String, enabled: Boolean) {
+        viewModelScope.launch { pluginRepositoryManager.setRepositoryEnabled(repoId, enabled) }
+    }
+
+    fun movePluginRepository(repoId: String, delta: Int) {
+        viewModelScope.launch { pluginRepositoryManager.moveRepository(repoId, delta) }
+    }
+
+    fun removePluginRepository(repoId: String) {
+        viewModelScope.launch { pluginRepositoryManager.removeRepository(repoId) }
+    }
+
+    fun setInstalledPluginEnabled(repoId: String, pluginId: String, enabled: Boolean) {
+        viewModelScope.launch { pluginRepositoryManager.setPluginEnabled(repoId, pluginId, enabled) }
+    }
+
+    fun moveInstalledPlugin(repoId: String, pluginId: String, delta: Int) {
+        viewModelScope.launch { pluginRepositoryManager.movePlugin(repoId, pluginId, delta) }
+    }
+
+    fun clearPendingCompanionPluginUrl() {
+        pluginRepositoryManager.clearPendingCompanionUrl()
+    }
 
     val deviceLinkUrl: String
         get() = companionServer.getDeviceLinkUrl()
@@ -471,6 +528,7 @@ class QuernViewModel(
     private var searchJob: Job? = null
     private var detailJob: Job? = null
     private var streamsJob: Job? = null
+    private var pluginStreamsJob: Job? = null
     private var bestSourceJob: Job? = null
 
     private var lastScrobbleContentId: String? = null
@@ -492,7 +550,31 @@ class QuernViewModel(
 
     override fun onCleared() {
         companionServer.stop()
+        closeDetail()
         super.onCleared()
+    }
+
+    /**
+     * Stops plugin work and terminates `:plugin`. Safe to call when Details leaves composition
+     * because the player opened: addon loading and the best-source search keep running.
+     */
+    fun releasePluginSandbox() {
+        pluginStreamsJob?.cancel()
+        pluginStreamsJob = null
+        pluginStreamRunner.releaseSandbox()
+    }
+
+    /**
+     * The user left Details (Back). Cancels metadata/stream loading too, so a late detail load
+     * can never start a new plugin run after Details closed.
+     */
+    fun closeDetail() {
+        cancelBestSourceSearch()
+        detailJob?.cancel()
+        detailJob = null
+        streamsJob?.cancel()
+        streamsJob = null
+        releasePluginSandbox()
     }
 
     private fun localizedMessage(id: Int, vararg args: Any): String {
@@ -666,6 +748,8 @@ class QuernViewModel(
     fun openDetail(item: MediaItem) {
         detailJob?.cancel()
         streamsJob?.cancel()
+        pluginStreamsJob?.cancel()
+        pluginStreamsJob = null
         bestSourceJob?.cancel()
         detailJob = viewModelScope.launch {
             val initialProgress = runSuspendCatching { repository.getSavedWatchProgress(item.id) }.getOrNull()
@@ -759,6 +843,8 @@ class QuernViewModel(
         val detail = current.detail ?: return
         val ep = detail.episodesForSeason(season).firstOrNull()
         streamsJob?.cancel()
+        pluginStreamsJob?.cancel()
+        pluginStreamsJob = null
         bestSourceJob?.cancel()
         streamsJob = viewModelScope.launch {
             val saved = ep?.let { runSuspendCatching { repository.getSavedWatchProgress(it.id) }.getOrNull() }
@@ -779,6 +865,8 @@ class QuernViewModel(
         val current = _detailState.value
         val detail = current.detail ?: return
         streamsJob?.cancel()
+        pluginStreamsJob?.cancel()
+        pluginStreamsJob = null
         bestSourceJob?.cancel()
         streamsJob = viewModelScope.launch {
             val saved = runSuspendCatching { repository.getSavedWatchProgress(episode.id) }.getOrNull()
@@ -803,21 +891,72 @@ class QuernViewModel(
     }
 
     private suspend fun fetchStreamsForCurrentDetail(detail: MediaDetail, episode: Episode?) {
-        runSuspendCatching {
-            repository.loadStreamsAndSubtitlesProgressive(
-                detail = detail,
-                episodeId = episode?.id,
-                onStreamsUpdated = { latestStreams ->
-                    _detailState.value = _detailState.value.copy(
-                        streams = latestStreams,
-                        statusMessage = if (latestStreams.isNotEmpty()) null else _detailState.value.statusMessage
-                    )
-                },
-                onSubtitlesUpdated = { latestSubs ->
-                    _detailState.value = _detailState.value.copy(subtitles = latestSubs)
-                }
+        pluginStreamsJob?.cancel()
+        pluginStreamsJob = null
+
+        val mergeMutex = Mutex()
+        var baseStreams: List<StreamSource> = emptyList()
+        var pluginStreams: List<StreamSource> = emptyList()
+        var baseSubs: List<SubtitleTrack> = emptyList()
+
+        suspend fun publishMerged() {
+            val combined = mergeMutex.withLock { baseStreams + pluginStreams }
+            val ranked = runSuspendCatching {
+                repository.rankPlaybackSources(
+                    title = detail.item,
+                    sources = combined,
+                    preferredService = preferredConnectedDebridOrigin()
+                )
+            }.getOrDefault(combined)
+            val unranked = combined.filter { c -> ranked.none { it.id == c.id } }
+            val ordered = ranked + unranked
+            val embeddedSubs = ordered.flatMap { it.subtitles }
+            val allSubs = mergeMutex.withLock { (baseSubs + embeddedSubs).distinctBy { it.url } }
+            _detailState.value = _detailState.value.copy(
+                streams = ordered,
+                subtitles = allSubs,
+                statusMessage = if (ordered.isNotEmpty()) null else _detailState.value.statusMessage
             )
         }
+
+        // Launch plugins on their own independent Job so Play/Resume and addon isLoadingStreams
+        // never wait on a hanging plugin.
+        pluginStreamsJob = viewModelScope.launch {
+            runSuspendCatching {
+                pluginStreamRunner.fetchStreamsProgressive(
+                    detail = detail,
+                    episode = episode,
+                    pluginsEnabled = settingsStore.settings.value.pluginsEnabled,
+                    onStreamsUpdated = { latestPluginStreams ->
+                        mergeMutex.withLock { pluginStreams = latestPluginStreams }
+                        publishMerged()
+                    }
+                )
+            }
+        }
+
+        coroutineScope {
+            val scope = this
+            runSuspendCatching {
+                repository.loadStreamsAndSubtitlesProgressive(
+                    detail = detail,
+                    episodeId = episode?.id,
+                    onStreamsUpdated = { latestStreams ->
+                        scope.launch {
+                            mergeMutex.withLock { baseStreams = latestStreams }
+                            publishMerged()
+                        }
+                    },
+                    onSubtitlesUpdated = { latestSubs ->
+                        scope.launch {
+                            mergeMutex.withLock { baseSubs = latestSubs }
+                            publishMerged()
+                        }
+                    }
+                )
+            }
+        }
+
         val finalStreams = _detailState.value.streams
         _detailState.value = _detailState.value.copy(
             isLoadingStreams = false,
@@ -929,13 +1068,22 @@ class QuernViewModel(
                 detailJob?.takeIf { it.isActive }?.join()
                 streamsJob?.takeIf { it.isActive }?.join()
 
-                val state = _detailState.value
+                var state = _detailState.value
                 val detail = state.detail ?: return@launch
-                val ranked = repository.rankPlaybackSources(
+                var ranked = repository.rankPlaybackSources(
                     title = detail.item,
                     sources = state.streams,
                     preferredService = preferredConnectedDebridOrigin()
                 )
+                if (ranked.isEmpty() && pluginStreamsJob?.isActive == true) {
+                    pluginStreamsJob?.join()
+                    state = _detailState.value
+                    ranked = repository.rankPlaybackSources(
+                        title = detail.item,
+                        sources = state.streams,
+                        preferredService = preferredConnectedDebridOrigin()
+                    )
+                }
                 if (ranked.isEmpty()) {
                     onNoPlayableSource()
                     return@launch
@@ -1541,6 +1689,8 @@ class QuernViewModel(
         private val quernAccount: QuernAccount,
         private val syncEngine: QuernSyncEngine,
         private val updateManager: AppUpdateManager,
+        private val pluginRepositoryManager: PluginRepositoryManager,
+        private val pluginStreamRunner: PluginStreamRunner,
         private val appContext: android.content.Context? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
@@ -1552,6 +1702,8 @@ class QuernViewModel(
                 quernAccount,
                 syncEngine,
                 updateManager,
+                pluginRepositoryManager,
+                pluginStreamRunner,
                 appContext
             ) as T
     }

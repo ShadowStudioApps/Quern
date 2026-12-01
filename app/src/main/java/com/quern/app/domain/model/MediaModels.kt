@@ -32,7 +32,8 @@ enum class SourceOrigin(val displayName: String) {
     PLEX("Plex"),
     WEBDAV("WebDAV"),
     TMDB("TMDB"),
-    DIRECT("Direct")
+    DIRECT("Direct"),
+    PLUGIN("Plugin")
 }
 
 @Immutable

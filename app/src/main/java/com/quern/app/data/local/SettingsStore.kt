@@ -585,6 +585,7 @@ class SettingsStore(context: Context) {
         val updateChannel = prefs.getString("update_channel", defaults.updateChannel.name)
             ?.let { runCatching { UpdateChannel.valueOf(it) }.getOrNull() } ?: defaults.updateChannel
         val showWhatsNewAfter = prefs.getBoolean("show_whats_new_after_update", defaults.showWhatsNewAfterUpdate)
+        val pluginsEnabled = prefs.getBoolean("plugins_enabled", defaults.pluginsEnabled)
         val profileId = prefs.getString("profile_id", defaults.activeProfileId) ?: defaults.activeProfileId
         val profiles = prefs.getString("profiles_json", null)
             ?.let { runCatching { json.decodeFromString<List<UserProfile>>(it) }.getOrNull() }
@@ -635,6 +636,7 @@ class SettingsStore(context: Context) {
             homeRowOrder = homeRowOrder,
             updateChannel = updateChannel,
             showWhatsNewAfterUpdate = showWhatsNewAfter,
+            pluginsEnabled = pluginsEnabled,
             activeProfileId = profileId,
             profiles = profiles
         )
@@ -688,6 +690,7 @@ class SettingsStore(context: Context) {
             .putString("home_row_order_json", homeRowOrderJson)
             .putString("update_channel", s.updateChannel.name)
             .putBoolean("show_whats_new_after_update", s.showWhatsNewAfterUpdate)
+            .putBoolean("plugins_enabled", s.pluginsEnabled)
             .putString("profile_id", s.activeProfileId)
             .putString("profiles_json", profilesJson)
             .apply()

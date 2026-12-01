@@ -5,6 +5,8 @@ package com.quern.app.ui
 import com.quern.app.domain.model.CollectionFolder
 import com.quern.app.ui.screens.CollectionsUi
 import com.quern.app.ui.screens.LocalCollections
+import com.quern.app.ui.screens.LocalPlugins
+import com.quern.app.ui.screens.PluginsUi
 import com.quern.app.ui.screens.clearProfilePin
 import com.quern.app.ui.screens.addAndActivateProfile
 import androidx.activity.compose.BackHandler
@@ -55,6 +57,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -263,7 +266,7 @@ fun QuernApp(
         val snackbarHostState = remember { SnackbarHostState() }
 
         BackHandler(enabled = showingDetail) {
-            viewModel.cancelBestSourceSearch()
+            viewModel.closeDetail()
             showingDetail = false
             if (currentTab == QuernTab.HOME && openFolder != null) folderMemory.requestSearchRestore()
             else screenMemory.requestRestoreForTab(currentTab)
@@ -441,6 +444,7 @@ fun QuernApp(
                         viewModel.updateSettings { it.copy(activeProfileId = id) }
                     }
                     currentTab = QuernTab.HOME
+                    if (showingDetail) viewModel.closeDetail()
                     showingDetail = false
                     profilePickerOpen = false
                 },
@@ -531,12 +535,15 @@ fun QuernApp(
                     val detailState by viewModel.detailState.collectAsState()
                     val detailItemId = detailState.detail?.item?.id.orEmpty()
                     val isFav by viewModel.repository.observeIsFavorite(detailItemId).collectAsState(initial = false)
+                    DisposableEffect(Unit) {
+                        onDispose { viewModel.releasePluginSandbox() }
+                    }
                     DetailScreen(
                         state = detailState,
                         isFavorite = isFav,
                         isTv = isTv,
                         onBack = {
-                            viewModel.cancelBestSourceSearch()
+                            viewModel.closeDetail()
                             showingDetail = false
                             if (currentTab == QuernTab.HOME && openFolder != null) folderMemory.requestSearchRestore()
                             else screenMemory.requestRestoreForTab(currentTab)
@@ -549,7 +556,7 @@ fun QuernApp(
                             viewModel.playBestSource(startOver = startOver, onNoPlayableSource = onNoPlayable)
                         },
                         onCastClick = { personName, personId ->
-                            viewModel.cancelBestSourceSearch()
+                            viewModel.closeDetail()
                             showingDetail = false
                             screenMemory.searchPendingRestore = null
                             viewModel.openCastResults(personName, personId)
@@ -770,15 +777,42 @@ fun QuernApp(
                             val isRefreshingAddons by viewModel.isRefreshingAddons.collectAsState()
                             val quernRes = LocalQuernResources.current ?: context.resources
                             val collections by viewModel.collections.collectAsState()
-                            CompositionLocalProvider(LocalCollections provides CollectionsUi(
-                                items = collections,
-                                edit = viewModel::editCollections,
-                                export = viewModel::exportCollections,
-                                import = viewModel::importCollections,
-                                options = viewModel::collectionSourceOptions,
-                                catalogs = viewModel::collectionCatalogOptions,
-                                firstPoster = { draft -> viewModel.loadCollectionFolder(draft).firstOrNull()?.posterUrl }
-                            )) {
+                            val pluginRepositories by viewModel.pluginRepositories.collectAsState()
+                            val installedPlugins by viewModel.installedPlugins.collectAsState()
+                            val pendingCompanionPluginUrl by viewModel.pendingCompanionPluginUrl.collectAsState()
+                            CompositionLocalProvider(
+                                LocalCollections provides CollectionsUi(
+                                    items = collections,
+                                    edit = viewModel::editCollections,
+                                    export = viewModel::exportCollections,
+                                    import = viewModel::importCollections,
+                                    options = viewModel::collectionSourceOptions,
+                                    catalogs = viewModel::collectionCatalogOptions,
+                                    firstPoster = { draft -> viewModel.loadCollectionFolder(draft).firstOrNull()?.posterUrl }
+                                ),
+                                LocalPlugins provides PluginsUi(
+                                    pluginsEnabled = settings.pluginsEnabled,
+                                    repositories = pluginRepositories,
+                                    plugins = installedPlugins,
+                                    pendingCompanionUrl = pendingCompanionPluginUrl,
+                                    companionUrl = viewModel.companionUrl,
+                                    companionSession = companionSession,
+                                    onToggleMasterEnabled = viewModel::setPluginsMasterEnabled,
+                                    onPreviewRepository = viewModel::previewPluginRepository,
+                                    onConfirmInstallRepository = viewModel::confirmInstallPluginRepository,
+                                    onRefreshRepository = viewModel::refreshPluginRepository,
+                                    onToggleRepositoryEnabled = viewModel::setPluginRepositoryEnabled,
+                                    onMoveRepository = viewModel::movePluginRepository,
+                                    onRemoveRepository = viewModel::removePluginRepository,
+                                    onTogglePluginEnabled = viewModel::setInstalledPluginEnabled,
+                                    onMovePlugin = viewModel::moveInstalledPlugin,
+                                    onClearPendingCompanionUrl = viewModel::clearPendingCompanionPluginUrl,
+                                    onBindCompanionServer = { viewModel.acquireCompanionServer() },
+                                    onUnbindCompanionServer = { viewModel.releaseCompanionServer() },
+                                    onRefreshCompanionSession = { viewModel.refreshCompanionSession() },
+                                    onShowToast = { viewModel.showToast(it) }
+                                )
+                            ) {
                                 SettingsScreen(
                                     settings = settings,
                                     pinMigrationState = pinMigrationState,
