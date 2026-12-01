@@ -7,7 +7,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -62,9 +61,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -99,11 +98,11 @@ private enum class AvatarPickerTab(@StringRes val labelRes: Int) {
 }
 
 /**
- * Bundled profile picture rendered on Quern's obsidian "glass medallion" disc.
+ * Bundled full-bleed crystal profile picture clipped to Quern's circular avatar medallion.
  *
- * Artwork sources (all bundled offline as 192x192 WebP in drawable-nodpi, see docs/avatar-sources.md):
- * - Animals (16) & Characters (14): Microsoft Fluent Emoji 3D (MIT License)
- * - People (15): DiceBear Lorelei (CC0 1.0, generated offline in full colour with fixed seeds)
+ * Artwork source (45 original images owned by Shadow Studio, bundled offline as 256x256 lossy WebP
+ * in drawable-nodpi — see docs/avatar-sources.md):
+ * - Animals (18), Characters (17), People (10)
  */
 data class ProfileAvatar(
     val key: String,
@@ -132,105 +131,129 @@ val MonogramTintPalette: List<Long> = listOf(
 )
 
 val ProfileAvatarSet: List<ProfileAvatar> = listOf(
-    // Animals (16 — Fluent Emoji 3D, MIT)
-    ProfileAvatar("fox", R.drawable.av_fox, ProfileAvatarGroup.ANIMALS, 0xFFEA580C),
-    ProfileAvatar("cat", R.drawable.av_cat, ProfileAvatarGroup.ANIMALS, 0xFFF59E0B),
-    ProfileAvatar("dog", R.drawable.av_dog, ProfileAvatarGroup.ANIMALS, 0xFFD97706),
-    ProfileAvatar("lion", R.drawable.av_lion, ProfileAvatarGroup.ANIMALS, 0xFFEAB308),
-    ProfileAvatar("tiger", R.drawable.av_tiger, ProfileAvatarGroup.ANIMALS, 0xFFF97316),
-    ProfileAvatar("panda", R.drawable.av_panda, ProfileAvatarGroup.ANIMALS, 0xFF10B981),
-    ProfileAvatar("koala", R.drawable.av_koala, ProfileAvatarGroup.ANIMALS, 0xFF64748B),
-    ProfileAvatar("bear", R.drawable.av_bear, ProfileAvatarGroup.ANIMALS, 0xFFB45309),
-    ProfileAvatar("wolf", R.drawable.av_wolf, ProfileAvatarGroup.ANIMALS, 0xFF6366F1),
-    ProfileAvatar("rabbit", R.drawable.av_rabbit, ProfileAvatarGroup.ANIMALS, 0xFFEC4899),
-    ProfileAvatar("owl", R.drawable.av_owl, ProfileAvatarGroup.ANIMALS, 0xFFA16207),
-    ProfileAvatar("penguin", R.drawable.av_penguin, ProfileAvatarGroup.ANIMALS, 0xFF06B6D4),
-    ProfileAvatar("dragon", R.drawable.av_dragon, ProfileAvatarGroup.ANIMALS, 0xFF059669),
-    ProfileAvatar("unicorn", R.drawable.av_unicorn, ProfileAvatarGroup.ANIMALS, 0xFFA855F7),
-    ProfileAvatar("octopus", R.drawable.av_octopus, ProfileAvatarGroup.ANIMALS, 0xFFF43F5E),
-    ProfileAvatar("frog", R.drawable.av_frog, ProfileAvatarGroup.ANIMALS, 0xFF22C55E),
+    // Animals (18)
+    ProfileAvatar("panther", R.drawable.av_panther, ProfileAvatarGroup.ANIMALS, 0xFF686D7A),
+    ProfileAvatar("eagle", R.drawable.av_eagle, ProfileAvatarGroup.ANIMALS, 0xFFD0D3DC),
+    ProfileAvatar("dragon", R.drawable.av_dragon, ProfileAvatarGroup.ANIMALS, 0xFF944228),
+    ProfileAvatar("penguin", R.drawable.av_penguin, ProfileAvatarGroup.ANIMALS, 0xFF0690A0),
+    ProfileAvatar("cat", R.drawable.av_cat, ProfileAvatarGroup.ANIMALS, 0xFFAF1662),
+    ProfileAvatar("fox", R.drawable.av_fox, ProfileAvatarGroup.ANIMALS, 0xFFCA661C),
+    ProfileAvatar("bear", R.drawable.av_bear, ProfileAvatarGroup.ANIMALS, 0xFFAFCD69),
+    ProfileAvatar("pegasus", R.drawable.av_pegasus, ProfileAvatarGroup.ANIMALS, 0xFF26737A),
+    ProfileAvatar("lion", R.drawable.av_lion, ProfileAvatarGroup.ANIMALS, 0xFF7A4D27),
+    ProfileAvatar("unicorn", R.drawable.av_unicorn, ProfileAvatarGroup.ANIMALS, 0xFF433998),
+    ProfileAvatar("bunny", R.drawable.av_bunny, ProfileAvatarGroup.ANIMALS, 0xFFDE9096),
+    ProfileAvatar("owl", R.drawable.av_owl, ProfileAvatarGroup.ANIMALS, 0xFF2E7149),
+    ProfileAvatar("eagle_blue", R.drawable.av_eagle_blue, ProfileAvatarGroup.ANIMALS, 0xFF1063D5),
+    ProfileAvatar("wolf", R.drawable.av_wolf, ProfileAvatarGroup.ANIMALS, 0xFF29297A),
+    ProfileAvatar("phoenix", R.drawable.av_phoenix, ProfileAvatarGroup.ANIMALS, 0xFFEC8667),
+    ProfileAvatar("koala", R.drawable.av_koala, ProfileAvatarGroup.ANIMALS, 0xFF8C9BAD),
+    ProfileAvatar("frog", R.drawable.av_frog, ProfileAvatarGroup.ANIMALS, 0xFFD8BF59),
+    ProfileAvatar("dog", R.drawable.av_dog, ProfileAvatarGroup.ANIMALS, 0xFF955018),
 
-    // Characters (14 — Fluent Emoji 3D, MIT, varied genders & skin tones)
-    ProfileAvatar("astronaut", R.drawable.av_astronaut, ProfileAvatarGroup.CHARACTERS, 0xFF3B82F6),
-    ProfileAvatar("robot", R.drawable.av_robot, ProfileAvatarGroup.CHARACTERS, 0xFF0EA5E9),
-    ProfileAvatar("mage", R.drawable.av_mage, ProfileAvatarGroup.CHARACTERS, 0xFF8B5CF6),
-    ProfileAvatar("ninja", R.drawable.av_ninja, ProfileAvatarGroup.CHARACTERS, 0xFFEF4444),
-    ProfileAvatar("superhero", R.drawable.av_superhero, ProfileAvatarGroup.CHARACTERS, 0xFF2563EB),
-    ProfileAvatar("vampire", R.drawable.av_vampire, ProfileAvatarGroup.CHARACTERS, 0xFFDC2626),
-    ProfileAvatar("genie", R.drawable.av_genie, ProfileAvatarGroup.CHARACTERS, 0xFF06B6D4),
-    ProfileAvatar("elf", R.drawable.av_elf, ProfileAvatarGroup.CHARACTERS, 0xFF14B8A6),
-    ProfileAvatar("detective", R.drawable.av_detective, ProfileAvatarGroup.CHARACTERS, 0xFF6366F1),
-    ProfileAvatar("cook", R.drawable.av_cook, ProfileAvatarGroup.CHARACTERS, 0xFFF59E0B),
-    ProfileAvatar("scientist", R.drawable.av_scientist, ProfileAvatarGroup.CHARACTERS, 0xFF10B981),
-    ProfileAvatar("artist", R.drawable.av_artist, ProfileAvatarGroup.CHARACTERS, 0xFFEC4899),
-    ProfileAvatar("alien", R.drawable.av_alien, ProfileAvatarGroup.CHARACTERS, 0xFF22C55E),
-    ProfileAvatar("ghost", R.drawable.av_ghost, ProfileAvatarGroup.CHARACTERS, 0xFFA855F7),
+    // Characters (17)
+    ProfileAvatar("king", R.drawable.av_king, ProfileAvatarGroup.CHARACTERS, 0xFFB48950),
+    ProfileAvatar("ruby", R.drawable.av_ruby, ProfileAvatarGroup.CHARACTERS, 0xFF890717),
+    ProfileAvatar("robot", R.drawable.av_robot, ProfileAvatarGroup.CHARACTERS, 0xFFE7AE40),
+    ProfileAvatar("star", R.drawable.av_star, ProfileAvatarGroup.CHARACTERS, 0xFF4BA6C2),
+    ProfileAvatar("crystal_head", R.drawable.av_crystal_head, ProfileAvatarGroup.CHARACTERS, 0xFFEBE7E5),
+    ProfileAvatar("mask_aurora", R.drawable.av_mask_aurora, ProfileAvatarGroup.CHARACTERS, 0xFF648BAB),
+    ProfileAvatar("mask_jade", R.drawable.av_mask_jade, ProfileAvatarGroup.CHARACTERS, 0xFF407251),
+    ProfileAvatar("lamassu", R.drawable.av_lamassu, ProfileAvatarGroup.CHARACTERS, 0xFF031F74),
+    ProfileAvatar("head_crimson", R.drawable.av_head_crimson, ProfileAvatarGroup.CHARACTERS, 0xFF7A1330),
+    ProfileAvatar("astronaut", R.drawable.av_astronaut, ProfileAvatarGroup.CHARACTERS, 0xFF117DCA),
+    ProfileAvatar("mask_ruby", R.drawable.av_mask_ruby, ProfileAvatarGroup.CHARACTERS, 0xFF7A0513),
+    ProfileAvatar("elf", R.drawable.av_elf, ProfileAvatarGroup.CHARACTERS, 0xFF2C7A14),
+    ProfileAvatar("wizard", R.drawable.av_wizard, ProfileAvatarGroup.CHARACTERS, 0xFF5F70B4),
+    ProfileAvatar("ghost", R.drawable.av_ghost, ProfileAvatarGroup.CHARACTERS, 0xFFB0C8E9),
+    ProfileAvatar("alien", R.drawable.av_alien, ProfileAvatarGroup.CHARACTERS, 0xFF2D7A03),
+    ProfileAvatar("vampire", R.drawable.av_vampire, ProfileAvatarGroup.CHARACTERS, 0xFF7A070E),
+    ProfileAvatar("detective", R.drawable.av_detective, ProfileAvatarGroup.CHARACTERS, 0xFF604E7A),
 
-    // People (15 — DiceBear Lorelei (8) & Notionists (7), CC0 1.0, offline fixed seeds)
-    ProfileAvatar("person_nora", R.drawable.av_person_nora, ProfileAvatarGroup.PEOPLE, 0xFF6366F1),
-    ProfileAvatar("person_tariq", R.drawable.av_person_tariq, ProfileAvatarGroup.PEOPLE, 0xFF0EA5E9),
-    ProfileAvatar("person_layla", R.drawable.av_person_layla, ProfileAvatarGroup.PEOPLE, 0xFFD97706),
-    ProfileAvatar("person_amara", R.drawable.av_person_amara, ProfileAvatarGroup.PEOPLE, 0xFFEAB308),
-    ProfileAvatar("person_clara", R.drawable.av_person_clara, ProfileAvatarGroup.PEOPLE, 0xFFF43F5E),
-    ProfileAvatar("person_kenji", R.drawable.av_person_kenji, ProfileAvatarGroup.PEOPLE, 0xFF14B8A6),
-    ProfileAvatar("person_samira", R.drawable.av_person_samira, ProfileAvatarGroup.PEOPLE, 0xFFA855F7),
-    ProfileAvatar("person_zayd", R.drawable.av_person_zayd, ProfileAvatarGroup.PEOPLE, 0xFF10B981),
-    ProfileAvatar("person_hana", R.drawable.av_person_hana, ProfileAvatarGroup.PEOPLE, 0xFF38BDF8),
-    ProfileAvatar("person_karim", R.drawable.av_person_karim, ProfileAvatarGroup.PEOPLE, 0xFFD9A441),
-    ProfileAvatar("person_maya", R.drawable.av_person_maya, ProfileAvatarGroup.PEOPLE, 0xFFEC4899),
-    ProfileAvatar("person_adam", R.drawable.av_person_adam, ProfileAvatarGroup.PEOPLE, 0xFF3B82F6),
-    ProfileAvatar("person_yara", R.drawable.av_person_yara, ProfileAvatarGroup.PEOPLE, 0xFF8B5CF6),
-    ProfileAvatar("person_leo", R.drawable.av_person_leo, ProfileAvatarGroup.PEOPLE, 0xFF22C55E),
-    ProfileAvatar("person_sara", R.drawable.av_person_sara, ProfileAvatarGroup.PEOPLE, 0xFFF97316)
+    // People (10)
+    ProfileAvatar("girl_lilac", R.drawable.av_girl_lilac, ProfileAvatarGroup.PEOPLE, 0xFFAB93D8),
+    ProfileAvatar("woman_amethyst", R.drawable.av_woman_amethyst, ProfileAvatarGroup.PEOPLE, 0xFF4C257A),
+    ProfileAvatar("boy_mint", R.drawable.av_boy_mint, ProfileAvatarGroup.PEOPLE, 0xFF5FBCA3),
+    ProfileAvatar("elder", R.drawable.av_elder, ProfileAvatarGroup.PEOPLE, 0xFF725E53),
+    ProfileAvatar("woman_rose", R.drawable.av_woman_rose, ProfileAvatarGroup.PEOPLE, 0xFFA66556),
+    ProfileAvatar("man_navy", R.drawable.av_man_navy, ProfileAvatarGroup.PEOPLE, 0xFF253E7A),
+    ProfileAvatar("family", R.drawable.av_family, ProfileAvatarGroup.PEOPLE, 0xFFD8D2CB),
+    ProfileAvatar("woman_blue", R.drawable.av_woman_blue, ProfileAvatarGroup.PEOPLE, 0xFF0B8AE0),
+    ProfileAvatar("chef", R.drawable.av_chef, ProfileAvatarGroup.PEOPLE, 0xFFD9BCA4),
+    ProfileAvatar("artist", R.drawable.av_artist, ProfileAvatarGroup.PEOPLE, 0xFFD15A49)
 )
 
 private val ProfileAvatarByKey: Map<String, ProfileAvatar> =
     ProfileAvatarSet.associateBy { it.key }
 
 /**
- * Backward-compatibility table mapping all 27 legacy persisted avatar keys (plus intermediate keys)
- * to their closest current bundled avatar so existing profiles and synced accounts never break.
+ * Backward-compatibility table mapping removed persisted avatar keys (and older chained aliases)
+ * to their closest current bundled crystal avatar so existing profiles and synced accounts keep a picture.
  */
 private val LegacyAvatarKeyMap: Map<String, String> = mapOf(
+    // Removed keys from the previous avatar set
+    "tiger" to "panther",
+    "panda" to "bear",
+    "rabbit" to "bunny",
+    "octopus" to "frog",
+    "mage" to "wizard",
+    "ninja" to "mask_ruby",
+    "superhero" to "man_navy",
+    "genie" to "lamassu",
+    "cook" to "chef",
+    "scientist" to "crystal_head",
+    "person_nora" to "woman_amethyst",
+    "person_tariq" to "man_navy",
+    "person_layla" to "woman_rose",
+    "person_amara" to "woman_blue",
+    "person_clara" to "girl_lilac",
+    "person_kenji" to "head_crimson",
+    "person_samira" to "artist",
+    "person_zayd" to "king",
+    "person_hana" to "chef",
+    "person_karim" to "elder",
+    "person_maya" to "girl_lilac",
+    "person_adam" to "boy_mint",
+    "person_yara" to "woman_amethyst",
+    "person_leo" to "boy_mint",
+    "person_sara" to "woman_rose",
+    // Earlier legacy aliases chained to current crystal keys
     "paw" to "dog",
     "rocket" to "astronaut",
     "gamer" to "robot",
     "football" to "lion",
-    "basketball" to "tiger",
-    "music" to "person_samira",
-    "star" to "unicorn",
+    "basketball" to "panther",
+    "music" to "artist",
     "heart" to "cat",
     "moon" to "owl",
     "sun" to "fox",
-    "flower" to "person_layla",
+    "flower" to "woman_rose",
     "tree" to "koala",
-    "bolt" to "superhero",
-    "diamond" to "genie",
+    "bolt" to "man_navy",
+    "diamond" to "lamassu",
     "bee" to "frog",
-    "bunny" to "rabbit",
     "bird" to "penguin",
     "movie" to "detective",
-    "headphones" to "person_kenji",
+    "headphones" to "head_crimson",
     "palette" to "artist",
-    "sparkle" to "mage",
-    "cake" to "cook",
-    "icecream" to "panda",
+    "sparkle" to "wizard",
+    "cake" to "chef",
+    "icecream" to "bear",
     "castle" to "dragon",
-    "wave" to "octopus",
+    "wave" to "frog",
     "baby" to "bear",
     "anchor" to "wolf",
-    // Intermediate keys
-    "person_classic" to "person_nora",
-    "person_glasses" to "person_kenji",
-    "person_shades" to "person_adam",
-    "person_cap" to "person_leo",
-    "person_bob" to "person_clara",
-    "person_bun" to "person_yara",
-    "whale" to "octopus",
+    "person_classic" to "woman_amethyst",
+    "person_glasses" to "head_crimson",
+    "person_shades" to "boy_mint",
+    "person_cap" to "boy_mint",
+    "person_bob" to "girl_lilac",
+    "person_bun" to "woman_amethyst",
+    "whale" to "frog",
     "butterfly" to "unicorn",
     "crown" to "lion",
     "aurora" to "elf",
-    "prism" to "scientist",
+    "prism" to "crystal_head",
     "orbit" to "astronaut",
     "compass" to "detective"
 )
@@ -262,10 +285,10 @@ fun profileInitials(name: String): String {
 }
 
 /**
- * Round Quern "glass medallion" avatar:
- * 1) Custom HTTPS URL (circle-cropped at ~256 px via Coil, falling back to serif Monogram on error)
- * 2) Bundled 192x192 WebP art filling ~85% on a dark glass disc with per-avatar inner glow
- * 3) Serif Monogram on a dark glass disc tinted by [UserProfile.avatarColorHex]
+ * Circular Quern profile avatar:
+ * 1) Custom HTTPS URL (circle-cropped at displayed size via Coil, falling back to serif Monogram on error)
+ * 2) Bundled 256x256 crystal WebP art drawn full-bleed (ContentScale.Crop, decoded at displayed size)
+ * 3) Serif Monogram on a dark obsidian glass medallion tinted by [UserProfile.avatarColorHex]
  */
 @Composable
 fun ProfileAvatarCircle(profile: UserProfile, size: Dp, fontSizeSp: Float) {
@@ -289,12 +312,53 @@ private fun AvatarDisc(
     fontSizeSp: Float
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val targetPx = remember(size, density) {
+        with(density) { size.roundToPx() }.coerceIn(48, 256)
+    }
     val ringColor = Color(fallbackColor)
-    val glowColor = if (avatar != null && customUrl == null) Color(avatar.glowHex) else ringColor
     var customImageLoaded by remember(customUrl) { mutableStateOf(false) }
     var customImageFailed by remember(customUrl) { mutableStateOf(false) }
     val showCustomImage = customUrl != null && !customImageFailed
+    val showBundledCrystal = !showCustomImage && avatar != null
 
+    if (showBundledCrystal) {
+        val request = remember(avatar!!.drawableRes, targetPx) {
+            ImageRequest.Builder(context)
+                .data(avatar.drawableRes)
+                .size(targetPx, targetPx)
+                .crossfade(false)
+                .build()
+        }
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .drawWithCache {
+                    val rimWidth = 1.dp.toPx()
+                    val rimBrush = Brush.verticalGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f))
+                    )
+                    val rimRadius = (this.size.minDimension - rimWidth) / 2f
+                    val rimStyle = Stroke(width = rimWidth)
+                    onDrawWithContent {
+                        drawContent()
+                        drawCircle(brush = rimBrush, radius = rimRadius, style = rimStyle)
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            AsyncImage(
+                model = request,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        return
+    }
+
+    val drawMonogramDisc = !showCustomImage || !customImageLoaded
     Box(
         modifier = Modifier
             .size(size)
@@ -303,11 +367,10 @@ private fun AvatarDisc(
                 val obsidianBase = Brush.verticalGradient(
                     colors = listOf(Color(0xFF151923), Color(0xFF0A0C12), Color(0xFF07080D))
                 )
-                val innerGlowAlpha = if (avatar == null && !showCustomImage) 0.44f else 0.34f
                 val innerGlow = Brush.radialGradient(
                     colors = listOf(
-                        glowColor.copy(alpha = innerGlowAlpha),
-                        glowColor.copy(alpha = innerGlowAlpha * 0.35f),
+                        ringColor.copy(alpha = 0.44f),
+                        ringColor.copy(alpha = 0.15f),
                         Color.Transparent
                     ),
                     center = Offset(this.size.width * 0.5f, this.size.height * 0.56f),
@@ -321,9 +384,10 @@ private fun AvatarDisc(
                 val ringStroke = (this.size.minDimension * 0.052f).coerceIn(1.4.dp.toPx(), 3.dp.toPx())
                 val innerRimStroke = 1.dp.toPx()
                 val innerRimBrush = Brush.verticalGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.06f))
+                    colors = listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f))
                 )
                 val innerRimRadius = (this.size.minDimension - ringStroke * 2f - innerRimStroke) / 2f
+                val fullBleedRimRadius = (this.size.minDimension - innerRimStroke) / 2f
                 val ringBrush = Brush.linearGradient(
                     colors = listOf(
                         lerp(ringColor, Color.White, 0.34f).copy(alpha = 0.90f),
@@ -337,25 +401,30 @@ private fun AvatarDisc(
                 val ringStyle = Stroke(width = ringStroke)
 
                 onDrawWithContent {
-                    drawCircle(brush = obsidianBase)
-                    drawCircle(brush = innerGlow)
-                    drawCircle(brush = topHighlight)
+                    if (drawMonogramDisc) {
+                        drawCircle(brush = obsidianBase)
+                        drawCircle(brush = innerGlow)
+                        drawCircle(brush = topHighlight)
+                    }
                     drawContent()
-                    drawCircle(brush = innerRimBrush, radius = innerRimRadius, style = innerRimStyle)
-                    drawCircle(brush = ringBrush, radius = ringRadius, style = ringStyle)
+                    if (drawMonogramDisc) {
+                        drawCircle(brush = innerRimBrush, radius = innerRimRadius, style = innerRimStyle)
+                        drawCircle(brush = ringBrush, radius = ringRadius, style = ringStyle)
+                    } else {
+                        drawCircle(brush = innerRimBrush, radius = fullBleedRimRadius, style = innerRimStyle)
+                    }
                 }
             },
         contentAlignment = Alignment.Center
     ) {
-        // Foreground content: custom HTTPS photo, bundled WebP art (~85%), or serif Monogram
         if (showCustomImage) {
             if (!customImageLoaded) {
-                MonogramInitialsText(initials = initials, glowColor = glowColor, fontSizeSp = fontSizeSp)
+                MonogramInitialsText(initials = initials, glowColor = ringColor, fontSizeSp = fontSizeSp)
             }
-            val request = remember(customUrl) {
+            val request = remember(customUrl, targetPx) {
                 ImageRequest.Builder(context)
                     .data(customUrl)
-                    .size(256, 256)
+                    .size(targetPx, targetPx)
                     .crossfade(true)
                     .build()
             }
@@ -365,20 +434,10 @@ private fun AvatarDisc(
                 contentScale = ContentScale.Crop,
                 onSuccess = { customImageLoaded = true },
                 onError = { customImageFailed = true },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding((size * 0.04f).coerceIn(1.5.dp, 3.5.dp))
-                    .clip(CircleShape)
-            )
-        } else if (avatar != null && customUrl == null) {
-            Image(
-                painter = painterResource(id = avatar.drawableRes),
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.size(size * 0.85f)
+                modifier = Modifier.fillMaxSize()
             )
         } else {
-            MonogramInitialsText(initials = initials, glowColor = glowColor, fontSizeSp = fontSizeSp)
+            MonogramInitialsText(initials = initials, glowColor = ringColor, fontSizeSp = fontSizeSp)
         }
     }
 }

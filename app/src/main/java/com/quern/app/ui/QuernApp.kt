@@ -1352,7 +1352,7 @@ fun QuernTvNavigationRail(
                 .align(if (expanded) Alignment.TopStart else Alignment.TopCenter)
                 .padding(start = if (expanded) 11.dp else 0.dp)
         ) {
-            QuernBrandMark(size = 22.dp, tint = palette.accent)
+            QuernBrandMark(size = 22.dp)
             if (expanded) {
                 Spacer(Modifier.width(9.dp))
                 Text(

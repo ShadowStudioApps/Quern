@@ -70,6 +70,7 @@ data class QuernPalette(
     val isGlossy: Boolean = false,
     val isMonochrome: Boolean = false,
     val amoled: Boolean = false,
+    val themePreset: AppThemePreset = AppThemePreset.ONYX,
     val crystalBackgroundKey: String = AppThemePreset.ONYX.backgroundKey
 ) {
     /** Frosted translucent card surface that lets the blurred theme backdrop breathe through. */
@@ -249,6 +250,7 @@ fun QuernTheme(
         isGlossy = isGlossy,
         isMonochrome = isMonochrome,
         amoled = amoledPureBlack,
+        themePreset = themePreset,
         crystalBackgroundKey = themePreset.backgroundKey
     )
 

@@ -15,29 +15,9 @@ internal data class OpenSourceLicenseRow(
 
 internal val OPEN_SOURCE_COMPONENT_ATTRIBUTIONS: List<OpenSourceLicenseRow> = listOf(
     OpenSourceLicenseRow(
-        key = "fluent_emoji",
-        title = "Microsoft Fluent Emoji 3D (30 bundled profile avatars)",
-        body = """
-            MIT License
-
-            Copyright (c) Microsoft Corporation.
-
-            Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-            The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-            THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-        """.trimIndent()
-    ),
-    OpenSourceLicenseRow(
-        key = "dicebear_lorelei",
-        title = "DiceBear Lorelei (15 bundled profile avatars, generated offline)",
-        body = "CC0 1.0 Universal (Public Domain Dedication) — artwork by Lisa Wischofsky; DiceBear tooling under MIT License"
-    ),
-    OpenSourceLicenseRow(
         key = "quern_artwork",
-        title = "Quern Glass Medallion, Monogram & Light-Painting Backgrounds",
-        body = "Original code-drawn artwork — MIT License (bundled offline)"
+        title = "Quern Crystal Profile Avatars, Glass Medallion, Monogram & Backgrounds",
+        body = "Original artwork owned by Shadow Studio (45 bundled offline crystal avatars, serif Monogram, and profile backgrounds)"
     ),
     OpenSourceLicenseRow(
         key = "androidx_compose",

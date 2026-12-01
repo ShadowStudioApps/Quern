@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.quern.app.R
 import com.quern.app.domain.model.AppIconOption
+import com.quern.app.domain.model.AppThemePreset
 import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LumaTextPrimary
 
@@ -133,6 +134,15 @@ internal fun appIconArtwork(option: AppIconOption): IconArtwork = when (option) 
     AppIconOption.OCEAN_BLUE -> IconArtwork(R.mipmap.prism_icon_ocean_foreground, R.mipmap.prism_icon_ocean_background, R.drawable.prism_tv_banner_ocean)
     AppIconOption.AURORA_GRADIENT -> IconArtwork(R.mipmap.prism_icon_aurora_foreground, R.mipmap.prism_icon_aurora_background, R.drawable.prism_tv_banner_aurora)
     AppIconOption.SUNSET_GRADIENT -> IconArtwork(R.mipmap.prism_icon_sunset_foreground, R.mipmap.prism_icon_sunset_background, R.drawable.prism_tv_banner_sunset)
+}
+
+internal fun themeBrandMarkRes(theme: AppThemePreset): Int = when (theme) {
+    AppThemePreset.ONYX -> R.mipmap.prism_icon_glossy_foreground
+    AppThemePreset.SLATE -> R.mipmap.prism_icon_slate_foreground
+    AppThemePreset.SILVER -> R.mipmap.prism_icon_platinum_foreground
+    AppThemePreset.SAPPHIRE -> R.mipmap.prism_icon_ocean_foreground
+    AppThemePreset.AURORA -> R.mipmap.prism_icon_aurora_foreground
+    AppThemePreset.AMBER -> R.mipmap.prism_icon_sunset_foreground
 }
 
 internal data class IconArtwork(val foreground: Int, val background: Int, val banner: Int)

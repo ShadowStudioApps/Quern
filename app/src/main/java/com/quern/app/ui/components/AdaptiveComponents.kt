@@ -14,6 +14,8 @@ import com.quern.app.ui.theme.qString
 import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.BitmapFactory
+import android.util.DisplayMetrics
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -42,6 +44,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -99,11 +102,14 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -136,6 +142,7 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import com.quern.app.domain.model.CardCornerPreset
 import com.quern.app.domain.model.CardShapePreset
 import com.quern.app.domain.model.CardSizePreset
@@ -608,27 +615,48 @@ fun QuernAlertDialog(
 
 internal val LocalAppIconOption = staticCompositionLocalOf { AppIconOption.AMOLED }
 
+private val xxxhdpiBrandMarkCache = ConcurrentHashMap<Int, ImageBitmap>()
+
+private fun loadXxxhdpiBrandMark(context: Context, resId: Int): ImageBitmap? {
+    xxxhdpiBrandMarkCache[resId]?.let { return it }
+    val xxxConfig = Configuration(context.resources.configuration).apply {
+        densityDpi = DisplayMetrics.DENSITY_XXXHIGH
+    }
+    val xxxRes = context.createConfigurationContext(xxxConfig).resources
+    val opts = BitmapFactory.Options().apply { inScaled = false }
+    val decoded = runCatching {
+        BitmapFactory.decodeResource(xxxRes, resId, opts)?.asImageBitmap()
+    }.getOrNull()
+    if (decoded != null) {
+        xxxhdpiBrandMarkCache[resId] = decoded
+    }
+    return decoded
+}
+
 @Composable
 fun QuernBrandMark(
     size: Dp = 28.dp,
-    tint: Color? = null,
     modifier: Modifier = Modifier
 ) {
-    val drawableRes = if (tint != null) {
-        R.drawable.prism_icon_monochrome
-    } else {
-        appIconArtwork(LocalAppIconOption.current).foreground
+    val context = LocalContext.current
+    val resId = themeBrandMarkRes(LocalQuernPalette.current.themePreset)
+    val bitmap = remember(context, resId) { loadXxxhdpiBrandMark(context, resId) }
+    val painter = remember(bitmap) {
+        bitmap?.let { BitmapPainter(it, filterQuality = FilterQuality.High) }
     }
-    Image(
-        painter = painterResource(drawableRes),
-        contentDescription = null,
-        colorFilter = tint?.let { ColorFilter.tint(it) },
-        // The launcher foreground and monochrome vector include adaptive-mask padding. Fill the existing logo slot.
-        modifier = modifier.size(size).graphicsLayer {
-            scaleX = 2.4f
-            scaleY = 2.4f
-        }
-    )
+    // Lay out at the real final size (no graphicsLayer upscale) so the 432x432 xxxhdpi asset is
+    // sampled once with FilterQuality.High while adaptive-icon padding falls cleanly outside `size`.
+    Box(
+        modifier = modifier.size(size),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painter ?: painterResource(resId),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.requiredSize(size * 2.4f)
+        )
+    }
 }
 
 @Composable
