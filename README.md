@@ -2,9 +2,17 @@
 
 A native media client for **Android TV / Google TV** and **Android phones**, built with Kotlin, Jetpack Compose and Media3 ExoPlayer. One APK runs on both, with a D-Pad-first TV interface and a touch interface for phones.
 
-[Download Quern v1.9.0](https://github.com/ShadowStudioApps/Quern/releases/download/v1.9.0/Quern-v1.9.0-release.apk) · [Release notes and screenshots](https://github.com/ShadowStudioApps/Quern/releases/tag/v1.9.0)
+[Download Quern v1.11.0](https://github.com/ShadowStudioApps/Quern/releases/download/v1.11.0/Quern-v1.11.0-release.apk) · [Release notes](https://github.com/ShadowStudioApps/Quern/releases/tag/v1.11.0)
 
-> **Quern ships empty.** It does not host, provide, bundle or recommend any content, catalog or addon. You connect your own Stremio-compatible addons, your own media servers and services you are authorised to use.
+> **Quern ships empty.** It does not host, provide, bundle or recommend any content, catalog, addon or plugin. You connect your own Stremio-compatible addons, plugin repositories, media servers and services you are authorised to use.
+
+| Home | Details |
+|---|---|
+| ![Home on Android TV](docs/screenshots/home.jpg) | ![Details page](docs/screenshots/details.jpg) |
+| **Crystal themes** | **Plugins** |
+| ![Six crystal themes](docs/screenshots/themes.jpg) | ![Plugins settings](docs/screenshots/plugins.jpg) |
+
+<sub>Screenshots from a Google TV Streamer. Artwork comes from TMDB through the user's own setup.</sub>
 
 ---
 
@@ -14,8 +22,10 @@ A native media client for **Android TV / Google TV** and **Android phones**, bui
 - Full D-Pad navigation with clear focus states. Focus returns to where you left it when you come back from the side rail.
 - Three navigation styles: left sidebar, auto-hide sidebar, or top bar.
 - Home with a hero spotlight that follows the focused title, Continue Watching, custom Home row order, and configurable card size, shape, labels and corners across Home, Search and Library.
+- **Collections:** build your own folders from TV networks, studios, genres, addon catalogs or TMDB lists and pin them as Home rows.
 - TV, wide-screen and compact phone layouts, with interface size adjustable from 75% to 100%.
-- 11 colour themes, including true-black Glossy Black for OLED, and six Glass Prism Q launcher icons with matching TV banners. Icon changes apply after leaving Quern.
+- Six crystal themes (Onyx, Slate, Silver, Sapphire, Aurora, Amber) with matching backgrounds and logo colour, an independent **AMOLED black** mode, and Q launcher icons with matching TV banners.
+- Settings in nine groups (Account, Profile, Addons & Catalogs, Appearance, Layout, Playback, Integrations, Advanced, About) with search that jumps straight to the option.
 
 ### Addons
 - Stremio addon protocol v3: catalogs, metadata, streams and subtitles.
@@ -23,6 +33,12 @@ A native media client for **Android TV / Google TV** and **Android phones**, bui
 - Per-addon health checks, ordering and per-catalog visibility on Home.
 - Home loads all eligible selected catalogs in order. Use **Refresh Addons** to update installed manifests on demand.
 - Streams appear as each addon answers, so one slow addon doesn't block the rest.
+
+### Plugins
+- Add your own plugin repositories (HTTPS manifest) by URL or from your phone. Turn repositories and plugins on or off and set their order; their sources appear in Details marked **Plugin**.
+- Plugins run in an isolated, permission-free sandbox process. They can only reach the hosts their repository declares (shown before you add it), with strict time, size and request limits.
+- Play never waits for plugins. A plugin that hangs is stopped after a few seconds and paused after repeated failures.
+- Repositories and choices sync with your Quern account; one switch turns all plugins off.
 
 ### Services and servers (all optional, nothing preconfigured)
 - **Debrid:** TorBox, Real-Debrid, AllDebrid, Premiumize. Shows cache status and lets you browse your cloud library.
@@ -39,8 +55,8 @@ A native media client for **Android TV / Google TV** and **Android phones**, bui
 
 ### Profiles, sync and backup
 - Multiple profiles with an optional PIN lock. PINs are stored hashed, with lockout after repeated wrong attempts.
-- Choose illustrated avatars, a custom avatar URL, and a background for each profile.
-- A Quern account syncs addons, supported service settings, profiles, favorites and watch progress. TV and phone settings sync separately.
+- Choose from 45 original crystal avatars or a custom avatar URL, and a background for each profile.
+- A Quern account syncs addons, plugin repositories, collections, supported service settings, profiles, favorites and watch progress. TV and phone settings sync separately.
 - Move a subset of your settings and enabled addon URLs with a portable sync code (`QUERN1:…`).
 - Import addons, library and watch progress from a Stremio account or a JSON backup.
 
@@ -53,6 +69,7 @@ A native media client for **Android TV / Google TV** and **Android phones**, bui
 
 - Debrid keys, server passwords and tokens are encrypted with AES-256-GCM through the Android Keystore and are never stored in plain text.
 - Official service endpoints are HTTPS-only. Plain HTTP is allowed only for user-entered addresses such as LAN media servers and self-hosted addons.
+- Plugins run in a separate isolated process with no access to your account, keys or files, and their network access is limited to declared public hosts.
 - Quern includes no ads or analytics. It checks GitHub for app updates and uses the Quern account service when you sign in.
 
 ---
@@ -63,7 +80,7 @@ A native media client for **Android TV / Google TV** and **Android phones**, bui
 2. **Phone:** open the APK and allow installing from your browser or file manager.
 3. **Android TV / Google TV:** use a sideloading app such as Downloader with the APK link, or install over adb: `adb install -r Quern-vX.Y.Z-release.apk`.
 
-Requires Android 7.0 (API 24) or newer. Tested on a Google TV Streamer (Android 14). Existing users can check **Settings → System** for updates and release notes.
+Requires Android 7.0 (API 24) or newer. Tested on a Google TV Streamer (Android 14). Existing users can check **Settings → About** for updates and release notes.
 
 ### Signing
 
@@ -90,14 +107,14 @@ GitHub Actions builds every push to `main` as a short-lived, debug-signed **test
 
 ## Quern account sync (optional)
 
-1. Open **Settings → Accounts & Sync → Account** and create or sign in to a Quern account.
+1. Open **Settings → Account** and create or sign in to a Quern account.
 2. On a signed-in phone, choose **Link a TV** and scan the account QR shown on the TV, or select a TV discovered on your local network. Confirm the code displayed on the TV.
 
 When you sign out, Quern offers to sync pending changes before clearing the account data from that device. Signing back in restores the synced data. See the [account sync documentation](docs/account-sync-format.md) for the data format.
 
 ## Tech stack
 
-Kotlin 2.1 · Jetpack Compose (Material 3) · Media3 1.5 · Coil · Room · OkHttp · kotlinx.serialization · CameraX · ZXing
+Kotlin 2.1 · Jetpack Compose (Material 3) · Media3 1.5 · Coil · Room · OkHttp · kotlinx.serialization · CameraX · ZXing · QuickJS (quickjs-kt)
 
 ## License
 
