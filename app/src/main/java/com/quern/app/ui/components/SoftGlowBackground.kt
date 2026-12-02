@@ -34,8 +34,10 @@ import kotlin.math.roundToInt
 
 private const val AMBIENT_WIDTH_PX = 48
 private const val AMBIENT_HEIGHT_PX = 27
-const val HERO_DECODE_WIDTH_PX = 720
-const val HERO_DECODE_HEIGHT_PX = 405
+// The TV hero is ~1700 px wide. 720 px stretched it ~2.4x and looked soft; 1280 px matches the
+// TMDB w1280 bucket, so the hero is sharp with at most a ~1.3x stretch.
+const val HERO_DECODE_WIDTH_PX = 1024
+const val HERO_DECODE_HEIGHT_PX = 576
 
 data class HomeAmbientBackdropState(
     val imageUrl: String? = null,
@@ -105,7 +107,7 @@ fun buildHeroBackdropRequest(
     placeholderKey: MemoryCache.Key? = null,
     crossfadeMs: Int = 240
 ): ImageRequest = ImageRequest.Builder(context)
-    .data(imageUrl)
+    .data(upgradeTmdbBackdropUrl(imageUrl, HERO_DECODE_WIDTH_PX))
     .size(HERO_DECODE_WIDTH_PX, HERO_DECODE_HEIGHT_PX)
     .precision(Precision.INEXACT)
     .transformations(buildHeroMeltTransformation(heroAspectRatio, isTv, isRtl))
