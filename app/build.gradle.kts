@@ -36,8 +36,8 @@ android {
         applicationId = "com.quern.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 20
-        versionName = "1.11.0"
+        versionCode = 21
+        versionName = "1.12.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         vectorDrawables {
