@@ -104,13 +104,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
+import com.quern.app.data.stability.SafeModeController
 import com.quern.app.data.sync.PendingDeviceLink
+import com.quern.app.domain.model.AppThemePreset
 import com.quern.app.domain.model.ContinueWatchingAction
 import com.quern.app.domain.model.MediaItem
+import com.quern.app.domain.model.MediaType
 import com.quern.app.player.QuernPlayerScreen
 import com.quern.app.ui.components.AmbientBlurredBackdrop
 import com.quern.app.ui.components.ContentFocusMemory
 import com.quern.app.ui.components.DeviceLinkApproveDialog
+import com.quern.app.ui.components.DiagnosticReportDialog
 import com.quern.app.ui.components.HomeAmbientBackdropState
 import com.quern.app.ui.components.LocalContentFocusMemory
 import com.quern.app.ui.components.LocalHomeAmbientBackdrop
@@ -190,11 +194,15 @@ fun QuernApp(
         else Density(density = rootDensity.density * screenScale, fontScale = rootDensity.fontScale)
     }
 
+    val isSafeMode = viewModel.isSafeMode
     val layoutClass = currentQuernLayout(settings.uiModeOverride)
+    LaunchedEffect(layoutClass) {
+        viewModel.updateLayoutClass(layoutClass)
+    }
     CompositionLocalProvider(LocalDensity provides scaledRootDensity, LocalQuernLayout provides layoutClass, LocalShowRatingBadges provides settings.showRatingBadges, LocalAppIconOption provides settings.appIcon) {
         QuernTheme(
-            themePreset = settings.theme,
-            amoledPureBlack = settings.amoledPureBlack,
+            themePreset = if (isSafeMode) AppThemePreset.ONYX else settings.theme,
+            amoledPureBlack = if (isSafeMode) false else settings.amoledPureBlack,
             language = settings.language,
             fontScaleMultiplier = settings.fontScale.multiplier,
             fontFamilyChoice = settings.fontChoice.fontFamily
@@ -206,7 +214,7 @@ fun QuernApp(
         val activePlayback by viewModel.activePlayback.collectAsState()
         val toastMessage by viewModel.toastMessage.collectAsState()
 
-        var currentTab by remember { mutableStateOf(QuernTab.HOME) }
+        var currentTab by rememberSaveable { mutableStateOf(QuernTab.HOME) }
         val screenMemory = rememberSaveable(saver = Saver(
             save = { it.settingsSelectedGroup.name },
             restore = { key -> ScreenMemory().apply { settingsSelectedGroup = SettingsGroup.fromStoredKey(key) } }
@@ -215,7 +223,10 @@ fun QuernApp(
         var settingsInitialGroup by remember { mutableStateOf(SettingsGroup.ADDONS) }
         var settingsInitialSubPage by remember { mutableStateOf(SettingsSubPage.NONE) }
         var settingsNavNonce by remember { mutableIntStateOf(0) }
-        var showingDetail by remember { mutableStateOf(false) }
+        var showingDetail by rememberSaveable { mutableStateOf(false) }
+        var openDetailId by rememberSaveable { mutableStateOf<String?>(null) }
+        var openDetailType by rememberSaveable { mutableStateOf<String?>(null) }
+        var showDiagnosticReportDialog by remember { mutableStateOf(false) }
         var openFolder by remember(settings.activeProfileId) { mutableStateOf<CollectionFolder?>(null) }
         var folderTitles by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
         var folderLoading by remember { mutableStateOf(false) }
@@ -245,6 +256,50 @@ fun QuernApp(
         var profilePickerShownThisLaunch by rememberSaveable { mutableStateOf(profilePickerOpen) }
         val profilesAppliedCount by viewModel.profilesAppliedCount.collectAsState()
 
+        // Crash recovery & SavedState restoration (reopen same tab; reopen Details only if crash wasn't inside Details).
+        LaunchedEffect(Unit) {
+            val recovery = viewModel.consumeCrashRecoverySnapshot()
+            if (recovery != null) {
+                currentTab = QuernTab.entries.firstOrNull { it.name == recovery.tabName } ?: QuernTab.HOME
+                if (recovery.shouldReopenDetails) {
+                    val type = MediaType.entries.firstOrNull { it.name == recovery.detailType } ?: MediaType.MOVIE
+                    val id = recovery.detailId!!
+                    openDetailId = id
+                    openDetailType = type.name
+                    viewModel.openDetail(MediaItem(id = id, title = "", type = type))
+                    showingDetail = true
+                } else {
+                    showingDetail = false
+                    openDetailId = null
+                    openDetailType = null
+                }
+            } else if (showingDetail && !openDetailId.isNullOrBlank() && viewModel.detailState.value.detail == null) {
+                val type = MediaType.entries.firstOrNull { it.name == openDetailType } ?: MediaType.MOVIE
+                viewModel.openDetail(MediaItem(id = openDetailId!!, title = "", type = type))
+            }
+        }
+
+        LaunchedEffect(currentTab) {
+            viewModel.onCurrentTabChanged(currentTab)
+        }
+        LaunchedEffect(showingDetail, openDetailId, openDetailType, activePlayback) {
+            if (showingDetail && !openDetailId.isNullOrBlank()) {
+                val type = MediaType.entries.firstOrNull { it.name == openDetailType } ?: MediaType.MOVIE
+                viewModel.onOpenDetailChanged(openDetailId, type, inDetailsScreen = activePlayback == null)
+            } else {
+                viewModel.onOpenDetailChanged(null, null, inDetailsScreen = false)
+            }
+        }
+
+        val isHomeVisibleNow = !profilePickerOpen && activePlayback == null &&
+            !showingDetail && currentTab == QuernTab.HOME && openFolder == null
+        LaunchedEffect(isHomeVisibleNow) {
+            if (isHomeVisibleNow) {
+                delay(SafeModeController.HOME_STABLE_MS)
+                viewModel.markHomeStableFor10s()
+            }
+        }
+
         LaunchedEffect(activePlayback) {
             if (activePlayback != null) {
                 wasPlaying = true
@@ -268,6 +323,8 @@ fun QuernApp(
         BackHandler(enabled = showingDetail) {
             viewModel.closeDetail()
             showingDetail = false
+            openDetailId = null
+            openDetailType = null
             if (currentTab == QuernTab.HOME && openFolder != null) folderMemory.requestSearchRestore()
             else screenMemory.requestRestoreForTab(currentTab)
         }
@@ -439,13 +496,15 @@ fun QuernApp(
                 activeProfileId = settings.activeProfileId,
                 isAr = settings.effectiveLanguage == AppLanguage.ARABIC,
                 onProfileChosen = { id ->
+                    // Keeping the same profile keeps the current tab and Details, so crash
+                    // recovery (restored while the launch picker is open) is not undone here.
                     if (id != settings.activeProfileId) {
                         screenMemory.resetOnProfileSwitch()
                         viewModel.updateSettings { it.copy(activeProfileId = id) }
+                        currentTab = QuernTab.HOME
+                        if (showingDetail) viewModel.closeDetail()
+                        showingDetail = false
                     }
-                    currentTab = QuernTab.HOME
-                    if (showingDetail) viewModel.closeDetail()
-                    showingDetail = false
                     profilePickerOpen = false
                 },
                 onDismiss = { profilePickerOpen = false },
@@ -472,12 +531,17 @@ fun QuernApp(
                 onResolveStream = { stream -> viewModel.resolveStreamForPlayer(stream) },
                 onActiveStreamChanged = { stream -> viewModel.onPlayerActiveStreamChanged(stream) },
                 onRecordSourceResult = { stream, ok -> viewModel.recordPlaybackSourceResult(stream, ok) },
+                onFirstFrameRendered = { viewModel.onPlayerFirstFrameRendered(playback.sessionId) },
+                onSourceSwitched = { isAuto -> viewModel.onPlayerSourceSwitched(isAuto) },
+                onPlaybackFailure = { code -> viewModel.onPlayerFailure(code) },
                 onBack = { viewModel.closePlayer() }
             )
             return@QuernTheme
         }
 
         val openItemDetail: (MediaItem) -> Unit = { item ->
+            openDetailId = item.id
+            openDetailType = item.type.name
             viewModel.openDetail(item)
             showingDetail = true
         }
@@ -545,6 +609,8 @@ fun QuernApp(
                         onBack = {
                             viewModel.closeDetail()
                             showingDetail = false
+                            openDetailId = null
+                            openDetailType = null
                             if (currentTab == QuernTab.HOME && openFolder != null) folderMemory.requestSearchRestore()
                             else screenMemory.requestRestoreForTab(currentTab)
                         },
@@ -700,7 +766,10 @@ fun QuernApp(
                                         currentTab = QuernTab.SETTINGS
                                     },
                                     onDismissUpdate = { viewModel.dismissUpdateBanner() },
-                                    hasCustomProfileBackground = settings.activeProfile.hasCustomBackground(),
+                                    isSafeMode = isSafeMode,
+                                    onRestartNormally = { viewModel.restartNormally(context) },
+                                    onOpenDiagnosticReport = { showDiagnosticReportDialog = true },
+                                    hasCustomProfileBackground = !isSafeMode && settings.activeProfile.hasCustomBackground(),
                                     screenMemory = screenMemory
                                 )
                             } else {
@@ -894,6 +963,10 @@ fun QuernApp(
                                     onClearCurrentVersionNotes = { viewModel.clearCurrentVersionNotesState() },
                                     onDebugSimulatePostUpdate = if (com.quern.app.BuildConfig.DEBUG) {
                                         { viewModel.debugSimulatePostUpdate() }
+                                    } else null,
+                                    onOpenDiagnosticReport = { showDiagnosticReportDialog = true },
+                                    onDebugSimulateCrash = if (com.quern.app.BuildConfig.DEBUG) {
+                                        { viewModel.debugSimulateCrash() }
                                     } else null
                                 )
                             }
@@ -904,18 +977,44 @@ fun QuernApp(
         }
 
         // Profile-specific light-painting or custom HTTPS background behind every page; pages are transparent on top.
-        ProfileBackgroundLayer(
-            profile = settings.activeProfile,
-            palette = palette
-        )
+        // In Safe Mode, render the plain default theme background with no profile background.
+        if (isSafeMode) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(palette.background)
+            )
+        } else {
+            ProfileBackgroundLayer(
+                profile = settings.activeProfile,
+                palette = palette
+            )
+        }
 
         // Full-screen Home ambient backdrop above ProfileBackgroundLayer and below both the
         // transparent sidebar veil and page content so no vertical seam appears at the rail edge.
         val homeAmbientBackdrop = remember { MutableStateFlow(HomeAmbientBackdropState()) }
         RootHomeAmbientBackdrop(
-            visible = !showingDetail && currentTab == QuernTab.HOME && openFolder == null,
+            visible = !isSafeMode && !showingDetail && currentTab == QuernTab.HOME && openFolder == null,
             stateFlow = homeAmbientBackdrop
         )
+
+        if (showDiagnosticReportDialog) {
+            val companionSession by viewModel.companionSession.collectAsState()
+            val reportText = remember(showDiagnosticReportDialog) {
+                viewModel.buildDiagnosticReport(layoutClass)
+            }
+            DiagnosticReportDialog(
+                reportText = reportText,
+                isTv = isTv,
+                diagnosticsCompanionUrl = viewModel.diagnosticsCompanionUrl,
+                companionSession = companionSession,
+                onRefreshCompanionSession = viewModel::refreshCompanionSession,
+                onBindCompanionServer = viewModel::acquireCompanionServer,
+                onUnbindCompanionServer = viewModel::releaseCompanionServer,
+                onDismiss = { showDiagnosticReportDialog = false }
+            )
+        }
 
         CompositionLocalProvider(LocalHomeAmbientBackdrop provides homeAmbientBackdrop) {
         if (layoutClass != QuernLayoutClass.COMPACT) {

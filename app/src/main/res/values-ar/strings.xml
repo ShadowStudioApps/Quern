@@ -671,4 +671,17 @@
     <string name="plugins_repo_removed">تم حذف مستودع الإضافات</string>
     <string name="plugins_review_repository">مراجعة المستودع</string>
     <string name="plugins_repo_identity_changed">تغيّرت هوية المستودع.</string>
+
+    <!-- Stability: Safe Mode & Diagnostic report -->
+    <string name="safe_mode_banner_message">أعاد Quern التشغيل في الوضع الآمن بعد حدوث مشكلة</string>
+    <string name="safe_mode_restart_normally">إعادة التشغيل بشكل طبيعي</string>
+    <string name="safe_mode_send_report">إرسال تقرير</string>
+    <string name="diagnostic_report_btn">تقرير التشخيص</string>
+    <string name="diagnostic_report_title">تقرير التشخيص</string>
+    <string name="diagnostic_report_privacy_note">محلي فقط. يتم حذف الروابط وعناوين IP والبريد الإلكتروني والرموز والمفاتيح ومسارات الملفات تلقائياً.</string>
+    <string name="diagnostic_report_share">مشاركة التقرير</string>
+    <string name="diagnostic_report_share_chooser">مشاركة تقرير التشخيص</string>
+    <string name="diagnostic_report_download_phone">تنزيل عبر الهاتف</string>
+    <string name="diagnostic_report_view_text">عرض التقرير</string>
+    <string name="diagnostic_report_companion_title">تنزيل تقرير التشخيص</string>
 </resources>

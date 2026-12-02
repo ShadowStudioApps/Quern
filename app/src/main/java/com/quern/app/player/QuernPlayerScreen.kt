@@ -258,6 +258,9 @@ fun QuernPlayerScreen(
     onResolveStream: suspend (StreamSource) -> StreamSource? = { it.takeIf { s -> s.isDirectlyPlayable } },
     onActiveStreamChanged: (StreamSource) -> Unit = {},
     onRecordSourceResult: (StreamSource, Boolean) -> Unit = { _, _ -> },
+    onFirstFrameRendered: () -> Unit = {},
+    onSourceSwitched: (isAutoFailover: Boolean) -> Unit = {},
+    onPlaybackFailure: (errorCodeName: String) -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -621,6 +624,7 @@ fun QuernPlayerScreen(
         exoPlayer.playWhenReady = true
         exoPlayer.prepare()
         onActiveStreamChanged(next)
+        onSourceSwitched(isAutoFailover)
         if (isAutoFailover) {
             engineNotice = switchedSourceText
         }
@@ -753,6 +757,7 @@ fun QuernPlayerScreen(
                 hasRenderedFirstFrame = true
                 isBuffering = false
                 firstFrameAtMs = SystemClock.elapsedRealtime()
+                onFirstFrameRendered()
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -819,6 +824,7 @@ fun QuernPlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                onPlaybackFailure(error.errorCodeName)
                 if (hasRenderedFirstFrame && exoPlayer.currentPosition > 0L) {
                     targetResumePosMs = exoPlayer.currentPosition
                     currentPosMs = targetResumePosMs

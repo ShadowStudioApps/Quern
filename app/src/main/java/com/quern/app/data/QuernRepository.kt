@@ -319,6 +319,7 @@ class QuernRepository(
     suspend fun loadHomeCatalogsProgressive(
         hiddenCatalogKeys: Set<String> = emptySet(),
         homeRowOrder: List<String> = emptyList(),
+        skipBackgroundBatches: Boolean = false,
         onRowsUpdated: (rows: List<CatalogRow>, isComplete: Boolean) -> Unit
     ) {
         val started = SystemClock.elapsedRealtime()
@@ -339,8 +340,12 @@ class QuernRepository(
         ) { it.key }
 
         val firstTasks = orderedTasks.take(AddonRepository.INITIAL_HOME_BATCH_SIZE)
-        val remainingChunks = orderedTasks.drop(AddonRepository.INITIAL_HOME_BATCH_SIZE)
-            .chunked(AddonRepository.BACKGROUND_HOME_BATCH_SIZE)
+        val remainingChunks = if (skipBackgroundBatches) {
+            emptyList()
+        } else {
+            orderedTasks.drop(AddonRepository.INITIAL_HOME_BATCH_SIZE)
+                .chunked(AddonRepository.BACKGROUND_HOME_BATCH_SIZE)
+        }
 
         coroutineScope {
             val allRows = fetchHomeRowBatch(firstTasks).toMutableList()

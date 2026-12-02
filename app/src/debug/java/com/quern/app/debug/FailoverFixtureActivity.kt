@@ -30,7 +30,9 @@ class FailoverFixtureActivity : ComponentActivity() {
             QuernViewModel.Factory(
                 container.repository, container.settingsStore, container.cloudSyncManager,
                 container.quernAccount, container.syncEngine, container.updateManager,
-                container.pluginRepositoryManager, container.pluginStreamRunner, applicationContext
+                container.pluginRepositoryManager, container.pluginStreamRunner,
+                container.crashStore, container.safeModeController, container.metricsTracker,
+                applicationContext
             )
         )[QuernViewModel::class.java]
         val title = MediaItem(id = "debug-failover", title = "Failover fixture", type = MediaType.MOVIE)

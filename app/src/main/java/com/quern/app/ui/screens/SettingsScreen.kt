@@ -379,7 +379,9 @@ fun SettingsScreen(
     onOpenUnknownSourcesSettings: () -> Boolean = { false },
     onLoadCurrentVersionNotes: () -> Unit = {},
     onClearCurrentVersionNotes: () -> Unit = {},
-    onDebugSimulatePostUpdate: (() -> Unit)? = null
+    onDebugSimulatePostUpdate: (() -> Unit)? = null,
+    onOpenDiagnosticReport: () -> Unit = {},
+    onDebugSimulateCrash: (() -> Unit)? = null
 ) {
     val palette = LocalQuernPalette.current
 
@@ -587,6 +589,7 @@ fun SettingsScreen(
         entry(qString(R.string.system_diagnostics_title), "diagnostics device تشخيص", SettingsGroup.ADVANCED, 3)
         if (BuildConfig.DEBUG) entry(qString(R.string.system_debug_title), "debug developer مطور تصحيح", SettingsGroup.ADVANCED, 4)
         entry(qString(R.string.system_about_title), "version licenses حول الإصدار التراخيص", SettingsGroup.ABOUT, 1)
+        entry(qString(R.string.diagnostic_report_btn), "diagnostic report crash log metrics export تقرير التشخيص أعطال", SettingsGroup.ABOUT, 1)
         entry(qString(R.string.update_section_title), "check updates release channel beta stable whats new changelog تحديثات قناة تجريبي ما الجديد", SettingsGroup.ABOUT, 2)
     }
 
@@ -793,6 +796,8 @@ fun SettingsScreen(
                     onLoadCurrentVersionNotes = onLoadCurrentVersionNotes,
                     onClearCurrentVersionNotes = onClearCurrentVersionNotes,
                     onDebugSimulatePostUpdate = onDebugSimulatePostUpdate,
+                    onOpenDiagnosticReport = onOpenDiagnosticReport,
+                    onDebugSimulateCrash = onDebugSimulateCrash,
                     onShowToast = onShowToast,
                     onUpdateSettings = onUpdateSettings,
                     onApplyPreset = onApplyPreset,
@@ -2174,6 +2179,8 @@ private fun SystemSectionPane(
     onLoadCurrentVersionNotes: () -> Unit,
     onClearCurrentVersionNotes: () -> Unit,
     onDebugSimulatePostUpdate: (() -> Unit)?,
+    onOpenDiagnosticReport: () -> Unit,
+    onDebugSimulateCrash: (() -> Unit)?,
     onShowToast: (String) -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onApplyPreset: (QuernDevicePreset, String) -> Unit,
@@ -2256,12 +2263,22 @@ private fun SystemSectionPane(
                         }
                     }
                     Spacer(Modifier.height(12.dp))
-                    SelectablePillOption(
-                        label = qString(R.string.system_licenses_btn),
-                        selected = false,
-                        modifier = Modifier.settingsPaneEntry().focusRequester(licensesBtnFocus),
-                        onClick = { showLicensesDialog = true }
-                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SelectablePillOption(
+                            label = qString(R.string.system_licenses_btn),
+                            selected = false,
+                            modifier = Modifier.settingsPaneEntry().focusRequester(licensesBtnFocus),
+                            onClick = { showLicensesDialog = true }
+                        )
+                        SelectablePillOption(
+                            label = qString(R.string.diagnostic_report_btn),
+                            selected = false,
+                            onClick = onOpenDiagnosticReport
+                        )
+                    }
                 }
             }
 
@@ -2796,6 +2813,13 @@ private fun SystemSectionPane(
                                         onDebugSimulatePostUpdate()
                                         onShowToast("Simulated update to v${BuildConfig.VERSION_NAME} — go back to Home")
                                     }
+                                )
+                            }
+                            if (onDebugSimulateCrash != null) {
+                                SelectablePillOption(
+                                    label = "Simulate crash",
+                                    selected = false,
+                                    onClick = onDebugSimulateCrash
                                 )
                             }
                         }

@@ -38,6 +38,9 @@ class MainActivity : ComponentActivity() {
                 container.updateManager,
                 container.pluginRepositoryManager,
                 container.pluginStreamRunner,
+                container.crashStore,
+                container.safeModeController,
+                container.metricsTracker,
                 applicationContext
             )
         )[QuernViewModel::class.java]

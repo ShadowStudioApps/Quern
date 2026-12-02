@@ -2,13 +2,19 @@ package com.quern.app
 
 import android.app.Application
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.quern.app.data.local.AppIconManager
+import com.quern.app.data.stability.CrashStore
+import com.quern.app.data.stability.LocalMetricsTracker
+import com.quern.app.data.stability.SafeModeController
+import com.quern.app.data.stability.SharedPrefsStabilityStore
 import com.quern.app.di.AppContainer
+import com.quern.app.domain.model.DebridServiceType
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,12 +25,38 @@ import kotlinx.coroutines.runBlocking
 class QuernApplication : Application(), ImageLoaderFactory {
     lateinit var container: AppContainer
         private set
+    lateinit var crashStore: CrashStore
+        private set
+    lateinit var safeModeController: SafeModeController
+        private set
+    lateinit var metricsTracker: LocalMetricsTracker
+        private set
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
         if (isPluginSandboxProcess()) return
-        container = AppContainer(this)
+
+        val stabilityDir = File(filesDir, "stability")
+        crashStore = CrashStore(File(stabilityDir, CrashStore.FILE_NAME))
+        safeModeController = SafeModeController(
+            store = SharedPrefsStabilityStore.open(this),
+            elapsedClockMs = { SystemClock.elapsedRealtime() }
+        )
+        metricsTracker = LocalMetricsTracker(
+            file = File(stabilityDir, LocalMetricsTracker.FILE_NAME),
+            elapsedClockMs = { SystemClock.elapsedRealtime() }
+        ).apply {
+            markAppLaunch(safeModeController.launchElapsedMs)
+        }
+        installCrashHandler()
+
+        container = AppContainer(
+            context = this,
+            crashStore = crashStore,
+            safeModeController = safeModeController,
+            metricsTracker = metricsTracker
+        )
         if (container.syncEngine.hasPendingAccountReset()) {
             runCatching {
                 runBlocking { container.syncEngine.finishPendingAccountReset() }
@@ -34,6 +66,40 @@ class QuernApplication : Application(), ImageLoaderFactory {
         }
         applySavedLauncherIcon()
         container.syncEngine.start()
+    }
+
+    private fun installCrashHandler() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                safeModeController.onUncaughtCrash()
+                val knownSecrets = collectKnownSecretsSafe()
+                crashStore.recordCrash(
+                    thread = thread,
+                    throwable = throwable,
+                    appVersionName = BuildConfig.VERSION_NAME,
+                    appVersionCode = BuildConfig.VERSION_CODE,
+                    inDetails = safeModeController.isInDetails(),
+                    knownSecrets = knownSecrets
+                )
+            } catch (_: Throwable) {
+                // Never block chaining to the previous handler.
+            } finally {
+                previous?.uncaughtException(thread, throwable)
+            }
+        }
+    }
+
+    private fun collectKnownSecretsSafe(): List<String> {
+        if (!::container.isInitialized) return emptyList()
+        return runCatching {
+            buildList {
+                DebridServiceType.entries.forEach { type ->
+                    container.debridManager.getApiKey(type)?.takeIf { it.length >= 4 }?.let(::add)
+                }
+                container.quernAccount.state.value.email?.takeIf { it.length >= 4 }?.let(::add)
+            }
+        }.getOrDefault(emptyList())
     }
 
     internal fun applySavedLauncherIcon() {

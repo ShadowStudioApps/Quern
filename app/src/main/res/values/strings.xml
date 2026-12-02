@@ -671,4 +671,17 @@
     <string name="plugins_repo_removed">Plugin repository removed</string>
     <string name="plugins_review_repository">Review repository</string>
     <string name="plugins_repo_identity_changed">The repository identity has changed.</string>
+
+    <!-- Stability: Safe Mode & Diagnostic report -->
+    <string name="safe_mode_banner_message">Quern restarted in Safe Mode after a problem</string>
+    <string name="safe_mode_restart_normally">Restart normally</string>
+    <string name="safe_mode_send_report">Send report</string>
+    <string name="diagnostic_report_btn">Diagnostic report</string>
+    <string name="diagnostic_report_title">Diagnostic report</string>
+    <string name="diagnostic_report_privacy_note">Local only. URLs, IPs, emails, tokens, keys, and file paths are stripped automatically.</string>
+    <string name="diagnostic_report_share">Share report</string>
+    <string name="diagnostic_report_share_chooser">Share diagnostic report</string>
+    <string name="diagnostic_report_download_phone">Download via phone</string>
+    <string name="diagnostic_report_view_text">View report</string>
+    <string name="diagnostic_report_companion_title">Download diagnostic report</string>
 </resources>

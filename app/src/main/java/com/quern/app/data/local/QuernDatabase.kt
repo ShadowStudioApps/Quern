@@ -267,6 +267,8 @@ abstract class QuernDatabase : RoomDatabase() {
     abstract fun pluginDao(): PluginDao
 
     companion object {
+        const val SCHEMA_VERSION = 7
+
         /**
          * @param legacyProfileId profile that receives history/favorites saved before profiles were
          * separated (the profile active at upgrade time).

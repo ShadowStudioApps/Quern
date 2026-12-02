@@ -1,5 +1,20 @@
 package com.quern.app.ui
 
+import android.content.Intent
+import android.os.Build
+import android.os.Process
+import com.quern.app.BuildConfig
+import com.quern.app.MainActivity
+import com.quern.app.data.local.QuernDatabase
+import com.quern.app.data.stability.CrashRecoverySnapshot
+import com.quern.app.data.stability.CrashStore
+import com.quern.app.data.stability.DiagnosticReportBuilder
+import com.quern.app.data.stability.DiagnosticReportInput
+import com.quern.app.data.stability.LocalMetricsTracker
+import com.quern.app.data.stability.SafeModeController
+import com.quern.app.ui.components.QuernLayoutClass
+import com.quern.app.ui.components.isTvHardware
+import kotlin.system.exitProcess
 import java.util.Locale
 import android.content.res.Configuration
 import com.quern.app.R
@@ -101,8 +116,111 @@ class QuernViewModel(
     val updateManager: AppUpdateManager,
     val pluginRepositoryManager: PluginRepositoryManager,
     val pluginStreamRunner: PluginStreamRunner,
+    val crashStore: CrashStore,
+    val safeModeController: SafeModeController,
+    val metricsTracker: LocalMetricsTracker,
     private val appContext: android.content.Context? = null
 ) : ViewModel() {
+
+    val isSafeMode: Boolean get() = safeModeController.isSafeMode
+
+    fun consumeCrashRecoverySnapshot(): CrashRecoverySnapshot? =
+        safeModeController.consumeRecoverySnapshot()
+
+    fun onCurrentTabChanged(tab: QuernTab) {
+        safeModeController.updateCurrentTab(tab.name)
+    }
+
+    fun onOpenDetailChanged(id: String?, type: MediaType?, inDetailsScreen: Boolean = id != null) {
+        safeModeController.updateOpenDetail(id, type?.name, inDetailsScreen)
+    }
+
+    fun markHomeStableFor10s() {
+        safeModeController.markHomeStable()
+    }
+
+    fun restartNormally(activityContext: android.content.Context) {
+        safeModeController.prepareNormalRestart()
+        val intent = Intent(activityContext, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        }
+        activityContext.startActivity(intent)
+        Process.killProcess(Process.myPid())
+        exitProcess(0)
+    }
+
+    fun onPlayerFirstFrameRendered(sessionId: Long) {
+        metricsTracker.recordFirstFrameRendered(sessionId)
+    }
+
+    fun onPlayerSourceSwitched(isAutoFailover: Boolean) {
+        metricsTracker.recordSourceSwitch(isAutoFailover)
+    }
+
+    fun onPlayerFailure(errorCodeName: String) {
+        metricsTracker.recordPlaybackFailure(errorCodeName)
+    }
+
+    fun debugSimulateCrash() {
+        if (BuildConfig.DEBUG) {
+            throw RuntimeException("Simulated crash for Safe Mode verification")
+        }
+    }
+
+    @Volatile
+    private var lastObservedLayoutClass: QuernLayoutClass = QuernLayoutClass.COMPACT
+
+    fun updateLayoutClass(layoutClass: QuernLayoutClass) {
+        lastObservedLayoutClass = layoutClass
+    }
+
+    fun buildDiagnosticReport(layoutClass: QuernLayoutClass = lastObservedLayoutClass): String {
+        val settings = appSettings.value
+        val acc = accountState.value
+        val sync = syncStatus.value
+        val syncLabel = when {
+            !acc.isSignedIn -> "signed_out"
+            sync.running -> "syncing"
+            sync.keyMismatch -> "key_mismatch"
+            sync.lastError != null -> "error (${sync.lastError.name})"
+            sync.lastSyncAt > 0L -> "synced"
+            else -> "idle"
+        }
+        val knownSecrets = buildList {
+            DebridServiceType.entries.forEach { type ->
+                repository.debridManager.getApiKey(type)?.takeIf { it.length >= 4 }?.let(::add)
+            }
+            acc.email?.takeIf { it.length >= 4 }?.let(::add)
+        }
+        val isTvHw = appContext?.let { isTvHardware(it) } ?: false
+        return DiagnosticReportBuilder.build(
+            DiagnosticReportInput(
+                appVersionName = BuildConfig.VERSION_NAME,
+                appVersionCode = BuildConfig.VERSION_CODE,
+                deviceManufacturer = Build.MANUFACTURER.orEmpty(),
+                deviceModel = Build.MODEL.orEmpty(),
+                androidVersion = Build.VERSION.RELEASE.orEmpty(),
+                androidSdkInt = Build.VERSION.SDK_INT,
+                layoutClass = layoutClass.name,
+                isTvHardware = isTvHw,
+                themeName = if (isSafeMode) "SAFE_MODE_DEFAULT (saved: ${settings.theme.name})" else settings.theme.name,
+                amoledPureBlack = if (isSafeMode) false else settings.amoledPureBlack,
+                interfaceSizePercent = settings.screenScalePercent,
+                safeModeActive = isSafeMode,
+                addonsCount = addons.value.size,
+                pluginsCount = installedPlugins.value.size,
+                serversCount = mediaServers.value.size,
+                profilesCount = settings.profiles.size,
+                syncSignedIn = acc.isSignedIn,
+                syncStateLabel = syncLabel,
+                lastSyncedAtMs = sync.lastSyncAt.takeIf { it > 0L },
+                roomVersion = QuernDatabase.SCHEMA_VERSION,
+                crashes = crashStore.readCrashes(),
+                metrics = metricsTracker.snapshot(),
+                knownSecrets = knownSecrets
+            )
+        )
+    }
 
     // ---- App updates (official GitHub Releases) ----
     val updateState: StateFlow<UpdateUiState> = updateManager.state
@@ -257,7 +375,8 @@ class QuernViewModel(
         cloudSyncManager = cloudSyncManager,
         quernAccount = quernAccount,
         pluginRepositoryManager = pluginRepositoryManager,
-        appContext = appContext
+        appContext = appContext,
+        diagnosticReportProvider = { buildDiagnosticReport() }
     ) {
         if (quernAccount.state.value.isSignedIn && deviceLinkState.value.isSignedIn) {
             _accountMessage.value = AccountUiMessage.SignedIn
@@ -274,6 +393,9 @@ class QuernViewModel(
 
     val addonsCompanionUrl: String
         get() = companionServer.getLocalUrl("addons")
+
+    val diagnosticsCompanionUrl: String
+        get() = companionServer.getLocalUrl("diagnostics")
 
     val companionSession: StateFlow<CompanionSessionState> = companionServer.sessionState
     val deviceLinkState: StateFlow<DeviceLinkSessionState> = companionServer.deviceLinkState
@@ -553,9 +675,19 @@ class QuernViewModel(
             }
         }
         viewModelScope.launch {
-            if (!syncEngine.hasPendingAccountReset()) {
+            if (!syncEngine.hasPendingAccountReset() && !isSafeMode) {
                 refreshInstalledAddonsInternal(manual = false, formatToast = null, emptyToast = null)
             }
+        }
+        viewModelScope.launch {
+            _activePlayback
+                .map { it?.sessionId }
+                .distinctUntilChanged()
+                .collect { sessionId ->
+                    if (sessionId != null) {
+                        metricsTracker.recordPlaybackStart(sessionId)
+                    }
+                }
         }
     }
 
@@ -689,9 +821,13 @@ class QuernViewModel(
             try {
                 repository.loadHomeCatalogsProgressive(
                     hiddenCatalogKeys = appSettings.value.hiddenCatalogKeys,
-                    homeRowOrder = appSettings.value.homeRowOrder
+                    homeRowOrder = appSettings.value.homeRowOrder,
+                    skipBackgroundBatches = isSafeMode
                 ) { rows, isComplete ->
                     _homeRows.value = rows
+                    if (rows.isNotEmpty()) {
+                        metricsTracker.recordHomeFirstRowLoaded()
+                    }
                     if (rows.isNotEmpty() || isComplete) {
                         _isLoadingHome.value = false
                     }
@@ -931,14 +1067,15 @@ class QuernViewModel(
         }
 
         // Launch plugins on their own independent Job so Play/Resume and addon isLoadingStreams
-        // never wait on a hanging plugin.
-        if (settingsStore.settings.value.pluginsEnabled) {
+        // never wait on a hanging plugin. Safe Mode disables plugins for this session without
+        // changing the saved pluginsEnabled preference.
+        if (settingsStore.settings.value.pluginsEnabled && !isSafeMode) {
             pluginStreamsJob = viewModelScope.launch {
                 runSuspendCatching {
                     pluginStreamRunner.fetchStreamsProgressive(
                         detail = detail,
                         episode = episode,
-                        pluginsEnabled = settingsStore.settings.value.pluginsEnabled,
+                        pluginsEnabled = settingsStore.settings.value.pluginsEnabled && !isSafeMode,
                         onStreamsUpdated = { latestPluginStreams ->
                             mergeMutex.withLock { pluginStreams = latestPluginStreams }
                             publishMerged()
@@ -1704,6 +1841,9 @@ class QuernViewModel(
         private val updateManager: AppUpdateManager,
         private val pluginRepositoryManager: PluginRepositoryManager,
         private val pluginStreamRunner: PluginStreamRunner,
+        private val crashStore: CrashStore,
+        private val safeModeController: SafeModeController,
+        private val metricsTracker: LocalMetricsTracker,
         private val appContext: android.content.Context? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
@@ -1717,6 +1857,9 @@ class QuernViewModel(
                 updateManager,
                 pluginRepositoryManager,
                 pluginStreamRunner,
+                crashStore,
+                safeModeController,
+                metricsTracker,
                 appContext
             ) as T
     }

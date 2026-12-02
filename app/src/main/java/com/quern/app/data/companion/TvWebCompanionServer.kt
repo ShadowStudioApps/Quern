@@ -116,6 +116,7 @@ class TvWebCompanionServer(
     private val quernAccount: QuernAccount,
     private val pluginRepositoryManager: PluginRepositoryManager? = null,
     appContext: android.content.Context? = null,
+    private val diagnosticReportProvider: (() -> String)? = null,
     private val onDataChanged: () -> Unit
 ) {
     private val nsdAdvertiser: TvLinkNsdAdvertiser? = appContext?.let { TvLinkNsdAdvertiser(it) }
@@ -732,6 +733,19 @@ class TvWebCompanionServer(
             val currentSession = _sessionState.value
             val activeCode = currentSession.shortCode
             val remainingCookieSec = currentSession.remainingSeconds().coerceIn(1L, sessionTtlMs / 1000L)
+            val sessionCookie = "quern_pair=$activeCode; HttpOnly; SameSite=Strict; Path=/; Max-Age=$remainingCookieSec"
+
+            if (method.equals("GET", ignoreCase = true) && path == "/diagnostics.txt") {
+                val report = diagnosticReportProvider?.invoke().orEmpty()
+                writeTextDownloadResponse(
+                    socket = s,
+                    filename = "quern-diagnostic-report.txt",
+                    textBody = report,
+                    setCookie = sessionCookie
+                )
+                return
+            }
+
             var message = ""
             var activeTab = "overview"
             if (method.equals("POST", ignoreCase = true) && path != "/pair") {
@@ -741,7 +755,6 @@ class TvWebCompanionServer(
             }
 
             val html = buildDashboardHtml(message, activeTab, activeCode)
-            val sessionCookie = "quern_pair=$activeCode; HttpOnly; SameSite=Strict; Path=/; Max-Age=$remainingCookieSec"
             writeHttpResponse(s, "200 OK", html, setCookie = sessionCookie)
         }
     }
@@ -756,6 +769,31 @@ class TvWebCompanionServer(
         val response = buildString {
             append("HTTP/1.1 $status\r\n")
             append("Content-Type: text/html; charset=utf-8\r\n")
+            append("Cache-Control: no-store\r\n")
+            if (!setCookie.isNullOrBlank()) {
+                append("Set-Cookie: $setCookie\r\n")
+            }
+            append("Content-Length: ${bodyBytes.size}\r\n")
+            append("Connection: close\r\n\r\n")
+        }
+        socket.getOutputStream().apply {
+            write(response.toByteArray(Charsets.UTF_8))
+            write(bodyBytes)
+            flush()
+        }
+    }
+
+    private fun writeTextDownloadResponse(
+        socket: Socket,
+        filename: String,
+        textBody: String,
+        setCookie: String? = null
+    ) {
+        val bodyBytes = textBody.toByteArray(Charsets.UTF_8)
+        val response = buildString {
+            append("HTTP/1.1 200 OK\r\n")
+            append("Content-Type: text/plain; charset=utf-8\r\n")
+            append("Content-Disposition: attachment; filename=\"$filename\"\r\n")
             append("Cache-Control: no-store\r\n")
             if (!setCookie.isNullOrBlank()) {
                 append("Set-Cookie: $setCookie\r\n")
@@ -1640,6 +1678,7 @@ class TvWebCompanionServer(
               <div class="nav-label">System</div>
               <button class="nav-item" data-tab="settings" onclick="openTab('settings')"><span>TV Settings</span></button>
               <button class="nav-item" data-tab="account" onclick="openTab('account')"><span>Account &amp; Sync</span></button>
+              <button class="nav-item" data-tab="diagnostics" onclick="openTab('diagnostics')"><span>Diagnostics</span></button>
             </div>
           </aside>
 
@@ -1955,6 +1994,19 @@ class TvWebCompanionServer(
                 </form>
               </div>
             </section>
+
+            <!-- DIAGNOSTICS -->
+            <section id="panel-diagnostics" class="panel">
+              <h1>Diagnostic Report</h1>
+              <div class="page-sub">Sanitized plain-text report from this TV. No URLs, IPs, emails, tokens, or Debrid keys are included.</div>
+              <div class="card">
+                <div class="card-head">
+                  <h3>Report Preview</h3>
+                  <a href="/diagnostics.txt" download="quern-diagnostic-report.txt" class="btn-primary btn-accent" style="text-decoration:none">Download .txt</a>
+                </div>
+                <pre style="white-space:pre-wrap;word-break:break-word;background:#0a0c10;border:1px solid #262b36;border-radius:10px;padding:12px;max-height:460px;overflow:auto;font-size:12px;line-height:1.45">${escapeHtml(diagnosticReportProvider?.invoke().orEmpty())}</pre>
+              </div>
+            </section>
           </main>
 
           <script>
@@ -1969,7 +2021,7 @@ class TvWebCompanionServer(
             }
             (function init() {
               const hash = (location.hash || '').replace('#', '').toLowerCase();
-              const valid = ['overview','profiles','import','debrid','addons','servers','settings','account'];
+              const valid = ['overview','profiles','import','debrid','addons','servers','settings','account','diagnostics'];
               const serverTab = '${escapeHtml(initialTab)}';
               if (valid.includes(hash)) {
                 openTab(hash);

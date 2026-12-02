@@ -46,6 +46,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -165,6 +166,9 @@ fun HomeScreen(
     updateBannerRelease: AvailableUpdate? = null,
     onOpenUpdate: () -> Unit = {},
     onDismissUpdate: () -> Unit = {},
+    isSafeMode: Boolean = false,
+    onRestartNormally: () -> Unit = {},
+    onOpenDiagnosticReport: () -> Unit = {},
     hasCustomProfileBackground: Boolean = false,
     screenMemory: ScreenMemory? = null
 ) {
@@ -434,23 +438,37 @@ fun HomeScreen(
                 cardCorner = cardCorner
             )
         } else if (rows.isEmpty() && emptyTvQr != null) {
-            emptyTvQr()
+            if (isSafeMode) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    HomeSafeModeBanner(
+                        onRestartNormally = onRestartNormally,
+                        onOpenDiagnosticReport = onOpenDiagnosticReport
+                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        emptyTvQr()
+                    }
+                }
+            } else {
+                emptyTvQr()
+            }
         } else if (isTv && featuredSlides.isNotEmpty() && showHeroBanner) {
             // Borderless full-bleed TV layout:
             // The inset hero scrolls naturally as a LazyColumn item — Continue Watching and catalogs peek
             // at the bottom of the first screen, zero horizontal clip cut, zero Offscreen FBO overdraw,
             // and rows get the full screen height as you browse down.
             val tvListState = screenMemory?.homeTvListState ?: rememberLazyListState()
-            val heroItemIndex = if (updateBannerRelease != null) 1 else 0
+            val topBannerCount = (if (isSafeMode) 1 else 0) + (if (updateBannerRelease != null) 1 else 0)
+            val heroItemIndex = topBannerCount
             var bannerStride by remember(heroItemIndex) { mutableIntStateOf(0) }
             LaunchedEffect(tvListState, heroItemIndex) {
                 snapshotFlow { tvListState.layoutInfo }
                     .collect { layout ->
                         heroVisibleRef[0] = tvListState.firstVisibleItemIndex <= heroItemIndex
                         if (heroItemIndex != 0) {
-                            layout.visibleItemsInfo.firstOrNull { it.index == 0 }?.let {
-                                bannerStride = it.size + layout.mainAxisItemSpacing
-                            }
+                            val sum = layout.visibleItemsInfo
+                                .filter { it.index < heroItemIndex }
+                                .sumOf { it.size + layout.mainAxisItemSpacing }
+                            if (sum > 0) bannerStride = sum
                         }
                     }
             }
@@ -565,6 +583,14 @@ fun HomeScreen(
                     contentPadding = PaddingValues(top = 0.dp, bottom = 44.dp),
                     verticalArrangement = Arrangement.spacedBy(QuernHomeSpacing.rowVerticalGap)
                 ) {
+                    if (isSafeMode) {
+                        item(key = "safe_mode_banner", contentType = "safe_mode_banner") {
+                            HomeSafeModeBanner(
+                                onRestartNormally = onRestartNormally,
+                                onOpenDiagnosticReport = onOpenDiagnosticReport
+                            )
+                        }
+                    }
                     if (updateBannerRelease != null) {
                         item(key = "update_banner", contentType = "update_banner") {
                             HomeUpdateBanner(
@@ -659,7 +685,8 @@ fun HomeScreen(
             val phoneListState = screenMemory?.homePhoneListState ?: rememberLazyListState()
             val pendingRestore = screenMemory?.homePendingRestore
             val restoreNonce = screenMemory?.homeRestoreNonce ?: 0
-            val heroItemIndex = if (updateBannerRelease != null) 1 else 0
+            val topBannerCount = (if (isSafeMode) 1 else 0) + (if (updateBannerRelease != null) 1 else 0)
+            val heroItemIndex = topBannerCount
             LaunchedEffect(restoreNonce, pendingRestore, filteredRows.size, hasContinueWatching, isTv) {
                 val target = pendingRestore ?: return@LaunchedEffect
                 if (!isTv) {
@@ -668,7 +695,7 @@ fun HomeScreen(
                 }
                 withFrameNanos { }
                 val hasHeader = (featuredSlides.isNotEmpty() && showHeroBanner) || rows.isEmpty()
-                val baseOffset = (if (updateBannerRelease != null) 1 else 0) + (if (hasHeader) 1 else 0)
+                val baseOffset = topBannerCount + (if (hasHeader) 1 else 0)
                 when (target.rowKey) {
                     HOME_ROW_HERO -> {
                         if (featuredSlides.isNotEmpty() && showHeroBanner) {
@@ -709,6 +736,14 @@ fun HomeScreen(
                     contentPadding = PaddingValues(bottom = navBarBottom + 104.dp),
                     verticalArrangement = Arrangement.spacedBy(QuernHomeSpacing.rowVerticalGap)
                 ) {
+                    if (isSafeMode) {
+                        item(key = "safe_mode_banner") {
+                            HomeSafeModeBanner(
+                                onRestartNormally = onRestartNormally,
+                                onOpenDiagnosticReport = onOpenDiagnosticReport
+                            )
+                        }
+                    }
                     if (updateBannerRelease != null) {
                         item(key = "update_banner") {
                             HomeUpdateBanner(
@@ -802,6 +837,146 @@ fun HomeScreen(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HomeSafeModeBanner(
+    onRestartNormally: () -> Unit,
+    onOpenDiagnosticReport: () -> Unit
+) {
+    val palette = LocalQuernPalette.current
+    val layout = LocalQuernLayout.current
+    val isCompact = layout == QuernLayoutClass.COMPACT
+    val isTv = layout == QuernLayoutClass.TV
+    val warnColor = Color(0xFFF59E0B)
+    var restartFocused by remember { mutableStateOf(false) }
+    var reportFocused by remember { mutableStateOf(false) }
+    val pillVertPad = if (isCompact) 10.dp else 6.dp
+    val pillHeightMod = if (isCompact) Modifier.heightIn(min = 48.dp) else Modifier
+
+    @Composable
+    fun ActionButtons() {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                color = if (restartFocused) palette.focusRing else palette.accent,
+                shape = RoundedCornerShape(999.dp),
+                border = if (restartFocused) BorderStroke(1.5.dp, Color.White) else null,
+                modifier = pillHeightMod
+                    .clip(RoundedCornerShape(999.dp))
+                    .tvClickable(
+                        onFocusChangedState = { restartFocused = it },
+                        onClick = onRestartNormally
+                    )
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = pillVertPad)
+                ) {
+                    Text(
+                        text = qString(R.string.safe_mode_restart_normally),
+                        color = if (restartFocused) Color.Black else palette.onAccent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            Surface(
+                color = if (reportFocused) palette.accent else palette.surface,
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(
+                    width = if (reportFocused) 1.5.dp else 1.dp,
+                    color = if (reportFocused) palette.focusRing else palette.border
+                ),
+                modifier = pillHeightMod
+                    .clip(RoundedCornerShape(999.dp))
+                    .tvClickable(
+                        onFocusChangedState = { reportFocused = it },
+                        onClick = onOpenDiagnosticReport
+                    )
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = pillVertPad)
+                ) {
+                    Text(
+                        text = qString(R.string.safe_mode_send_report),
+                        color = if (reportFocused) palette.onAccent else LumaTextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+
+    Surface(
+        color = palette.surfaceElevated.copy(alpha = 0.94f),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.5.dp, warnColor.copy(alpha = 0.7f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                start = QuernHomeSpacing.contentStartPadding(isTv),
+                end = QuernHomeSpacing.contentEndPadding(isTv),
+                top = if (isTv) 8.dp else 10.dp,
+                bottom = 2.dp
+            )
+    ) {
+        if (isCompact) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = warnColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = qString(R.string.safe_mode_banner_message),
+                        color = LumaTextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                ActionButtons()
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = warnColor,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = qString(R.string.safe_mode_banner_message),
+                    color = LumaTextPrimary,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                ActionButtons()
             }
         }
     }

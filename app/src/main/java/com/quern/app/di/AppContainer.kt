@@ -20,6 +20,9 @@ import com.quern.app.data.servers.JellyfinEmbyClient
 import com.quern.app.data.servers.MediaServerManager
 import com.quern.app.data.servers.PlexClient
 import com.quern.app.data.servers.WebDavClient
+import com.quern.app.data.stability.CrashStore
+import com.quern.app.data.stability.LocalMetricsTracker
+import com.quern.app.data.stability.SafeModeController
 import com.quern.app.data.sync.CloudSyncManager
 import com.quern.app.data.sync.QuernAccount
 import com.quern.app.data.sync.QuernSyncEngine
@@ -29,7 +32,12 @@ import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
-class AppContainer(context: Context) {
+class AppContainer(
+    context: Context,
+    val crashStore: CrashStore,
+    val safeModeController: SafeModeController,
+    val metricsTracker: LocalMetricsTracker
+) {
     val json: Json = Json {
         ignoreUnknownKeys = true
         isLenient = true
