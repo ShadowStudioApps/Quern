@@ -89,6 +89,7 @@ import com.quern.app.ui.components.QuernLayoutClass
 import com.quern.app.ui.components.upgradeTmdbBackdropUrl
 import com.quern.app.BuildConfig
 import com.quern.app.R
+import com.quern.app.data.SourceStreamGuard
 import com.quern.app.domain.model.Episode
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaType
@@ -184,6 +185,9 @@ fun DetailScreen(
             FILTER_CACHED -> state.streams.filter { it.isCached }
             else -> state.streams.filter { it.providerName.equals(streamFilter, ignoreCase = true) }
         }
+    }
+    val suspectStreamIds = remember(state.streams) {
+        SourceStreamGuard.findSuspectSourceIds(state.streams)
     }
 
     val artworkUrl = item.backdropUrl ?: item.posterUrl
@@ -406,6 +410,7 @@ fun DetailScreen(
                                 streamFilter = streamFilter,
                                 onFilterSelected = { streamFilter = it },
                                 filteredStreams = filteredStreams,
+                                suspectStreamIds = suspectStreamIds,
                                 isLoadingStreams = state.isLoadingStreams,
                                 resolvingStreamId = state.resolvingStreamId,
                                 subtitlesCount = state.subtitles.size,
@@ -438,6 +443,7 @@ fun DetailScreen(
                                 streamFilter = streamFilter,
                                 onFilterSelected = { streamFilter = it },
                                 filteredStreams = filteredStreams,
+                                suspectStreamIds = suspectStreamIds,
                                 isLoadingStreams = state.isLoadingStreams,
                                 resolvingStreamId = state.resolvingStreamId,
                                 subtitlesCount = state.subtitles.size,
@@ -460,8 +466,10 @@ fun DetailScreen(
                 var showMoreMenu by remember { mutableStateOf(false) }
                 var pendingMoreFocusReturn by remember { mutableStateOf(false) }
                 val windowInfo = LocalWindowInfo.current
-                val hasResume = state.savedPositionMs > 5_000L &&
-                    (state.savedDurationMs <= 0L || state.savedPositionMs < (state.savedDurationMs * 0.95).toLong())
+                val hasResume = SourceStreamGuard.effectiveStartPositionMs(
+                    state.savedPositionMs,
+                    state.savedDurationMs
+                ) > 5_000L
 
                 LaunchedEffect(Unit) {
                     if (isTv) runCatching { playCtaFocus.requestFocus() }
@@ -1110,6 +1118,7 @@ private fun StreamsPanelCard(
     streamFilter: String,
     onFilterSelected: (String) -> Unit,
     filteredStreams: List<StreamSource>,
+    suspectStreamIds: Set<String>,
     isLoadingStreams: Boolean,
     resolvingStreamId: String?,
     subtitlesCount: Int,
@@ -1225,6 +1234,7 @@ private fun StreamsPanelCard(
                         StreamSourceCard(
                             stream = stream,
                             isResolving = resolvingStreamId == stream.id,
+                            isSuspect = stream.id in suspectStreamIds,
                             modifier = if (index == 0) Modifier.focusRequester(firstStreamFocus) else Modifier,
                             onClick = { onPlayStream(stream) }
                         )
@@ -1464,6 +1474,7 @@ private fun DetailFilterPill(
 private fun StreamSourceCard(
     stream: StreamSource,
     isResolving: Boolean,
+    isSuspect: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -1511,7 +1522,8 @@ private fun StreamSourceCard(
                     )
                 }
 
-                if (stream.origin == SourceOrigin.PLUGIN ||
+                if (isSuspect ||
+                    stream.origin == SourceOrigin.PLUGIN ||
                     stream.qualityBadges.isNotEmpty() ||
                     stream.isCached ||
                     stream.needsDebridResolution
@@ -1521,6 +1533,9 @@ private fun StreamSourceCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
+                        if (isSuspect) {
+                            LumaBadgeChip(qString(R.string.stream_badge_may_not_play), LumaAmber)
+                        }
                         if (stream.origin == SourceOrigin.PLUGIN) {
                             LumaBadgeChip(SourceOrigin.PLUGIN.displayName, palette.accent)
                         }

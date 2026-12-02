@@ -333,6 +333,7 @@
     <string name="detail_fetching_streams">Fetching streams across Addons, Debrid &amp; Servers…</string>
     <string name="detail_no_matching_streams">No matching streams for this filter.</string>
     <string name="detail_resolve_via_debrid">Resolve via Debrid</string>
+    <string name="stream_badge_may_not_play">May not play</string>
     <!-- Quern account (Shadow Studio server) -->
     <string name="qa_title">Quern Account</string>
     <string name="qa_desc_signed_out">One free account for all your TVs. Sign in on each TV and your addons, settings and watch history stay in sync.</string>
@@ -467,6 +468,7 @@
     <string name="home_qr_after_sign_in">New account? After signing in, turn on your services and addons from Settings.</string>
     <string name="home_qr_add_addons">Add addons from your phone</string>
     <string name="player_switched_source">Switched to another source</string>
+    <string name="player_short_stream_rejected">Stream too short for this title</string>
     <string name="player_switching_source">Switching source…</string>
     <string name="player_switch_source">Switch Source</string>
     <string name="player_switch_source_title">Switch Source</string>

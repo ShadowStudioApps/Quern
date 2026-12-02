@@ -22,6 +22,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.quern.app.data.QuernRepository
+import com.quern.app.data.SourceStreamGuard
 import com.quern.app.data.runSuspendCatching
 import com.quern.app.data.addons.AddonHealthResult
 import com.quern.app.data.companion.CompanionSessionState
@@ -661,6 +662,9 @@ class QuernViewModel(
 
     init {
         viewModelScope.launch {
+            runSuspendCatching { repository.cleanupSuspectSourceMemory() }
+        }
+        viewModelScope.launch {
             settingsStore.settings.map { it.pluginsEnabled }.distinctUntilChanged().collect { enabled ->
                 if (!enabled) {
                     releasePluginSandbox()
@@ -936,8 +940,7 @@ class QuernViewModel(
                     detail.episodes.firstOrNull { it.id == epId }
                 }
                 val isEpisodeFinished = matchingHistory != null &&
-                    matchingHistory.durationMs > 0L &&
-                    matchingHistory.positionMs >= (matchingHistory.durationMs * 0.92).toLong()
+                    SourceStreamGuard.isFinishedProgress(matchingHistory.positionMs, matchingHistory.durationMs)
                 if (matchedEp != null && isEpisodeFinished) {
                     findNextEpisode(detail, matchedEp) ?: matchedEp
                 } else {
@@ -1141,6 +1144,9 @@ class QuernViewModel(
         val epLabel = ep?.let { "S${it.seasonNumber} E${it.episodeNumber} • ${it.title}" }
         val nextEp = ep?.let { findNextEpisode(detail, it) }
         val nextEpLabel = nextEp?.let { "S${it.seasonNumber} E${it.episodeNumber} • ${it.title}" }
+        val expectedRuntimeMinutes = ep?.runtimeMinutes?.takeIf { it > 0 }
+            ?: SourceStreamGuard.parseRuntimeMinutes(detail.runtime)
+            ?: SourceStreamGuard.parseRuntimeMinutes(detail.item.runtime)
         return PlaybackRequest(
             contentId = contentKey,
             title = detail.item.title,
@@ -1155,6 +1161,7 @@ class QuernViewModel(
             externalSubtitles = externalSubtitles,
             startPositionMs = startPositionMs,
             sourceMemoryTitle = detail.item,
+            expectedRuntimeMinutes = expectedRuntimeMinutes,
             availableSources = availableSources,
             failoverQueue = failoverQueue
         )
@@ -1225,7 +1232,8 @@ class QuernViewModel(
                     sources = state.streams,
                     preferredService = preferredConnectedDebridOrigin()
                 )
-                if (ranked.isEmpty() && pluginStreamsJob?.isActive == true) {
+                var suspectIds = SourceStreamGuard.findSuspectSourceIds(state.streams)
+                if (ranked.none { it.id !in suspectIds } && pluginStreamsJob?.isActive == true) {
                     pluginStreamsJob?.join()
                     state = _detailState.value
                     ranked = repository.rankPlaybackSources(
@@ -1233,17 +1241,22 @@ class QuernViewModel(
                         sources = state.streams,
                         preferredService = preferredConnectedDebridOrigin()
                     )
+                    suspectIds = SourceStreamGuard.findSuspectSourceIds(state.streams)
                 }
                 if (ranked.isEmpty()) {
                     onNoPlayableSource()
                     return@launch
                 }
 
-                var chosenIndex = -1
+                // Never auto-select a suspect placeholder stream while any non-suspect stream exists.
+                val nonSuspectRanked = ranked.filter { it.id !in suspectIds }
+                val selectionPool = if (nonSuspectRanked.isNotEmpty()) nonSuspectRanked else ranked
+
                 var chosenOriginal: StreamSource? = null
                 var playable: StreamSource? = null
-                val candidates = ranked.take(3)
-                for ((idx, cand) in candidates.withIndex()) {
+                val failedDuringSelection = HashSet<String>()
+                val candidates = selectionPool.take(3)
+                for (cand in candidates) {
                     val resolved = if (cand.isDirectlyPlayable) {
                         cand
                     } else {
@@ -1251,12 +1264,14 @@ class QuernViewModel(
                         runSuspendCatching { repository.debridManager.resolveStream(cand) }.getOrNull()
                     }
                     if (resolved != null && resolved.isDirectlyPlayable) {
-                        chosenIndex = idx
                         chosenOriginal = cand
                         playable = resolved
                         break
-                    } else if (!cand.addonId.isNullOrBlank()) {
-                        runSuspendCatching { repository.recordPlaybackSourceResult(detail.item, cand, false) }
+                    } else {
+                        failedDuringSelection += cand.id
+                        if (!cand.addonId.isNullOrBlank()) {
+                            runSuspendCatching { repository.recordPlaybackSourceResult(detail.item, cand, false) }
+                        }
                     }
                 }
 
@@ -1265,8 +1280,10 @@ class QuernViewModel(
                     return@launch
                 }
 
-                val failoverQueue = ranked.drop(chosenIndex + 1).filter {
-                    it.id != chosenOriginal.id && (it.url == null || it.url != playable.url)
+                val failoverQueue = ranked.filter {
+                    it.id != chosenOriginal.id &&
+                        it.id !in failedDuringSelection &&
+                        (it.url == null || it.url != playable.url)
                 }
                 val ep = state.selectedEpisode
                 val contentKey = ep?.id ?: detail.item.id
@@ -1506,6 +1523,12 @@ class QuernViewModel(
     }
 
     fun resumeWatchProgress(progress: WatchProgress): Boolean {
+        // For a finished series episode, fall back to Details so it selects the next episode at 0.
+        if (progress.type == MediaType.SERIES &&
+            SourceStreamGuard.isFinishedProgress(progress.positionMs, progress.durationMs)
+        ) {
+            return false
+        }
         val streamUrl = progress.lastStreamUrl?.takeIf { it.isNotBlank() } ?: return false
         val isWebDav = progress.contentId.startsWith("dav:")
         val webDavHeaders = if (isWebDav) {
@@ -1533,7 +1556,7 @@ class QuernViewModel(
                 origin = if (isWebDav) SourceOrigin.WEBDAV else SourceOrigin.ADDON,
                 isCached = true
             ),
-            startPositionMs = progress.positionMs
+            startPositionMs = SourceStreamGuard.effectiveStartPositionMs(progress.positionMs, progress.durationMs)
         )
         return true
     }

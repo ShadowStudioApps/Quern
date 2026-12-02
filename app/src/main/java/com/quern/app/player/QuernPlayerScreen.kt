@@ -141,6 +141,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.quern.app.R
+import com.quern.app.data.SourceStreamGuard
 import com.quern.app.domain.model.AppLanguage
 import com.quern.app.domain.model.AppSettings
 import com.quern.app.domain.model.DefaultAspectMode
@@ -185,6 +186,7 @@ data class PlaybackRequest(
     val outroEndMs: Long? = null,
     val sessionId: Long = System.nanoTime(),
     val sourceMemoryTitle: MediaItem? = null,
+    val expectedRuntimeMinutes: Int? = null,
     val availableSources: List<StreamSource> = emptyList(),
     val failoverQueue: List<StreamSource> = emptyList()
 )
@@ -206,7 +208,6 @@ private data class TrackPreferenceState(
 
 private const val MAX_AUTO_FAILOVER_ATTEMPTS = 3
 private const val EARLY_ERROR_WINDOW_MS = 15_000L
-private const val SOURCE_SUCCESS_STABILITY_MS = 5_000L
 
 @UnstableApi
 private class OffsetSubtitleParserFactory(
@@ -275,6 +276,7 @@ fun QuernPlayerScreen(
     val switchedSourceText = qString(R.string.player_switched_source)
     val switchingSourceText = qString(R.string.player_switching_source)
     val failoverExhaustedText = qString(R.string.player_failover_exhausted)
+    val shortStreamRejectedText = qString(R.string.player_short_stream_rejected)
 
     var activeStream by remember(request.sessionId) { mutableStateOf(request.stream) }
     val activeHeadersRef = remember(request.sessionId) { AtomicReference(request.stream.headers) }
@@ -338,6 +340,8 @@ fun QuernPlayerScreen(
     var failoverCursor by remember(request.sessionId) { mutableIntStateOf(0) }
     var failedSourceIds by remember(request.sessionId) { mutableStateOf<Set<String>>(emptySet()) }
     var recordedOutcomeForAttempt by remember(request.sessionId) { mutableStateOf(false) }
+    var shortDurationRejectedForAttempt by remember(request.sessionId) { mutableStateOf(false) }
+    var accumulatedPlayMsForAttempt by remember(request.sessionId) { mutableLongStateOf(0L) }
     var failoverJob by remember(request.sessionId) { mutableStateOf<Job?>(null) }
 
     var errorMessage by remember(request.sessionId) { mutableStateOf<String?>(null) }
@@ -382,20 +386,6 @@ fun QuernPlayerScreen(
 
     val anyModalOpen = showAudioDialog || showSubtitleDialog || showSpeedDialog ||
         showEngineDialog || showSwitchSourceDialog || showSubtitleSyncBar
-
-    BackHandler {
-        when {
-            showSubtitleSyncBar -> showSubtitleSyncBar = false
-            showSwitchSourceDialog -> showSwitchSourceDialog = false
-            showEngineDialog -> showEngineDialog = false
-            showAudioDialog -> showAudioDialog = false
-            showSubtitleDialog -> showSubtitleDialog = false
-            showSpeedDialog -> showSpeedDialog = false
-            controlsVisible -> controlsVisible = false
-            showPlaybackInfo -> showPlaybackInfo = false
-            else -> onBack()
-        }
-    }
 
     var detectedIntroStartMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
     var detectedIntroEndMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
@@ -552,6 +542,45 @@ fun QuernPlayerScreen(
         playbackView, exoPlayer, lifecycleOwner.lifecycle, settings.matchFrameRate, showPlaybackInfo
     ) { playbackFrameRate = it }
 
+    var hasExitedPlayer by remember(request.sessionId) { mutableStateOf(false) }
+
+    fun exitPlayer(overridePosMs: Long? = null, overrideDurMs: Long? = null) {
+        if (hasExitedPlayer) return
+        hasExitedPlayer = true
+        failoverJob?.cancel()
+        val livePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val finalDur = (overrideDurMs
+            ?: exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+            ?: durationMs).coerceAtLeast(0L)
+        val finalPos = (overridePosMs
+            ?: if (hasRenderedFirstFrame && livePos > 0L) livePos else targetResumePosMs).coerceAtLeast(0L)
+        if (!isSwitchingSource && !shortDurationRejectedForAttempt &&
+            (hasRenderedFirstFrame || finalPos > 0L || targetResumePosMs == 0L)
+        ) {
+            onProgressUpdate(finalPos, finalDur, false)
+        }
+        onPlaybackStop(finalPos, finalDur)
+        exoPlayer.playWhenReady = false
+        exoPlayer.pause()
+        onBack()
+    }
+
+    fun handleBackAction() {
+        when {
+            showSubtitleSyncBar -> showSubtitleSyncBar = false
+            showSwitchSourceDialog -> showSwitchSourceDialog = false
+            showEngineDialog -> showEngineDialog = false
+            showAudioDialog -> showAudioDialog = false
+            showSubtitleDialog -> showSubtitleDialog = false
+            showSpeedDialog -> showSpeedDialog = false
+            else -> exitPlayer()
+        }
+    }
+
+    BackHandler(enabled = true) {
+        handleBackAction()
+    }
+
     fun switchToResolvedStream(
         next: StreamSource,
         isAutoFailover: Boolean,
@@ -569,6 +598,8 @@ fun QuernPlayerScreen(
         hasRenderedFirstFrame = false
         firstFrameAtMs = 0L
         recordedOutcomeForAttempt = false
+        shortDurationRejectedForAttempt = false
+        accumulatedPlayMsForAttempt = 0L
         errorMessage = null
         isBuffering = true
         isSwitchingSource = false
@@ -630,13 +661,120 @@ fun QuernPlayerScreen(
         }
     }
 
-    // Record source success after sustained playback (~5 s past the first frame)
-    LaunchedEffect(activeStream.id, hasRenderedFirstFrame, isPlaying, errorMessage) {
-        if (hasRenderedFirstFrame && isPlaying && errorMessage == null && !recordedOutcomeForAttempt) {
-            delay(SOURCE_SUCCESS_STABILITY_MS)
-            if (hasRenderedFirstFrame && isPlaying && errorMessage == null && !recordedOutcomeForAttempt) {
+    fun handleSourceFailure(
+        failingSource: StreamSource,
+        errText: String,
+        allowAutoFailover: Boolean
+    ) {
+        if (!recordedOutcomeForAttempt) {
+            recordedOutcomeForAttempt = true
+            onRecordSourceResult(failingSource, false)
+        }
+        failedSourceIds = failedSourceIds + failingSource.id
+
+        if (allowAutoFailover && !isSwitchingSource && request.failoverQueue.isNotEmpty()) {
+            failoverJob?.cancel()
+            failoverJob = scope.launch {
+                isSwitchingSource = true
+                isBuffering = true
+                errorMessage = null
+
+                while (autoAttemptsUsed < MAX_AUTO_FAILOVER_ATTEMPTS &&
+                    failoverCursor < request.failoverQueue.size
+                ) {
+                    val candidate = request.failoverQueue[failoverCursor++]
+                    if (candidate.id in failedSourceIds || candidate.id == activeStream.id) continue
+                    autoAttemptsUsed++
+
+                    val resolved = if (candidate.isDirectlyPlayable) {
+                        candidate
+                    } else {
+                        onResolveStream(candidate)
+                    }
+                    if (resolved != null && resolved.isDirectlyPlayable) {
+                        switchToResolvedStream(
+                            next = resolved,
+                            isAutoFailover = true,
+                            resetAutoBudget = false
+                        )
+                        return@launch
+                    } else {
+                        failedSourceIds = failedSourceIds + candidate.id
+                        onRecordSourceResult(candidate, false)
+                    }
+                }
+
+                isSwitchingSource = false
+                isBuffering = false
+                errorMessage = errText
+                if (request.availableSources.isNotEmpty()) {
+                    if (controlsVisible) {
+                        dialogReturnFocus = engineFocusRequester
+                        pendingDialogReturn = true
+                    }
+                    switchDialogNotice = failoverExhaustedText
+                    showSwitchSourceDialog = true
+                }
+            }
+        } else {
+            isSwitchingSource = false
+            isBuffering = false
+            errorMessage = errText
+        }
+    }
+
+    fun checkShortDurationRejection(rawDurationMs: Long): Boolean {
+        if (rawDurationMs == C.TIME_UNSET || rawDurationMs <= 0L) return false
+        if (isSwitchingSource || shortDurationRejectedForAttempt) return false
+        if (!SourceStreamGuard.isStreamDurationTooShort(rawDurationMs, request.expectedRuntimeMinutes)) {
+            return false
+        }
+        shortDurationRejectedForAttempt = true
+        exoPlayer.playWhenReady = false
+        exoPlayer.stop()
+        onPlaybackFailure("SHORT_DURATION_PLACEHOLDER")
+        handleSourceFailure(
+            failingSource = activeStream,
+            errText = shortStreamRejectedText,
+            allowAutoFailover = true
+        )
+        return true
+    }
+
+    // Record source success only after sustained real playback (60 s or 10% of runtime),
+    // never on start and never for streams rejected as short placeholders.
+    LaunchedEffect(
+        activeStream.id,
+        hasRenderedFirstFrame,
+        isPlaying,
+        isBuffering,
+        isSwitchingSource,
+        errorMessage,
+        shortDurationRejectedForAttempt
+    ) {
+        if (!hasRenderedFirstFrame || !isPlaying || isBuffering || isSwitchingSource ||
+            errorMessage != null || recordedOutcomeForAttempt || shortDurationRejectedForAttempt
+        ) {
+            return@LaunchedEffect
+        }
+        while (!recordedOutcomeForAttempt && !shortDurationRejectedForAttempt) {
+            delay(1_000L)
+            if (!hasRenderedFirstFrame || !isPlaying || isBuffering || isSwitchingSource ||
+                errorMessage != null || shortDurationRejectedForAttempt
+            ) {
+                break
+            }
+            accumulatedPlayMsForAttempt += 1_000L
+            val knownDurationMs = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: durationMs
+            if (SourceStreamGuard.shouldRecordPlaybackSuccess(
+                    playedMs = accumulatedPlayMsForAttempt,
+                    streamDurationMs = knownDurationMs,
+                    expectedRuntimeMinutes = request.expectedRuntimeMinutes
+                )
+            ) {
                 recordedOutcomeForAttempt = true
                 onRecordSourceResult(activeStream, true)
+                break
             }
         }
     }
@@ -738,17 +876,27 @@ fun QuernPlayerScreen(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
-                    durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                    val rawDur = exoPlayer.duration
+                    if (checkShortDurationRejection(rawDur)) return
+                    durationMs = rawDur.coerceAtLeast(0L)
                 } else if (playbackState == Player.STATE_ENDED) {
-                    val dur = exoPlayer.duration.coerceAtLeast(0L)
-                    onPlaybackStop(dur, dur)
-                    if (settings.autoPlayNext &&
-                        !request.nextEpisodeTitle.isNullOrBlank() &&
-                        !nextEpisodeCancelled &&
-                        !nextEpisodeTriggered
-                    ) {
-                        nextEpisodeTriggered = true
-                        onPlayNextEpisode()
+                    val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                        ?: durationMs.coerceAtLeast(0L)
+                    if (request.mediaType == MediaType.SERIES) {
+                        if (!isSwitchingSource && !shortDurationRejectedForAttempt && dur > 0L) {
+                            onProgressUpdate(dur, dur, false)
+                        }
+                        onPlaybackStop(dur, dur)
+                        if (settings.autoPlayNext &&
+                            !request.nextEpisodeTitle.isNullOrBlank() &&
+                            !nextEpisodeCancelled &&
+                            !nextEpisodeTriggered
+                        ) {
+                            nextEpisodeTriggered = true
+                            onPlayNextEpisode()
+                        }
+                    } else if (!isSwitchingSource && !shortDurationRejectedForAttempt) {
+                        exitPlayer(overridePosMs = dur, overrideDurMs = dur)
                     }
                 }
             }
@@ -830,77 +978,30 @@ fun QuernPlayerScreen(
                     currentPosMs = targetResumePosMs
                 }
                 val failingSource = activeStream
-                if (!recordedOutcomeForAttempt) {
-                    recordedOutcomeForAttempt = true
-                    onRecordSourceResult(failingSource, false)
-                }
-                failedSourceIds = failedSourceIds + failingSource.id
-
                 val isEarlyError = !hasRenderedFirstFrame ||
                     (firstFrameAtMs > 0L && (SystemClock.elapsedRealtime() - firstFrameAtMs) <= EARLY_ERROR_WINDOW_MS)
                 val errText = error.localizedMessage ?: "Playback failed (${error.errorCodeName})"
-
-                if (isEarlyError && !isSwitchingSource && request.failoverQueue.isNotEmpty()) {
-                    failoverJob?.cancel()
-                    failoverJob = scope.launch {
-                        isSwitchingSource = true
-                        isBuffering = true
-                        errorMessage = null
-
-                        while (autoAttemptsUsed < MAX_AUTO_FAILOVER_ATTEMPTS &&
-                            failoverCursor < request.failoverQueue.size
-                        ) {
-                            val candidate = request.failoverQueue[failoverCursor++]
-                            if (candidate.id in failedSourceIds || candidate.id == activeStream.id) continue
-                            autoAttemptsUsed++
-
-                            val resolved = if (candidate.isDirectlyPlayable) {
-                                candidate
-                            } else {
-                                onResolveStream(candidate)
-                            }
-                            if (resolved != null && resolved.isDirectlyPlayable) {
-                                switchToResolvedStream(
-                                    next = resolved,
-                                    isAutoFailover = true,
-                                    resetAutoBudget = false
-                                )
-                                return@launch
-                            } else {
-                                failedSourceIds = failedSourceIds + candidate.id
-                                onRecordSourceResult(candidate, false)
-                            }
-                        }
-
-                        isSwitchingSource = false
-                        isBuffering = false
-                        errorMessage = errText
-                        if (request.availableSources.isNotEmpty()) {
-                            if (controlsVisible) {
-                                dialogReturnFocus = engineFocusRequester
-                                pendingDialogReturn = true
-                            }
-                            switchDialogNotice = failoverExhaustedText
-                            showSwitchSourceDialog = true
-                        }
-                    }
-                } else {
-                    isSwitchingSource = false
-                    isBuffering = false
-                    errorMessage = errText
-                }
+                handleSourceFailure(
+                    failingSource = failingSource,
+                    errText = errText,
+                    allowAutoFailover = isEarlyError
+                )
             }
         }
         exoPlayer.addListener(listener)
         onDispose {
             failoverJob?.cancel()
-            val livePos = exoPlayer.currentPosition.coerceAtLeast(0L)
-            val finalPos = if (hasRenderedFirstFrame && livePos > 0L) livePos else targetResumePosMs
-            val finalDur = exoPlayer.duration.coerceAtLeast(0L)
-            if (!isSwitchingSource && (hasRenderedFirstFrame || finalPos > 0L || targetResumePosMs == 0L)) {
-                onProgressUpdate(finalPos, finalDur, false)
+            if (!hasExitedPlayer) {
+                val livePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val finalPos = if (hasRenderedFirstFrame && livePos > 0L) livePos else targetResumePosMs
+                val finalDur = exoPlayer.duration.coerceAtLeast(0L)
+                if (!isSwitchingSource && !shortDurationRejectedForAttempt &&
+                    (hasRenderedFirstFrame || finalPos > 0L || targetResumePosMs == 0L)
+                ) {
+                    onProgressUpdate(finalPos, finalDur, false)
+                }
+                onPlaybackStop(finalPos, finalDur)
             }
-            onPlaybackStop(finalPos, finalDur)
             exoPlayer.playWhenReady = false
             exoPlayer.pause()
             exoPlayer.stop()
@@ -913,11 +1014,14 @@ fun QuernPlayerScreen(
         var tick = 0
         while (true) {
             if (!isSwitchingSource && (hasRenderedFirstFrame || exoPlayer.currentPosition > 0L)) {
-                currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                durationMs = exoPlayer.duration.coerceAtLeast(0L)
-                tick++
-                if (tick % 10 == 0 && durationMs > 0L) {
-                    onProgressUpdate(currentPosMs, durationMs, exoPlayer.isPlaying)
+                val rawDur = exoPlayer.duration
+                if (!checkShortDurationRejection(rawDur)) {
+                    currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    durationMs = rawDur.coerceAtLeast(0L)
+                    tick++
+                    if (tick % 10 == 0 && durationMs > 0L) {
+                        onProgressUpdate(currentPosMs, durationMs, exoPlayer.isPlaying)
+                    }
                 }
             }
             delay(1000L)
@@ -979,8 +1083,12 @@ fun QuernPlayerScreen(
                 val code = keyEvent.nativeKeyEvent.keyCode
                 if (controlsVisible) hudInteraction++
 
-                // Dedicated media keys ALWAYS work
+                // Dedicated media keys and Back ALWAYS work in every player state
                 when (code) {
+                    KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
+                        handleBackAction()
+                        return@onPreviewKeyEvent true
+                    }
                     KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                         if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                         controlsVisible = true
@@ -1050,6 +1158,8 @@ fun QuernPlayerScreen(
                 PlayerView(ctx).apply {
                     player = exoPlayer
                     useController = false
+                    isFocusable = false
+                    isFocusableInTouchMode = false
                     // CRITICAL: Disable Media3's built-in boring spinner so ONLY our animated Quern logo shows!
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     this.resizeMode = resizeMode
@@ -1432,7 +1542,7 @@ fun QuernPlayerScreen(
                         PlayerPillButton(
                             label = if (isAr) "الرجوع للمصادر" else "Back to Sources",
                             isPrimary = false,
-                            onClick = onBack
+                            onClick = { exitPlayer() }
                         )
                     }
                 }
@@ -1748,7 +1858,7 @@ fun QuernPlayerScreen(
                         isPrimary = false,
                         onClick = {
                             showEngineDialog = false
-                            onBack()
+                            exitPlayer()
                         }
                     )
                 }

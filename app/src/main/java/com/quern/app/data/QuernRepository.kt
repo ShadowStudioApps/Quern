@@ -80,27 +80,17 @@ class QuernRepository(
     ): List<StreamSource> {
         val memory = sourceMemoryDao.forTitle(sourceMemoryTitleId(title))
             .associateBy { Triple(it.addonId, it.quality, it.service) }
-        return sources
-            .mapNotNull { source ->
-                if (!source.isDirectlyPlayable && !source.needsDebridResolution) return@mapNotNull null
-                val result = memory[sourceMemoryKey(source)]
-                val score = if (result == null) 0.0 else {
-                    (result.successes.toDouble() - result.failures) /
-                        (result.successes.toDouble() + result.failures + 2.0)
-                }
-                source to score
-            }
-            .sortedWith(
-                compareByDescending<Pair<StreamSource, Double>> { it.second }
-                    .thenByDescending { preferredQuality != null && sourceQuality(it.first) == preferredQuality }
-                    .thenByDescending { it.first.origin == preferredService }
-                    .thenByDescending { it.first.isCached }
-            )
-            .map { it.first }
+        return rankPlaybackSourcesWithMemory(
+            sources = sources,
+            memory = memory,
+            preferredQuality = preferredQuality,
+            preferredService = preferredService
+        )
     }
 
     suspend fun recordPlaybackSourceResult(title: MediaItem, source: StreamSource, succeeded: Boolean) {
         if (source.addonId.isNullOrBlank()) return
+        if (succeeded && SourceStreamGuard.isSuspectStreamText(source)) return
         val (addonId, quality, service) = sourceMemoryKey(source)
         sourceMemoryDao.record(
             SourceMemoryEntity(
@@ -110,33 +100,17 @@ class QuernRepository(
                 service = service,
                 successes = if (succeeded) 1 else 0,
                 failures = if (succeeded) 0 else 1,
-                lastResultAt = System.currentTimeMillis()
+                lastResultAt = System.currentTimeMillis(),
+                lastTitle = SourceStreamGuard.sanitizeTitleForMemory(source)
             )
         )
     }
 
+    suspend fun cleanupSuspectSourceMemory(): Int =
+        cleanupSuspectSourceMemoryEntries(sourceMemoryDao)
+
     private fun sourceMemoryTitleId(title: MediaItem): String =
         hashSourceMemoryId("${title.type.name}:${title.imdbId ?: title.id}")
-
-    private fun sourceMemoryKey(source: StreamSource): Triple<String, String, String> {
-        val addonId = source.addonId?.let(::hashSourceMemoryId) ?: source.origin.name
-        val service = when (source.origin) {
-            SourceOrigin.TORBOX, SourceOrigin.REAL_DEBRID, SourceOrigin.ALL_DEBRID,
-            SourceOrigin.PREMIUMIZE -> source.origin.name
-            else -> ""
-        }
-        return Triple(addonId, sourceQuality(source), service)
-    }
-
-    private fun sourceQuality(source: StreamSource): String =
-        source.qualityBadges.firstOrNull {
-            it == "4K" || it == "1080p" || it == "720p" || it == "480p"
-        }.orEmpty()
-
-    private fun hashSourceMemoryId(value: String): String =
-        MessageDigest.getInstance("SHA-256")
-            .digest(value.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val continueWatching: Flow<List<WatchProgress>> = profileId.flatMapLatest { historyDao.observeRecent(it) }.map { list ->
@@ -227,8 +201,10 @@ class QuernRepository(
         }
     }
 
-    suspend fun getSavedPositionMs(contentId: String): Long =
-        historyDao.getById(currentProfileId(), contentId)?.positionMs ?: 0L
+    suspend fun getSavedPositionMs(contentId: String): Long {
+        val entry = historyDao.getById(currentProfileId(), contentId) ?: return 0L
+        return SourceStreamGuard.effectiveStartPositionMs(entry.positionMs, entry.durationMs)
+    }
 
     suspend fun getSavedWatchProgress(contentId: String): WatchProgress? =
         historyDao.getById(currentProfileId(), contentId)?.let {
@@ -566,3 +542,72 @@ class QuernRepository(
         subsJob.join()
     }
 }
+
+private data class RankedStreamCandidate(
+    val source: StreamSource,
+    val isSuspect: Boolean,
+    val score: Double
+)
+
+internal fun rankPlaybackSourcesWithMemory(
+    sources: List<StreamSource>,
+    memory: Map<Triple<String, String, String>, SourceMemoryEntity>,
+    preferredQuality: String? = null,
+    preferredService: SourceOrigin? = null
+): List<StreamSource> {
+    val suspectIds = SourceStreamGuard.findSuspectSourceIds(sources)
+    return sources
+        .mapNotNull { source ->
+            if (!source.isDirectlyPlayable && !source.needsDebridResolution) return@mapNotNull null
+            val result = memory[sourceMemoryKey(source)]
+            val score = if (result == null) 0.0 else {
+                (result.successes.toDouble() - result.failures) /
+                    (result.successes.toDouble() + result.failures + 2.0)
+            }
+            RankedStreamCandidate(
+                source = source,
+                isSuspect = source.id in suspectIds,
+                score = score
+            )
+        }
+        .sortedWith(
+            compareBy<RankedStreamCandidate> { it.isSuspect }
+                .thenByDescending { it.score }
+                .thenByDescending { preferredQuality != null && sourceQuality(it.source) == preferredQuality }
+                .thenByDescending { it.source.origin == preferredService }
+                .thenByDescending { it.source.isCached }
+        )
+        .map { it.source }
+}
+
+internal suspend fun cleanupSuspectSourceMemoryEntries(sourceMemoryDao: SourceMemoryDao): Int {
+    val entries = sourceMemoryDao.allWithSuccesses()
+    var removed = 0
+    for (entry in entries) {
+        if (SourceStreamGuard.isSuspectText(entry.lastTitle)) {
+            sourceMemoryDao.delete(entry.titleId, entry.addonId, entry.quality, entry.service)
+            removed++
+        }
+    }
+    return removed
+}
+
+internal fun sourceMemoryKey(source: StreamSource): Triple<String, String, String> {
+    val addonId = source.addonId?.let(::hashSourceMemoryId) ?: source.origin.name
+    val service = when (source.origin) {
+        SourceOrigin.TORBOX, SourceOrigin.REAL_DEBRID, SourceOrigin.ALL_DEBRID,
+        SourceOrigin.PREMIUMIZE -> source.origin.name
+        else -> ""
+    }
+    return Triple(addonId, sourceQuality(source), service)
+}
+
+internal fun sourceQuality(source: StreamSource): String =
+    source.qualityBadges.firstOrNull {
+        it == "4K" || it == "1080p" || it == "720p" || it == "480p"
+    }.orEmpty()
+
+internal fun hashSourceMemoryId(value: String): String =
+    MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it.toInt() and 0xff) }

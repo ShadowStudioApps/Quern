@@ -200,7 +200,8 @@ data class SourceMemoryEntity(
     val service: String,
     val successes: Int,
     val failures: Int,
-    val lastResultAt: Long
+    val lastResultAt: Long,
+    val lastTitle: String = ""
 )
 
 @Dao
@@ -208,17 +209,29 @@ abstract class SourceMemoryDao {
     @Query("SELECT * FROM source_memory WHERE titleId = :titleId")
     abstract suspend fun forTitle(titleId: String): List<SourceMemoryEntity>
 
+    @Query("SELECT * FROM source_memory WHERE successes > 0")
+    abstract suspend fun allWithSuccesses(): List<SourceMemoryEntity>
+
+    @Query("""
+        DELETE FROM source_memory
+        WHERE titleId = :titleId AND addonId = :addonId AND quality = :quality AND service = :service
+    """)
+    abstract suspend fun delete(titleId: String, addonId: String, quality: String, service: String)
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     protected abstract suspend fun insert(result: SourceMemoryEntity): Long
 
     @Query("""
         UPDATE source_memory
-        SET successes = successes + :successes, failures = failures + :failures, lastResultAt = :at
+        SET successes = successes + :successes,
+            failures = failures + :failures,
+            lastResultAt = :at,
+            lastTitle = CASE WHEN :lastTitle != '' THEN :lastTitle ELSE lastTitle END
         WHERE titleId = :titleId AND addonId = :addonId AND quality = :quality AND service = :service
     """)
     protected abstract suspend fun increment(
         titleId: String, addonId: String, quality: String, service: String,
-        successes: Int, failures: Int, at: Long
+        successes: Int, failures: Int, at: Long, lastTitle: String
     )
 
     @Query("""
@@ -233,7 +246,7 @@ abstract class SourceMemoryDao {
         if (insert(result) == -1L) {
             increment(
                 result.titleId, result.addonId, result.quality, result.service,
-                result.successes, result.failures, result.lastResultAt
+                result.successes, result.failures, result.lastResultAt, result.lastTitle
             )
         }
         prune()
@@ -253,7 +266,7 @@ abstract class SourceMemoryDao {
         InstalledPluginEntity::class,
         PluginSyncEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class QuernDatabase : RoomDatabase() {
@@ -267,7 +280,7 @@ abstract class QuernDatabase : RoomDatabase() {
     abstract fun pluginDao(): PluginDao
 
     companion object {
-        const val SCHEMA_VERSION = 7
+        const val SCHEMA_VERSION = 8
 
         /**
          * @param legacyProfileId profile that receives history/favorites saved before profiles were
@@ -280,9 +293,21 @@ abstract class QuernDatabase : RoomDatabase() {
                     MIGRATION_2_3,
                     MIGRATION_3_4,
                     MIGRATION_4_5,
-                    MIGRATION_5_6, MIGRATION_6_7
+                    MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8
                 )
                 .build()
+
+        /**
+         * v7 -> v8: stores a sanitized lastTitle on source_memory so startup cleanup can drop
+         * placeholder successes, and removes legacy empty-quality success rows written before
+         * placeholder detection existed.
+         */
+        internal val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `source_memory` ADD COLUMN `lastTitle` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("DELETE FROM `source_memory` WHERE `successes` > 0 AND `quality` = ''")
+            }
+        }
 
         internal val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
