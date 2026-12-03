@@ -126,4 +126,26 @@ object SeriesPlaybackPolicy {
             minutesLeft = minsLeft
         )
     }
+
+    private val trailingSeasonEpisodePattern = Regex(""":(\d+):(\d+)$""")
+
+    /**
+     * Formats a clear season/episode label for series playback (e.g. "S1 E3 • Title" or "S1 E3"),
+     * falling back to parsing `:season:episode` from [episodeId] or [contentId] when [subtitle] is blank.
+     * Returns null for non-series titles.
+     */
+    fun formatEpisodeDisplayLabel(
+        mediaType: MediaType,
+        subtitle: String?,
+        episodeId: String?,
+        contentId: String
+    ): String? {
+        if (mediaType != MediaType.SERIES) return null
+        subtitle?.trim()?.takeIf { it.isNotBlank() }?.let { return it }
+        val rawId = episodeId?.takeIf { it.isNotBlank() } ?: contentId
+        val match = trailingSeasonEpisodePattern.find(rawId.trim()) ?: return null
+        val season = match.groupValues[1].toIntOrNull() ?: return null
+        val episode = match.groupValues[2].toIntOrNull() ?: return null
+        return "S$season E$episode"
+    }
 }

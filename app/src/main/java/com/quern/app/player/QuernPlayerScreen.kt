@@ -286,6 +286,20 @@ fun QuernPlayerScreen(
     val switchingSourceText = qString(R.string.player_switching_source)
     val failoverExhaustedText = qString(R.string.player_failover_exhausted)
     val shortStreamRejectedText = qString(R.string.player_short_stream_rejected)
+    val episodeDisplayLabel = remember(
+        request.sessionId,
+        request.mediaType,
+        request.subtitle,
+        request.episodeId,
+        request.contentId
+    ) {
+        SeriesPlaybackPolicy.formatEpisodeDisplayLabel(
+            mediaType = request.mediaType,
+            subtitle = request.subtitle,
+            episodeId = request.episodeId,
+            contentId = request.contentId
+        )
+    }
 
     var activeStream by remember(request.sessionId) { mutableStateOf(request.stream) }
     val activeHeadersRef = remember(request.sessionId) { AtomicReference(request.stream.headers) }
@@ -1252,14 +1266,19 @@ fun QuernPlayerScreen(
 
         // Full-Bleed Cinema Backdrop Starting Screen (Screenshot #2) or Animated Logo on re-buffer
         if ((isBuffering || !hasRenderedFirstFrame || isSwitchingSource) && errorMessage == null) {
+            val statusText = when {
+                isSwitchingSource -> switchingSourceText
+                isAr -> "جاري بدء التشغيل..."
+                else -> "Starting stream..."
+            }
             QuernPlayerLoadingOverlay(
                 title = request.title,
                 backdropUrl = request.backdropUrl ?: request.posterUrl,
                 showFullBackdrop = !hasRenderedFirstFrame && !isSwitchingSource,
-                subtitle = when {
-                    isSwitchingSource -> switchingSourceText
-                    isAr -> "جاري بدء التشغيل..."
-                    else -> "Starting stream..."
+                subtitle = if (!episodeDisplayLabel.isNullOrBlank()) {
+                    "$episodeDisplayLabel  •  $statusText"
+                } else {
+                    statusText
                 },
                 modifier = Modifier.fillMaxSize()
             )
@@ -1639,6 +1658,17 @@ fun QuernPlayerScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (!episodeDisplayLabel.isNullOrBlank()) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = episodeDisplayLabel,
+                                    color = PlayerTimelinePeak,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 text = listOfNotNull(

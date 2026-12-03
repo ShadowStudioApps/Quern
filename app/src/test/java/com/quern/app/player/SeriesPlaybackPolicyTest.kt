@@ -197,4 +197,43 @@ class SeriesPlaybackPolicyTest {
         assertEquals("S2 E5", resC!!.episodeTag)
         assertEquals(30L, resC.minutesLeft)
     }
+
+    @Test
+    fun formatEpisodeDisplayLabelShowsSeasonAndEpisodeForSeries() {
+        assertEquals(
+            "S1 E3 • Adar",
+            SeriesPlaybackPolicy.formatEpisodeDisplayLabel(
+                mediaType = MediaType.SERIES,
+                subtitle = "S1 E3 • Adar",
+                episodeId = "tt7631058:1:3",
+                contentId = "tt7631058:1:3"
+            )
+        )
+        assertEquals(
+            "S2 E7",
+            SeriesPlaybackPolicy.formatEpisodeDisplayLabel(
+                mediaType = MediaType.SERIES,
+                subtitle = null,
+                episodeId = "tt7631058:2:7",
+                contentId = "tt7631058:2:7"
+            )
+        )
+        assertEquals(
+            "S1 E4",
+            SeriesPlaybackPolicy.formatEpisodeDisplayLabel(
+                mediaType = MediaType.SERIES,
+                subtitle = "",
+                episodeId = null,
+                contentId = "tmdb:tv:84773:1:4"
+            )
+        )
+        assertNull(
+            SeriesPlaybackPolicy.formatEpisodeDisplayLabel(
+                mediaType = MediaType.MOVIE,
+                subtitle = "2026",
+                episodeId = null,
+                contentId = "tmdb:movie:12345"
+            )
+        )
+    }
 }
