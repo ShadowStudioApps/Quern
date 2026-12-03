@@ -212,6 +212,9 @@ private data class TrackPreferenceState(
 
 private const val MAX_AUTO_FAILOVER_ATTEMPTS = 3
 private const val EARLY_ERROR_WINDOW_MS = 15_000L
+private val PlayerTimelineBase = Color(0xFFA599A8)
+private val PlayerTimelineMid = Color(0xFFC2ABD9)
+private val PlayerTimelinePeak = Color(0xFFE7D6F7)
 
 @UnstableApi
 private class OffsetSubtitleParserFactory(
@@ -1697,9 +1700,6 @@ fun QuernPlayerScreen(
                             .focusable()
                     ) {
                         val progressFraction = (currentPosMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
-                        val timelineBase = Color(0xFFA599A8)
-                        val timelineMid = Color(0xFFC2ABD9)
-                        val timelinePeak = Color(0xFFE7D6F7)
                         Canvas(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1721,7 +1721,7 @@ fun QuernPlayerScreen(
 
                             // Inactive track
                             drawLine(
-                                color = timelineBase.copy(alpha = if (seekBarFocused) 0.36f else 0.24f),
+                                color = PlayerTimelineBase.copy(alpha = if (seekBarFocused) 0.36f else 0.24f),
                                 start = Offset(startPadPx, cy),
                                 end = Offset(endPadPx, cy),
                                 strokeWidth = trackHeightPx,
@@ -1731,7 +1731,7 @@ fun QuernPlayerScreen(
                             // Active played track: full-span #A599A8 gradient that unfolds as time progresses
                             if (progressFraction > 0f) {
                                 val gradientBrush = Brush.horizontalGradient(
-                                    colors = listOf(timelineBase, timelineMid, timelinePeak),
+                                    colors = listOf(PlayerTimelineBase, PlayerTimelineMid, PlayerTimelinePeak),
                                     startX = trackStartX,
                                     endX = trackEndX
                                 )
@@ -1753,12 +1753,12 @@ fun QuernPlayerScreen(
                                 )
                             }
                             drawCircle(
-                                color = if (seekBarFocused) Color.White else timelinePeak,
+                                color = if (seekBarFocused) Color.White else PlayerTimelinePeak,
                                 radius = thumbRadiusPx,
                                 center = Offset(thumbX, cy)
                             )
                             drawCircle(
-                                color = timelineBase,
+                                color = PlayerTimelineBase,
                                 radius = (thumbRadiusPx - 2.dp.toPx()).coerceAtLeast(2f),
                                 center = Offset(thumbX, cy)
                             )
@@ -1795,14 +1795,14 @@ fun QuernPlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(if (compactControls) 6.dp else 14.dp)
                     ) {
-                        // 1. Solid Blue/Accent Play/Pause Circle
+                        // 1. Play/Pause Circle matching the #A599A8 timeline color
                         PlayerCircleIconButton(
                             icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                             contentDescription = qString(R.string.a11y_play_pause),
                             size = 44.dp,
                             iconSize = 24.dp,
                             isPrimary = true,
-                            primaryColorOverride = if (palette.amoled) palette.accent else Color(0xFF2F80ED),
+                            primaryColorOverride = PlayerTimelineBase,
                             modifier = Modifier.focusRequester(playPauseFocusRequester),
                             onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }
                         )
@@ -2283,12 +2283,16 @@ private fun PlayerMinimalIconButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val palette = LocalQuernPalette.current
     var focused by remember { mutableStateOf(false) }
     val bg = when {
-        focused -> if (palette.amoled) palette.accent else Color(0xFF2F80ED)
-        highlighted -> palette.accent.copy(alpha = 0.35f)
+        focused -> PlayerTimelineBase
+        highlighted -> PlayerTimelineBase.copy(alpha = 0.35f)
         else -> Color.Transparent
+    }
+    val iconTint = when {
+        focused -> Color.White
+        highlighted -> PlayerTimelinePeak
+        else -> PlayerTimelineBase
     }
 
     Surface(
@@ -2307,7 +2311,7 @@ private fun PlayerMinimalIconButton(
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = Color.White,
+                tint = iconTint,
                 modifier = Modifier.size(22.dp)
             )
         }
