@@ -311,6 +311,18 @@
     <string name="home_hide_spoilers_label">إخفاء حرق الحلقات</string>
     <string name="home_hide_spoilers_help">يخفي صور وعناوين الحلقات التي لم تشاهدها بعد حتى لا يحرق عليك الأحداث.</string>
     <string name="detail_spoiler_hidden">تم إخفاء الحرق</string>
+    <string name="detail_previously_on_title">سابقاً في %1$s</string>
+    <string name="home_cat_under_1h">⏱ عندي ساعة</string>
+    <string name="player_paused_badge">متوقف مؤقتاً</string>
+    <string name="player_season_complete_title">انتهى الموسم!</string>
+    <string name="player_season_complete_desc">شاهدت آخر حلقة متوفرة في هذا الموسم.</string>
+    <string name="player_season_complete_back">رجوع للتفاصيل</string>
+    <string name="player_season_complete_replay">إعادة الحلقة</string>
+    <string name="profile_kids_mode_label">بروفايل أطفال</string>
+    <string name="profile_kids_mode_help">يعرض محتوى العائلة والأطفال فقط في الرئيسية والبحث.</string>
+    <string name="search_voice_cd">بحث صوتي</string>
+    <string name="search_voice_prompt">قل اسم الفيلم أو المسلسل…</string>
+    <string name="search_voice_unavailable">البحث الصوتي غير متوفر على هذا الجهاز.</string>
     <string name="library_empty_webdav">لم يتم إعداد سيرفرات WebDAV. أضف سيرفر من الإعدادات ← الخدمات.</string>
 
     <!-- شاشة التفاصيل -->

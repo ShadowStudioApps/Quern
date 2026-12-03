@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -147,6 +148,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.quern.app.R
+import com.quern.app.data.DiscoveryAndLanguageHelper
 import com.quern.app.data.SourceStreamGuard
 import com.quern.app.data.local.SeriesPreference
 import com.quern.app.data.local.SeriesSkipTimings
@@ -409,6 +411,7 @@ fun QuernPlayerScreen(
     var showSkipMarkersDialog by remember { mutableStateOf(false) }
     var showWatchTogetherDialog by remember { mutableStateOf(false) }
     var finishEpisodeAndStop by remember(request.sessionId) { mutableStateOf(false) }
+    var showEndOfSeasonCard by remember(request.sessionId) { mutableStateOf(false) }
     var showEngineDialog by remember { mutableStateOf(false) }
     var showSwitchSourceDialog by remember(request.sessionId) { mutableStateOf(false) }
     var switchDialogNotice by remember(request.sessionId) { mutableStateOf<String?>(null) }
@@ -1044,6 +1047,8 @@ fun QuernPlayerScreen(
                         ) {
                             nextEpisodeTriggered = true
                             onPlayNextEpisode(true)
+                        } else if (request.nextEpisodeTitle.isNullOrBlank()) {
+                            showEndOfSeasonCard = true
                         }
                     } else if (!isSwitchingSource && !shortDurationRejectedForAttempt) {
                         exitPlayer(overridePosMs = dur, overrideDurMs = dur)
@@ -1613,6 +1618,129 @@ fun QuernPlayerScreen(
                             label = if (isAr) "إلغاء" else "Cancel",
                             isPrimary = false,
                             onClick = { nextEpisodeCancelled = true }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Cinematic Pause Screen (when paused and HUD fades out)
+        val pauseClock = remember(isPlaying, controlsVisible, currentPosMs / 30_000L, durationMs, isAr) {
+            if (!isPlaying && !controlsVisible && durationMs > 0L) {
+                DiscoveryAndLanguageHelper.formatPauseClock(
+                    positionMs = currentPosMs,
+                    durationMs = durationMs,
+                    isArabic = isAr
+                )
+            } else null
+        }
+        AnimatedVisibility(
+            visible = !isPlaying && !isBuffering && !controlsVisible && !anyModalOpen && !showEndOfSeasonCard && pauseClock != null,
+            enter = fadeIn(tween(300)),
+            exit = fadeOut(tween(150)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.25f),
+                                Color.Black.copy(alpha = 0.45f),
+                                Color.Black.copy(alpha = 0.85f)
+                            )
+                        )
+                    )
+                    .padding(horizontal = 42.dp, vertical = 38.dp)
+            ) {
+                Column(
+                    modifier = Modifier.align(Alignment.BottomStart),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        color = accent.copy(alpha = 0.22f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.6f))
+                    ) {
+                        Text(
+                            text = qString(R.string.player_paused_badge).uppercase(),
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
+                    Text(
+                        text = if (compactEpisodeCode != null) "${request.title} · $compactEpisodeCode" else request.title,
+                        color = Color.White,
+                        fontSize = 28.sp,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    pauseClock?.let { (rem, end) ->
+                        Text(
+                            text = "$rem  ·  $end",
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        }
+
+        // End-of-Season Card (when last episode of a series finishes)
+        AnimatedVisibility(
+            visible = showEndOfSeasonCard,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(150)),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(24.dp)
+        ) {
+            Surface(
+                color = Color(0xF00B101A),
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.5.dp, accent.copy(alpha = 0.75f)),
+                modifier = Modifier.widthIn(min = 320.dp, max = 460.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = qString(R.string.player_season_complete_title),
+                        color = Color.White,
+                        fontSize = 22.sp,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = qString(R.string.player_season_complete_desc),
+                        color = Color.White.copy(alpha = 0.78f),
+                        fontSize = 13.5.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PlayerPillButton(
+                            label = qString(R.string.player_season_complete_back),
+                            isPrimary = true,
+                            onClick = {
+                                showEndOfSeasonCard = false
+                                exitPlayer()
+                            }
+                        )
+                        PlayerPillButton(
+                            label = qString(R.string.player_season_complete_replay),
+                            isPrimary = false,
+                            onClick = {
+                                showEndOfSeasonCard = false
+                                exoPlayer.seekTo(0L)
+                                exoPlayer.play()
+                            }
                         )
                     }
                 }

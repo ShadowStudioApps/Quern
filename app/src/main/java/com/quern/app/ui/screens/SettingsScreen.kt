@@ -3706,7 +3706,26 @@ private fun SettingsSubPageContent(
                         onUpdateSettings = onUpdateSettings
                     )
                 }
-                rememberedSettingsItem(screenMemory, SettingsGroup.PROFILE, "clear_profile_history", 2) {
+                rememberedSettingsItem(screenMemory, SettingsGroup.PROFILE, "profile_kids_mode", 2) {
+                    val activeProf = settings.activeProfile
+                    SettingSectionCard(title = qString(R.string.profile_kids_mode_label)) {
+                        SettingToggleRow(
+                            label = qString(R.string.profile_kids_mode_label),
+                            checked = activeProf.isKids,
+                            onCheckedChange = { enabled ->
+                                onUpdateSettings { curr ->
+                                    curr.copy(
+                                        profiles = curr.profiles.map { p ->
+                                            if (p.id == curr.activeProfileId) p.copy(isKids = enabled) else p
+                                        }
+                                    )
+                                }
+                            }
+                        )
+                        HelpTextLine(qString(R.string.profile_kids_mode_help))
+                    }
+                }
+                rememberedSettingsItem(screenMemory, SettingsGroup.PROFILE, "clear_profile_history", 3) {
                     ClearProfileHistoryCard(settings.activeProfile, onClearProfileHistory)
                 }
             }

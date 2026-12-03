@@ -700,6 +700,7 @@ fun QuernApp(
                                     isLoading = isLoadingHome || waitingForFirstPull,
                                     isTv = isTv,
                                     readyTitleKeys = readyTitleKeys,
+                                    isKidsProfile = settings.activeProfile.isKids,
                                     onItemClick = { item ->
                                         if (item.id.startsWith("folder_") && item.origin == com.quern.app.domain.model.SourceOrigin.DIRECT) {
                                             collectionSet.asSequence().flatMap { it.folders.asSequence() }

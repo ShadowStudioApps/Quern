@@ -101,6 +101,7 @@ import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
 import com.quern.app.R
+import com.quern.app.data.DiscoveryAndLanguageHelper
 import com.quern.app.data.update.AvailableUpdate
 import com.quern.app.domain.model.CardCornerPreset
 import com.quern.app.domain.model.CardShapePreset
@@ -172,6 +173,7 @@ fun HomeScreen(
     onOpenDiagnosticReport: () -> Unit = {},
     hasCustomProfileBackground: Boolean = false,
     readyTitleKeys: Set<String> = emptySet(),
+    isKidsProfile: Boolean = false,
     screenMemory: ScreenMemory? = null
 ) {
     val palette = LocalQuernPalette.current
@@ -261,20 +263,22 @@ fun HomeScreen(
         }
     }
 
-    val filteredRows = remember(rows, selectedCategory, hideUnreleasedContent, currentYear) {
+    val filteredRows = remember(rows, selectedCategory, hideUnreleasedContent, currentYear, isKidsProfile) {
+        val kidsFiltered = DiscoveryAndLanguageHelper.filterRowsForKids(rows, isKidsProfile)
         val base = when (selectedCategory) {
-            "Movies" -> rows.filterNot { it.id.startsWith("collection_") }.mapNotNull { r ->
+            "Movies" -> kidsFiltered.filterNot { it.id.startsWith("collection_") }.mapNotNull { r ->
                 val items = r.items.filter { it.type == MediaType.MOVIE }
                 if (items.isEmpty()) null else r.copy(items = items)
             }
-            "Series" -> rows.filterNot { it.id.startsWith("collection_") }.mapNotNull { r ->
+            "Series" -> kidsFiltered.filterNot { it.id.startsWith("collection_") }.mapNotNull { r ->
                 val items = r.items.filter { it.type == MediaType.SERIES }
                 if (items.isEmpty()) null else r.copy(items = items)
             }
-            "Servers" -> rows.filter {
+            "Under1h" -> DiscoveryAndLanguageHelper.filterRowsUnderMinutes(kidsFiltered, maxMinutes = 60)
+            "Servers" -> kidsFiltered.filter {
                 it.origin in setOf(SourceOrigin.JELLYFIN, SourceOrigin.EMBY, SourceOrigin.PLEX, SourceOrigin.WEBDAV)
             }
-            else -> rows
+            else -> kidsFiltered
         }
 
         if (!hideUnreleasedContent) base else base.mapNotNull { r ->

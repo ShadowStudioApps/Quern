@@ -311,6 +311,18 @@
     <string name="home_hide_spoilers_label">Hide episode spoilers</string>
     <string name="home_hide_spoilers_help">Masks thumbnails and titles of unwatched episodes until you watch them.</string>
     <string name="detail_spoiler_hidden">Spoiler hidden</string>
+    <string name="detail_previously_on_title">Previously on %1$s</string>
+    <string name="home_cat_under_1h">⏱ ≤ 1h</string>
+    <string name="player_paused_badge">Paused</string>
+    <string name="player_season_complete_title">Season Complete</string>
+    <string name="player_season_complete_desc">You finished the last available episode.</string>
+    <string name="player_season_complete_back">Back to Details</string>
+    <string name="player_season_complete_replay">Replay Episode</string>
+    <string name="profile_kids_mode_label">Kids profile</string>
+    <string name="profile_kids_mode_help">Shows only family and kids-friendly titles on Home and Search.</string>
+    <string name="search_voice_cd">Voice search</string>
+    <string name="search_voice_prompt">Say a movie or show name…</string>
+    <string name="search_voice_unavailable">Voice search is not available on this device.</string>
     <string name="library_empty_webdav">No WebDAV servers configured. Add one in Settings → Services.</string>
 
     <!-- Detail Screen -->

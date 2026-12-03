@@ -90,6 +90,7 @@ import com.quern.app.ui.components.QuernLayoutClass
 import com.quern.app.ui.components.upgradeTmdbBackdropUrl
 import com.quern.app.BuildConfig
 import com.quern.app.R
+import com.quern.app.data.DiscoveryAndLanguageHelper
 import com.quern.app.data.DeviceSourceFilter
 import com.quern.app.data.HonestSourceInfo
 import com.quern.app.data.SourceSelectionReason
@@ -702,6 +703,42 @@ fun DetailScreen(
                                             showMoreMenu = true
                                         }
                                     )
+                                }
+                            }
+                        }
+
+                        // "Previously on..." recap card for series when resuming past Episode 1
+                        val previousEp = DiscoveryAndLanguageHelper.findPreviousEpisode(detail.episodes, state.selectedEpisode)
+                        if (previousEp != null && !previousEp.overview.isNullOrBlank()) {
+                            item(key = "previously_on_card") {
+                                Surface(
+                                    color = palette.glassSurface,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.4f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = qString(
+                                                R.string.detail_previously_on_title,
+                                                "S${previousEp.seasonNumber}E${previousEp.episodeNumber} · ${previousEp.title}"
+                                            ),
+                                            color = palette.accent,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = previousEp.overview.orEmpty(),
+                                            color = Color.White.copy(alpha = 0.82f),
+                                            fontSize = 12.5.sp,
+                                            lineHeight = 17.sp,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }

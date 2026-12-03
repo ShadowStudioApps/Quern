@@ -24,6 +24,7 @@ import androidx.lifecycle.viewModelScope
 import com.quern.app.data.DeviceSourceFilter
 import com.quern.app.data.ReleaseAlertHelper
 import com.quern.app.data.ReleaseNotifier
+import com.quern.app.data.DiscoveryAndLanguageHelper
 import com.quern.app.data.QuernRepository
 import com.quern.app.data.SourceSelectionReason
 import com.quern.app.data.SourceStreamGuard
@@ -1132,7 +1133,16 @@ class QuernViewModel(
         }
         searchJob = viewModelScope.launch {
             _isSearching.value = true
-            _searchResults.value = runSuspendCatching { repository.searchEverywhere(q) }.getOrDefault(emptyList())
+            val isKids = settingsStore.settings.value.activeProfile.isKids
+            val remote = runSuspendCatching { repository.searchEverywhere(q) }.getOrDefault(emptyList())
+            val localMatches = if (DiscoveryAndLanguageHelper.containsArabic(q)) {
+                (favorites.value + _homeRows.value.flatMap { it.items })
+                    .filter { DiscoveryAndLanguageHelper.matchesNormalizedQuery(it.title, q) }
+            } else {
+                emptyList()
+            }
+            val merged = (remote + localMatches).distinctBy { "${it.type}_${it.id}" }
+            _searchResults.value = DiscoveryAndLanguageHelper.filterForKids(merged, isKids)
             _isSearching.value = false
         }
     }

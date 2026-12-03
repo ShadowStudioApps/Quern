@@ -24,7 +24,14 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Surface
 import androidx.compose.material3.CircularProgressIndicator
@@ -232,7 +239,61 @@ fun SearchScreen(
                                 } else false
                             }
                     )
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(8.dp))
+                    val voiceContext = androidx.compose.ui.platform.LocalContext.current
+                    val voicePrompt = qString(R.string.search_voice_prompt)
+                    val voiceUnavailable = qString(R.string.search_voice_unavailable)
+                    var voiceFocused by remember { mutableStateOf(false) }
+                    val voiceLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.StartActivityForResult()
+                    ) { result ->
+                        if (result.resultCode == Activity.RESULT_OK) {
+                            val spoken = result.data
+                                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                                ?.firstOrNull()
+                                ?.trim()
+                            if (!spoken.isNullOrBlank()) {
+                                fieldValue = TextFieldValue(spoken, TextRange(spoken.length))
+                                onQueryChange(spoken)
+                                onSearchSubmit()
+                            }
+                        }
+                    }
+                    Surface(
+                        color = if (voiceFocused) palette.accent else palette.glassSurface,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(
+                            if (voiceFocused) 2.dp else 1.dp,
+                            if (voiceFocused) Color.White else Color.White.copy(alpha = 0.16f)
+                        ),
+                        modifier = Modifier.heightIn(min = 48.dp).tvClickable(
+                            onFocusChangedState = { voiceFocused = it },
+                            onClick = {
+                                keyboard?.hide()
+                                editingSearch = false
+                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                    putExtra(RecognizerIntent.EXTRA_PROMPT, voicePrompt)
+                                }
+                                runCatching { voiceLauncher.launch(intent) }
+                                    .onFailure {
+                                        Toast.makeText(voiceContext, voiceUnavailable, Toast.LENGTH_SHORT).show()
+                                    }
+                            }
+                        )
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Mic,
+                                contentDescription = qString(R.string.search_voice_cd),
+                                tint = if (voiceFocused) palette.onAccent else Color.White
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
                     Surface(
                         color = Color.White,
                         shape = RoundedCornerShape(999.dp),

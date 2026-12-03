@@ -738,11 +738,13 @@ fun LumaHeroBanner(
     val heroTextShadow = remember {
         Shadow(color = Color.Black.copy(alpha = 0.68f), offset = Offset(0f, 1.5f), blurRadius = 5f)
     }
-    val categories = remember(strings) {
+    val underOneHourLabel = qString(R.string.home_cat_under_1h)
+    val categories = remember(strings, underOneHourLabel) {
         listOf(
             "All" to strings.all,
             "Movies" to strings.movies,
             "Series" to strings.series,
+            "Under1h" to underOneHourLabel,
             "Servers" to strings.servers
         )
     }

@@ -302,7 +302,9 @@ data class UserProfile(
     /** Built-in light-painting background key (see ui/components/ProfileBackgrounds.kt); null = Midnight (theme default). */
     val backgroundKey: String? = null,
     /** Optional custom HTTPS background image URL; dimmed for readability, falls back to backgroundKey on error. */
-    val backgroundUrl: String? = null
+    val backgroundUrl: String? = null,
+    /** Kids profile mode: restricts catalogs and search to family/kids-safe genres. */
+    val isKids: Boolean = false
 ) {
     val isLocked: Boolean get() = !pinCode.isNullOrBlank()
 }
