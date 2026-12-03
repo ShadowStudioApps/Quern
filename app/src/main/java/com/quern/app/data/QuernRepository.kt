@@ -132,6 +132,13 @@ class QuernRepository(
         codecMemoryStore?.recordResult(source, succeeded)
     }
 
+    suspend fun getWorkedTitleIds(): Set<String> =
+        sourceMemoryDao.allWithSuccesses()
+            .asSequence()
+            .filter { !SourceStreamGuard.isSuspectText(it.lastTitle) }
+            .map { it.titleId }
+            .toSet()
+
     suspend fun recordPlaybackSourceResult(title: MediaItem, source: StreamSource, succeeded: Boolean) {
         if (source.addonId.isNullOrBlank()) return
         if (succeeded && SourceStreamGuard.isSuspectStreamText(source)) return

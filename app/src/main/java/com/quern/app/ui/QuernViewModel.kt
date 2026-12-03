@@ -22,6 +22,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.quern.app.data.DeviceSourceFilter
+import com.quern.app.data.ReleaseAlertHelper
+import com.quern.app.data.ReleaseNotifier
 import com.quern.app.data.QuernRepository
 import com.quern.app.data.SourceSelectionReason
 import com.quern.app.data.SourceStreamGuard
@@ -609,6 +611,21 @@ class QuernViewModel(
     private val _homeRows = MutableStateFlow<List<CatalogRow>>(emptyList())
     val homeRows: StateFlow<List<CatalogRow>> = _homeRows.asStateFlow()
 
+    private val _readyTitleKeys = MutableStateFlow<Set<String>>(emptySet())
+    val readyTitleKeys: StateFlow<Set<String>> = _readyTitleKeys.asStateFlow()
+
+    private val releaseNotifier: ReleaseNotifier? by lazy { appContext?.let(::ReleaseNotifier) }
+
+    fun refreshReadyTitleKeys() {
+        viewModelScope.launch {
+            val worked = runSuspendCatching { repository.getWorkedTitleIds() }.getOrDefault(emptySet())
+            _readyTitleKeys.value = ReleaseAlertHelper.buildReadyTitleKeys(
+                cloudItems = _cloudItems.value,
+                workedTitleIds = worked
+            )
+        }
+    }
+
     private val _isLoadingHome = MutableStateFlow(false)
     val isLoadingHome: StateFlow<Boolean> = _isLoadingHome.asStateFlow()
 
@@ -1013,7 +1030,29 @@ class QuernViewModel(
                     homeRowOrder = appSettings.value.homeRowOrder,
                     skipBackgroundBatches = isSafeMode
                 ) { rows, isComplete ->
-                    _homeRows.value = rows
+                    val releasedToday = ReleaseAlertHelper.findReleasedToday(
+                        rows = rows,
+                        favorites = favorites.value
+                    )
+                    val withReleasedToday = if (releasedToday.isNotEmpty()) {
+                        val rowTitle = localizedMessage(R.string.home_released_today_title)
+                        val todayRow = CatalogRow(
+                            id = ReleaseAlertHelper.RELEASED_TODAY_ROW_ID,
+                            title = rowTitle,
+                            origin = SourceOrigin.TMDB,
+                            items = releasedToday
+                        )
+                        listOf(todayRow) + rows.filterNot { it.id == ReleaseAlertHelper.RELEASED_TODAY_ROW_ID }
+                    } else {
+                        rows
+                    }
+                    _homeRows.value = withReleasedToday
+                    if (isComplete && releasedToday.isNotEmpty()) {
+                        releaseNotifier?.notifyIfNeeded(releasedToday)
+                    }
+                    if (isComplete) {
+                        refreshReadyTitleKeys()
+                    }
                     if (rows.isNotEmpty()) {
                         metricsTracker.recordHomeFirstRowLoaded()
                     }

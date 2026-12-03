@@ -680,11 +680,13 @@ fun QuernApp(
                                 val showEmptyTvQr = isTvHardware(context) &&
                                     currentTab == QuernTab.HOME && !showingDetail && homeAddons.isEmpty()
                                 val collectionSet by viewModel.collections.collectAsState()
+                                val readyTitleKeys by viewModel.readyTitleKeys.collectAsState()
                                 HomeScreen(
                                     rows = homeRows,
                                     continueWatching = continueWatching,
                                     isLoading = isLoadingHome || waitingForFirstPull,
                                     isTv = isTv,
+                                    readyTitleKeys = readyTitleKeys,
                                     onItemClick = { item ->
                                         if (item.id.startsWith("folder_") && item.origin == com.quern.app.domain.model.SourceOrigin.DIRECT) {
                                             collectionSet.asSequence().flatMap { it.folders.asSequence() }

@@ -296,6 +296,12 @@
     <string name="debrid_queue_section">Uncached / Downloading Queue (%1$d)</string>
     <string name="debrid_ready_section">Ready to Play (%1$d)</string>
     <string name="debrid_queue_caching_hint">Caching on Debrid — refresh to check progress</string>
+    <string name="badge_ready">⚡ Ready</string>
+    <string name="home_released_today_title">Released Today</string>
+    <string name="notif_released_today_channel">Released Today</string>
+    <string name="notif_released_today_title">New in Quern today</string>
+    <string name="notif_released_today_body_single">%1$s is out today.</string>
+    <string name="notif_released_today_body_multi">%1$s and %2$d more released today.</string>
     <string name="library_empty_webdav">No WebDAV servers configured. Add one in Settings → Services.</string>
 
     <!-- Detail Screen -->

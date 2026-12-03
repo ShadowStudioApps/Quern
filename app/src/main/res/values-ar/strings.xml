@@ -296,6 +296,12 @@
     <string name="debrid_queue_section">طابور الملفات غير المكاش (%1$d)</string>
     <string name="debrid_ready_section">جاهز للتشغيل (%1$d)</string>
     <string name="debrid_queue_caching_hint">جاري التحميل على Debrid — حدّث لمتابعة التقدّم</string>
+    <string name="badge_ready">⚡ جاهز</string>
+    <string name="home_released_today_title">نزل اليوم</string>
+    <string name="notif_released_today_channel">إصدارات اليوم</string>
+    <string name="notif_released_today_title">نزل اليوم في Quern</string>
+    <string name="notif_released_today_body_single">%1$s نزل اليوم.</string>
+    <string name="notif_released_today_body_multi">%1$s و %2$d عناوين أخرى نزلت اليوم.</string>
     <string name="library_empty_webdav">لم يتم إعداد سيرفرات WebDAV. أضف سيرفر من الإعدادات ← الخدمات.</string>
 
     <!-- شاشة التفاصيل -->

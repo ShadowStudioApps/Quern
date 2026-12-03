@@ -1,6 +1,7 @@
 package com.quern.app.ui.components
 
 import com.quern.app.R
+import com.quern.app.data.ReleaseAlertHelper
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.draw.drawBehind
@@ -1338,6 +1339,7 @@ fun LumaMediaCarouselRow(
     cardShape: CardShapePreset = CardShapePreset.PORTRAIT,
     cardCorner: CardCornerPreset = CardCornerPreset.ROUNDED,
     showPosterLabels: Boolean = true,
+    readyTitleKeys: Set<String> = emptySet(),
     onItemClick: (MediaItem) -> Unit,
     onItemFocused: ((MediaItem, Int) -> Unit)? = null,
     onPreloadNextItems: ((List<MediaItem>) -> Unit)? = null,
@@ -1442,12 +1444,16 @@ fun LumaMediaCarouselRow(
                             onDispose { onFirstItemAttachedChanged(false) }
                         }
                     }
+                    val readyBadgeLabel = if (readyTitleKeys.isNotEmpty() && ReleaseAlertHelper.isItemReady(item, readyTitleKeys)) {
+                        qString(R.string.badge_ready)
+                    } else null
                     LumaPosterCard(
                         item = item,
                         cardSize = cardSize,
                         cardShape = if (row.id.startsWith("collection_")) CardShapePreset.LANDSCAPE else cardShape,
                         cardCorner = cardCorner,
                         showPosterLabels = showPosterLabels || row.id.startsWith("collection_"),
+                        readyBadgeLabel = readyBadgeLabel,
                         onClick = {
                             onSaveScroll?.invoke(rowListState.firstVisibleItemIndex, rowListState.firstVisibleItemScrollOffset)
                             onItemSelectedKey?.invoke(itemKey, index)
@@ -1493,6 +1499,7 @@ fun LumaPosterCard(
     cardCorner: CardCornerPreset = CardCornerPreset.ROUNDED,
     showPosterLabels: Boolean = true,
     fillGridWidth: Boolean = false,
+    readyBadgeLabel: String? = null,
     onClick: () -> Unit,
     onFocused: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -1624,6 +1631,22 @@ fun LumaPosterCard(
                         modifier = Modifier.align(Alignment.BottomStart)
                     )
                 }
+            }
+
+            // "Ready" badge when title is cached in Debrid cloud or has a known working source
+            if (!readyBadgeLabel.isNullOrBlank()) {
+                Text(
+                    text = readyBadgeLabel,
+                    color = Color(0xFF04140B),
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(5.dp)
+                        .background(Color(0xFF22C55E).copy(alpha = 0.92f), PillShape)
+                        .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                )
             }
 
             // Show rating and primary genre on focused cards ONLY (zero extra nodes on idle cards)
