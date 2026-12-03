@@ -84,6 +84,7 @@ import com.quern.app.domain.model.TmdbConfig
 import com.quern.app.domain.model.TraktAuthState
 import com.quern.app.domain.model.TraktDeviceCode
 import com.quern.app.domain.model.WatchProgress
+import com.quern.app.player.HomeFeaturesPolicy
 import com.quern.app.player.PlaybackRequest
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -646,6 +647,22 @@ class QuernViewModel(
 
     private val _activePlayback = MutableStateFlow<PlaybackRequest?>(null)
     val activePlayback: StateFlow<PlaybackRequest?> = _activePlayback.asStateFlow()
+
+    private val _watchTogetherProfileIds = MutableStateFlow<Set<String>>(emptySet())
+    val watchTogetherProfileIds: StateFlow<Set<String>> = _watchTogetherProfileIds.asStateFlow()
+
+    fun toggleWatchTogetherProfile(profileId: String) {
+        val active = activeProfileId()
+        _watchTogetherProfileIds.value = HomeFeaturesPolicy.toggleCompanionProfile(
+            activeProfileId = active,
+            currentCompanions = _watchTogetherProfileIds.value,
+            targetProfileId = profileId
+        )
+    }
+
+    fun clearWatchTogether() {
+        _watchTogetherProfileIds.value = emptySet()
+    }
 
     private val _cloudItems = MutableStateFlow<List<DebridCloudItem>>(emptyList())
     val cloudItems: StateFlow<List<DebridCloudItem>> = _cloudItems.asStateFlow()
@@ -1848,9 +1865,15 @@ class QuernViewModel(
             lastScrobbleContentId = req.contentId
             lastScrobbleAction = action
         }
+        val validProfileIds = settingsStore.settings.value.profiles.map { it.id }.toSet()
+        val extraProfiles = HomeFeaturesPolicy.resolveWatchTogetherProfileIds(
+            activeProfileId = activeProfileId(),
+            companionProfileIds = _watchTogetherProfileIds.value,
+            allProfileIds = validProfileIds
+        ).drop(1).toSet()
         viewModelScope.launch {
             repository.saveWatchProgress(
-                WatchProgress(
+                progress = WatchProgress(
                     contentId = req.contentId,
                     title = req.title,
                     type = req.mediaType,
@@ -1861,7 +1884,8 @@ class QuernViewModel(
                     episodeId = req.episodeId,
                     episodeLabel = req.subtitle,
                     lastStreamUrl = req.stream.url
-                )
+                ),
+                extraProfileIds = extraProfiles
             )
             if (shouldScrobble) {
                 val pct = (positionMs.toFloat() / durationMs.toFloat()) * 100f

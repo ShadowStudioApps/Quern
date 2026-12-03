@@ -51,9 +51,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -268,6 +270,8 @@ fun QuernPlayerScreen(
     request: PlaybackRequest,
     settings: AppSettings,
     okHttpClient: OkHttpClient,
+    watchTogetherProfileIds: Set<String> = emptySet(),
+    onToggleWatchTogetherProfile: (String) -> Unit = {},
     onProgressUpdate: (positionMs: Long, durationMs: Long, isPlaying: Boolean) -> Unit,
     onPlaybackStop: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> },
     onPlayNextEpisode: (isAutoPlay: Boolean) -> Unit = {},
@@ -403,6 +407,8 @@ fun QuernPlayerScreen(
     var showSubtitleDialog by remember { mutableStateOf(false) }
     var showSpeedDialog by remember { mutableStateOf(false) }
     var showSkipMarkersDialog by remember { mutableStateOf(false) }
+    var showWatchTogetherDialog by remember { mutableStateOf(false) }
+    var finishEpisodeAndStop by remember(request.sessionId) { mutableStateOf(false) }
     var showEngineDialog by remember { mutableStateOf(false) }
     var showSwitchSourceDialog by remember(request.sessionId) { mutableStateOf(false) }
     var switchDialogNotice by remember(request.sessionId) { mutableStateOf<String?>(null) }
@@ -439,7 +445,7 @@ fun QuernPlayerScreen(
 
     val anyModalOpen = showAudioDialog || showSubtitleDialog || showSpeedDialog ||
         showEngineDialog || showSwitchSourceDialog || showSubtitleSyncBar ||
-        showStillWatchingDialog || showSkipMarkersDialog
+        showStillWatchingDialog || showSkipMarkersDialog || showWatchTogetherDialog
 
     var detectedRecapStartMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
     var detectedRecapEndMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
@@ -519,7 +525,8 @@ fun QuernPlayerScreen(
         (effectiveOutroEndMs == null || currentPosMs <= effectiveOutroEndMs)
     val showNextEpisodeCard = !request.nextEpisodeTitle.isNullOrBlank() &&
         settings.skipOutroEnabled &&
-        inOutroWindow && !nextEpisodeCancelled && !showSubtitleSyncBar && !showSkipMarkersDialog
+        !finishEpisodeAndStop &&
+        inOutroWindow && !nextEpisodeCancelled && !showSubtitleSyncBar && !showSkipMarkersDialog && !showWatchTogetherDialog
 
     LaunchedEffect(showNextEpisodeCard, settings.autoPlayNext) {
         if (showNextEpisodeCard && settings.autoPlayNext && !nextEpisodeTriggered) {
@@ -693,6 +700,7 @@ fun QuernPlayerScreen(
             }
             showSubtitleSyncBar -> showSubtitleSyncBar = false
             showSkipMarkersDialog -> showSkipMarkersDialog = false
+            showWatchTogetherDialog -> showWatchTogetherDialog = false
             showSwitchSourceDialog -> showSwitchSourceDialog = false
             showEngineDialog -> showEngineDialog = false
             showAudioDialog -> showAudioDialog = false
@@ -1025,10 +1033,14 @@ fun QuernPlayerScreen(
                             onProgressUpdate(dur, dur, false)
                         }
                         onPlaybackStop(dur, dur)
-                        if (settings.autoPlayNext &&
-                            !request.nextEpisodeTitle.isNullOrBlank() &&
-                            !nextEpisodeCancelled &&
-                            !nextEpisodeTriggered
+                        if (finishEpisodeAndStop) {
+                            exitPlayer(overridePosMs = dur, overrideDurMs = dur)
+                        } else if (HomeFeaturesPolicy.shouldAutoPlayNextEpisode(
+                                autoPlaySettingEnabled = settings.autoPlayNext,
+                                hasNextEpisode = !request.nextEpisodeTitle.isNullOrBlank(),
+                                nextEpisodeCancelled = nextEpisodeCancelled,
+                                finishEpisodeAndStop = finishEpisodeAndStop
+                            ) && !nextEpisodeTriggered
                         ) {
                             nextEpisodeTriggered = true
                             onPlayNextEpisode(true)
@@ -2141,6 +2153,31 @@ fun QuernPlayerScreen(
                             )
                         }
 
+                        // 6c. Finish Episode & Stop (Sleep timer at end of current episode/movie)
+                        val finishStopOnText = qString(R.string.player_finish_episode_stop_on)
+                        val finishStopOffText = qString(R.string.player_finish_episode_stop_off)
+                        PlayerMinimalIconButton(
+                            icon = Icons.Default.Bedtime,
+                            contentDescription = qString(R.string.player_finish_episode_stop_cd),
+                            highlighted = finishEpisodeAndStop,
+                            onClick = {
+                                finishEpisodeAndStop = !finishEpisodeAndStop
+                                seekToast = if (finishEpisodeAndStop) finishStopOnText else finishStopOffText
+                            }
+                        )
+
+                        // 6d. Watch Together (multi-profile sync when household has > 1 profile)
+                        if (settings.profiles.size > 1) {
+                            PlayerMinimalIconButton(
+                                icon = Icons.Default.Group,
+                                contentDescription = qString(R.string.player_watch_together_title),
+                                highlighted = watchTogetherProfileIds.isNotEmpty(),
+                                onClick = {
+                                    showWatchTogetherDialog = true
+                                }
+                            )
+                        }
+
                         // 7. Playback Info (i)
                         PlayerMinimalIconButton(
                             icon = Icons.Default.Info,
@@ -2580,6 +2617,89 @@ fun QuernPlayerScreen(
                 showSubtitleDialog = false
             },
             onDismiss = { showSubtitleDialog = false }
+        )
+    }
+
+    if (showWatchTogetherDialog && settings.profiles.size > 1) {
+        AlertDialog(
+            onDismissRequest = { showWatchTogetherDialog = false },
+            containerColor = palette.surfaceElevated,
+            title = {
+                Text(
+                    text = qString(R.string.player_watch_together_title),
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = qString(R.string.player_watch_together_desc),
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 12.sp
+                    )
+                    settings.profiles.forEach { profile ->
+                        val isActive = profile.id == settings.activeProfileId
+                        val isSelected = isActive || profile.id in watchTogetherProfileIds
+                        var focused by remember { mutableStateOf(false) }
+                        Surface(
+                            color = when {
+                                focused -> accent.copy(alpha = 0.25f)
+                                isSelected -> accent.copy(alpha = 0.14f)
+                                else -> Color.White.copy(alpha = 0.05f)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                if (focused) 2.dp else 1.dp,
+                                when {
+                                    focused -> Color.White
+                                    isSelected -> accent.copy(alpha = 0.7f)
+                                    else -> Color.White.copy(alpha = 0.12f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .tvClickable(
+                                    onFocusChangedState = { focused = it },
+                                    onClick = {
+                                        if (!isActive) onToggleWatchTogetherProfile(profile.id)
+                                    }
+                                )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = profile.name,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (isActive) {
+                                    Text(
+                                        text = qString(R.string.player_watch_together_active_badge),
+                                        color = accent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                } else if (isSelected) {
+                                    Icon(Icons.Default.Check, null, tint = accent, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                PlayerPillButton(
+                    label = if (isAr) "تم" else "Done",
+                    isPrimary = true,
+                    onClick = { showWatchTogetherDialog = false }
+                )
+            }
         )
     }
 

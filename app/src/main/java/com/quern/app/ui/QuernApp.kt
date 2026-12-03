@@ -523,11 +523,14 @@ fun QuernApp(
 
         val introDbClient = remember(okHttpClient) { IntroDbClient(okHttpClient) }
         val playback = activePlayback
+        val watchTogetherProfileIds by viewModel.watchTogetherProfileIds.collectAsState()
         if (playback != null) {
             QuernPlayerScreen(
                 request = playback,
                 settings = settings,
                 okHttpClient = okHttpClient,
+                watchTogetherProfileIds = watchTogetherProfileIds,
+                onToggleWatchTogetherProfile = { id -> viewModel.toggleWatchTogetherProfile(id) },
                 onProgressUpdate = { pos, dur, playing -> viewModel.onPlaybackProgress(pos, dur, playing) },
                 onPlaybackStop = { pos, dur -> viewModel.onPlaybackStopped(pos, dur) },
                 onPlayNextEpisode = { isAuto -> viewModel.playNextEpisode(isAutoPlay = isAuto) },

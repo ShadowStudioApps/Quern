@@ -229,26 +229,36 @@ class QuernRepository(
         }
     }
 
-    suspend fun saveWatchProgress(progress: WatchProgress) {
+    suspend fun saveWatchProgress(
+        progress: WatchProgress,
+        extraProfileIds: Set<String> = emptySet()
+    ) {
         if (progress.durationMs <= 0L) return
         val pid = currentProfileId()
-        val entity = WatchHistoryEntity(
-            profileId = pid,
-            contentId = progress.contentId,
-            title = progress.title,
-            mediaType = progress.type.stremioValue,
-            posterUrl = progress.posterUrl,
-            backdropUrl = progress.backdropUrl,
-            positionMs = progress.positionMs,
-            durationMs = progress.durationMs,
-            episodeId = progress.episodeId,
-            episodeLabel = progress.episodeLabel,
-            lastStreamUrl = progress.lastStreamUrl,
-            updatedAt = System.currentTimeMillis()
-        )
+        val now = System.currentTimeMillis()
+        val targetProfiles = LinkedHashSet<String>().apply {
+            add(pid)
+            extraProfileIds.forEach { if (it.isNotBlank()) add(it) }
+        }
         database.withTransaction {
-            tombstoneDao.delete(KIND_PROGRESS, pid, progress.contentId)
-            historyDao.upsert(entity)
+            for (profile in targetProfiles) {
+                val entity = WatchHistoryEntity(
+                    profileId = profile,
+                    contentId = progress.contentId,
+                    title = progress.title,
+                    mediaType = progress.type.stremioValue,
+                    posterUrl = progress.posterUrl,
+                    backdropUrl = progress.backdropUrl,
+                    positionMs = progress.positionMs,
+                    durationMs = progress.durationMs,
+                    episodeId = progress.episodeId,
+                    episodeLabel = progress.episodeLabel,
+                    lastStreamUrl = progress.lastStreamUrl,
+                    updatedAt = now
+                )
+                tombstoneDao.delete(KIND_PROGRESS, profile, progress.contentId)
+                historyDao.upsert(entity)
+            }
         }
     }
 
