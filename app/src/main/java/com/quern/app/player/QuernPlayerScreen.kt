@@ -107,6 +107,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -145,6 +146,10 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.quern.app.R
 import com.quern.app.data.SourceStreamGuard
+import com.quern.app.data.local.SeriesSkipTimings
+import com.quern.app.data.metadata.ChapterSegmentKind
+import com.quern.app.data.metadata.DetectedSkipSegments
+import com.quern.app.data.metadata.IntroDbClient
 import com.quern.app.domain.model.AppLanguage
 import com.quern.app.domain.model.AppSettings
 import com.quern.app.domain.model.DefaultAspectMode
@@ -192,7 +197,8 @@ data class PlaybackRequest(
     val expectedRuntimeMinutes: Int? = null,
     val availableSources: List<StreamSource> = emptyList(),
     val failoverQueue: List<StreamSource> = emptyList(),
-    val pauseForStillWatching: Boolean = false
+    val pauseForStillWatching: Boolean = false,
+    val seriesSkipTimings: SeriesSkipTimings? = null
 )
 
 private data class TrackOption(
@@ -212,9 +218,9 @@ private data class TrackPreferenceState(
 
 private const val MAX_AUTO_FAILOVER_ATTEMPTS = 3
 private const val EARLY_ERROR_WINDOW_MS = 15_000L
-private val PlayerTimelineBase = Color(0xFFA599A8)
-private val PlayerTimelineMid = Color(0xFFC2ABD9)
-private val PlayerTimelinePeak = Color(0xFFE7D6F7)
+private val PlayerTimelinePlayedStart = Color(0xFFE2E8F0)
+private val PlayerTimelinePlayedEnd = Color(0xFFFFFFFF)
+private val PlayerEpisodeLabelTint = Color(0xFFCBD5E1)
 
 @UnstableApi
 private class OffsetSubtitleParserFactory(
@@ -265,6 +271,8 @@ fun QuernPlayerScreen(
     onPlayNextEpisode: (isAutoPlay: Boolean) -> Unit = {},
     onPreloadNextEpisode: () -> Unit = {},
     onUserInteraction: () -> Unit = {},
+    onSaveSeriesSkipTimings: (SeriesSkipTimings) -> Unit = {},
+    onFetchAutoSkipSegments: suspend () -> DetectedSkipSegments? = { null },
     onResolveStream: suspend (StreamSource) -> StreamSource? = { it.takeIf { s -> s.isDirectlyPlayable } },
     onActiveStreamChanged: (StreamSource) -> Unit = {},
     onRecordSourceResult: (StreamSource, Boolean) -> Unit = { _, _ -> },
@@ -286,14 +294,14 @@ fun QuernPlayerScreen(
     val switchingSourceText = qString(R.string.player_switching_source)
     val failoverExhaustedText = qString(R.string.player_failover_exhausted)
     val shortStreamRejectedText = qString(R.string.player_short_stream_rejected)
-    val episodeDisplayLabel = remember(
+    val compactEpisodeCode = remember(
         request.sessionId,
         request.mediaType,
         request.subtitle,
         request.episodeId,
         request.contentId
     ) {
-        SeriesPlaybackPolicy.formatEpisodeDisplayLabel(
+        SeriesPlaybackPolicy.formatCompactEpisodeCode(
             mediaType = request.mediaType,
             subtitle = request.subtitle,
             episodeId = request.episodeId,
@@ -390,6 +398,7 @@ fun QuernPlayerScreen(
     var showAudioDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
     var showSpeedDialog by remember { mutableStateOf(false) }
+    var showSkipMarkersDialog by remember { mutableStateOf(false) }
     var showEngineDialog by remember { mutableStateOf(false) }
     var showSwitchSourceDialog by remember(request.sessionId) { mutableStateOf(false) }
     var switchDialogNotice by remember(request.sessionId) { mutableStateOf<String?>(null) }
@@ -405,6 +414,7 @@ fun QuernPlayerScreen(
     var subtitleOffsetMs by remember(request.sessionId) { mutableLongStateOf(settings.defaultSubtitleOffsetMs) }
     var appliedSubtitleOffsetMs by remember(request.sessionId) { mutableLongStateOf(settings.defaultSubtitleOffsetMs) }
 
+    var recapDismissed by remember(request.sessionId) { mutableStateOf(false) }
     var introDismissed by remember(request.sessionId) { mutableStateOf(false) }
     var nextEpisodeCancelled by remember(request.sessionId) { mutableStateOf(false) }
     var nextEpisodeTriggered by remember(request.sessionId) { mutableStateOf(false) }
@@ -413,23 +423,61 @@ fun QuernPlayerScreen(
     }
 
     val anyModalOpen = showAudioDialog || showSubtitleDialog || showSpeedDialog ||
-        showEngineDialog || showSwitchSourceDialog || showSubtitleSyncBar || showStillWatchingDialog
+        showEngineDialog || showSwitchSourceDialog || showSubtitleSyncBar ||
+        showStillWatchingDialog || showSkipMarkersDialog
 
+    var detectedRecapStartMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
+    var detectedRecapEndMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
     var detectedIntroStartMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
     var detectedIntroEndMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
     var detectedOutroStartMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
     var detectedOutroEndMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
+    var autoSkipSegments by remember(request.sessionId) { mutableStateOf<DetectedSkipSegments?>(null) }
 
-    val effectiveIntroStartMs = request.introStartMs ?: detectedIntroStartMs
-    val effectiveIntroEndMs = request.introEndMs ?: detectedIntroEndMs
+    LaunchedEffect(request.sessionId) {
+        autoSkipSegments = runCatching { onFetchAutoSkipSegments() }.getOrNull()
+    }
+
+    val savedSkipTimings = request.seriesSkipTimings
+    val savedRecap = savedSkipTimings?.takeIf { it.hasValidRecap }
+    val effectiveRecapStartMs = savedRecap?.recapStartMs ?: detectedRecapStartMs ?: autoSkipSegments?.recapStartMs
+    val effectiveRecapEndMs = savedRecap?.recapEndMs ?: detectedRecapEndMs ?: autoSkipSegments?.recapEndMs
+    val hasRealRecapMarkers = effectiveRecapStartMs != null &&
+        effectiveRecapEndMs != null &&
+        effectiveRecapEndMs > effectiveRecapStartMs
+    val showSkipRecap = settings.skipIntroEnabled &&
+        hasRealRecapMarkers &&
+        !recapDismissed &&
+        currentPosMs in effectiveRecapStartMs!!..effectiveRecapEndMs!! &&
+        !showSubtitleSyncBar &&
+        !showSkipMarkersDialog
+    val skipRecapProgress = if (hasRealRecapMarkers) {
+        ((currentPosMs - effectiveRecapStartMs!!).toFloat() /
+            (effectiveRecapEndMs!! - effectiveRecapStartMs).coerceAtLeast(1L).toFloat())
+            .coerceIn(0.06f, 1f)
+    } else {
+        0f
+    }
+
+    val savedIntro = savedSkipTimings?.takeIf { it.hasValidIntro }
+    val effectiveIntroStartMs = savedIntro?.introStartMs
+        ?: request.introStartMs
+        ?: detectedIntroStartMs
+        ?: autoSkipSegments?.introStartMs
+    val effectiveIntroEndMs = savedIntro?.introEndMs
+        ?: request.introEndMs
+        ?: detectedIntroEndMs
+        ?: autoSkipSegments?.introEndMs
     val hasRealIntroMarkers = effectiveIntroStartMs != null &&
         effectiveIntroEndMs != null &&
         effectiveIntroEndMs > effectiveIntroStartMs
     val showSkipIntro = settings.skipIntroEnabled &&
         hasRealIntroMarkers &&
         !introDismissed &&
+        !showSkipRecap &&
         currentPosMs in effectiveIntroStartMs!!..effectiveIntroEndMs!! &&
-        !showSubtitleSyncBar
+        !showSubtitleSyncBar &&
+        !showSkipMarkersDialog
     val skipIntroProgress = if (hasRealIntroMarkers) {
         ((currentPosMs - effectiveIntroStartMs!!).toFloat() /
             (effectiveIntroEndMs!! - effectiveIntroStartMs).coerceAtLeast(1L).toFloat())
@@ -438,8 +486,17 @@ fun QuernPlayerScreen(
         0f
     }
 
-    val effectiveOutroStartMs = request.outroStartMs ?: detectedOutroStartMs
-    val effectiveOutroEndMs = request.outroEndMs ?: detectedOutroEndMs
+    val savedOutroStartMs = savedSkipTimings?.resolveOutroStartMs(durationMs)
+    val effectiveOutroStartMs = savedOutroStartMs
+        ?: request.outroStartMs
+        ?: detectedOutroStartMs
+        ?: autoSkipSegments?.outroStartMs
+    val effectiveOutroEndMs = when {
+        savedOutroStartMs != null -> null
+        request.outroStartMs != null -> request.outroEndMs
+        detectedOutroStartMs != null -> detectedOutroEndMs
+        else -> autoSkipSegments?.outroEndMs
+    }
     val hasRealOutroMarkers = effectiveOutroStartMs != null &&
         (effectiveOutroEndMs == null || effectiveOutroEndMs > effectiveOutroStartMs)
     val inOutroWindow = hasRealOutroMarkers &&
@@ -447,7 +504,7 @@ fun QuernPlayerScreen(
         (effectiveOutroEndMs == null || currentPosMs <= effectiveOutroEndMs)
     val showNextEpisodeCard = !request.nextEpisodeTitle.isNullOrBlank() &&
         settings.skipOutroEnabled &&
-        inOutroWindow && !nextEpisodeCancelled && !showSubtitleSyncBar
+        inOutroWindow && !nextEpisodeCancelled && !showSubtitleSyncBar && !showSkipMarkersDialog
 
     LaunchedEffect(showNextEpisodeCard, settings.autoPlayNext) {
         if (showNextEpisodeCard && settings.autoPlayNext && !nextEpisodeTriggered) {
@@ -465,7 +522,9 @@ fun QuernPlayerScreen(
 
     val rootFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
+    val skipRecapFocusRequester = remember { FocusRequester() }
     val skipIntroFocusRequester = remember { FocusRequester() }
+    val skipMarkersFocusRequester = remember { FocusRequester() }
     val syncBarFocusRequester = remember { FocusRequester() }
     val seekBarFocusRequester = remember { FocusRequester() }
     val speedFocusRequester = remember { FocusRequester() }
@@ -600,6 +659,7 @@ fun QuernPlayerScreen(
                 exitPlayer()
             }
             showSubtitleSyncBar -> showSubtitleSyncBar = false
+            showSkipMarkersDialog -> showSkipMarkersDialog = false
             showSwitchSourceDialog -> showSwitchSourceDialog = false
             showEngineDialog -> showEngineDialog = false
             showAudioDialog -> showAudioDialog = false
@@ -998,19 +1058,22 @@ fun QuernPlayerScreen(
                                 title = sub.values.first()
                             }
                         }
-                        val lower = title.lowercase()
-                        if ((lower.contains("intro") || lower.contains("opening")) &&
-                            entry.endTimeMs > entry.startTimeMs &&
-                            entry.startTimeMs >= 0
-                        ) {
-                            detectedIntroStartMs = entry.startTimeMs.toLong()
-                            detectedIntroEndMs = entry.endTimeMs.toLong()
-                        } else if ((lower.contains("outro") || lower.contains("credits") || lower.contains("ending")) &&
-                            entry.endTimeMs > entry.startTimeMs &&
-                            entry.startTimeMs >= 0
-                        ) {
-                            detectedOutroStartMs = entry.startTimeMs.toLong()
-                            detectedOutroEndMs = entry.endTimeMs.toLong()
+                        if (entry.endTimeMs > entry.startTimeMs && entry.startTimeMs >= 0) {
+                            when (IntroDbClient.classifyChapterTitle(title)) {
+                                ChapterSegmentKind.RECAP -> {
+                                    detectedRecapStartMs = entry.startTimeMs.toLong()
+                                    detectedRecapEndMs = entry.endTimeMs.toLong()
+                                }
+                                ChapterSegmentKind.INTRO -> {
+                                    detectedIntroStartMs = entry.startTimeMs.toLong()
+                                    detectedIntroEndMs = entry.endTimeMs.toLong()
+                                }
+                                ChapterSegmentKind.OUTRO -> {
+                                    detectedOutroStartMs = entry.startTimeMs.toLong()
+                                    detectedOutroEndMs = entry.endTimeMs.toLong()
+                                }
+                                null -> Unit
+                            }
                         }
                     }
                 }
@@ -1097,13 +1160,14 @@ fun QuernPlayerScreen(
     // - When Subtitle Sync Bar opens -> focus sync controls
     // - When Controls HUD opens -> focus Play/Pause so user can navigate ALL HUD buttons (Subtitles, Sync, Audio, Skip, etc.)
     // - When Controls HUD hides -> focus Skip Intro if visible, else root box
-    LaunchedEffect(controlsVisible, showSubtitleSyncBar, showSkipIntro) {
+    LaunchedEffect(controlsVisible, showSubtitleSyncBar, showSkipRecap, showSkipIntro) {
         if (anyModalOpen || pendingDialogReturn) return@LaunchedEffect
         delay(60L)
         if (anyModalOpen || pendingDialogReturn) return@LaunchedEffect
         when {
             showSubtitleSyncBar -> runCatching { syncBarFocusRequester.requestFocus() }
             controlsVisible -> runCatching { playPauseFocusRequester.requestFocus() }
+            showSkipRecap -> runCatching { skipRecapFocusRequester.requestFocus() }
             showSkipIntro -> runCatching { skipIntroFocusRequester.requestFocus() }
             else -> runCatching { rootFocusRequester.requestFocus() }
         }
@@ -1188,8 +1252,8 @@ fun QuernPlayerScreen(
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                        // If Skip Intro pill is visible & focused, let its onClick handle OK!
-                        if (showSkipIntro) {
+                        // If Skip Recap / Skip Intro pill is visible & focused, let its onClick handle OK!
+                        if (showSkipRecap || showSkipIntro) {
                             false
                         } else {
                             controlsVisible = true
@@ -1275,8 +1339,8 @@ fun QuernPlayerScreen(
                 title = request.title,
                 backdropUrl = request.backdropUrl ?: request.posterUrl,
                 showFullBackdrop = !hasRenderedFirstFrame && !isSwitchingSource,
-                subtitle = if (!episodeDisplayLabel.isNullOrBlank()) {
-                    "$episodeDisplayLabel  •  $statusText"
+                subtitle = if (!compactEpisodeCode.isNullOrBlank()) {
+                    "$compactEpisodeCode  ·  $statusText"
                 } else {
                     statusText
                 },
@@ -1321,6 +1385,73 @@ fun QuernPlayerScreen(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
+            }
+        }
+
+        // Sleek White "⏭ Skip Recap" Pill at Bottom-Left (TV-Remote Focusable & Clickable)
+        AnimatedVisibility(
+            visible = showSkipRecap && errorMessage == null,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(140)),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 26.dp, bottom = if (controlsVisible) 118.dp else 32.dp)
+        ) {
+            var recapFocused by remember { mutableStateOf(false) }
+            val skippedRecapText = qString(R.string.player_skipped_recap)
+            Surface(
+                color = Color.White,
+                shape = RoundedCornerShape(14.dp),
+                border = if (recapFocused) BorderStroke(3.dp, palette.focusRing) else null,
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .focusRequester(skipRecapFocusRequester)
+                    .clip(RoundedCornerShape(14.dp))
+                    .tvClickable(
+                        onFocusChangedState = { recapFocused = it },
+                        onClick = {
+                            val markerEnd = effectiveRecapEndMs
+                            if (markerEnd != null) {
+                                val target = markerEnd.coerceAtMost((durationMs - 2_000L).coerceAtLeast(markerEnd))
+                                exoPlayer.seekTo(target)
+                                recapDismissed = true
+                                seekToast = skippedRecapText
+                            }
+                        }
+                    )
+            ) {
+                Column(modifier = Modifier.width(172.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Default.SkipNext, null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = qString(R.string.player_skip_recap_button),
+                            color = Color.Black,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 14.sp,
+                            maxLines = 1
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .background(Color.Black.copy(alpha = 0.14f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(skipRecapProgress)
+                                .height(3.dp)
+                                .background(Color.Black.copy(alpha = 0.72f))
+                        )
+                    }
+                }
             }
         }
 
@@ -1643,7 +1774,32 @@ fun QuernPlayerScreen(
                         .padding(horizontal = 26.dp, vertical = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    // Title & Time
+                    // Title & Compact Stream Metadata (matches Quern PC cinema header)
+                    val headlineTitle = if (!compactEpisodeCode.isNullOrBlank()) {
+                        "${request.title} · $compactEpisodeCode"
+                    } else {
+                        request.title
+                    }
+                    val streamMetaParts = remember(
+                        activeStream.id,
+                        activeStream.qualityBadges,
+                        activeStream.sizeBytes,
+                        activeStream.providerName,
+                        activeStream.title,
+                        activeStream.subtitle
+                    ) {
+                        buildList {
+                            activeStream.qualityBadges.take(3).forEach { badge ->
+                                val clean = badge.trim()
+                                if (clean.isNotEmpty()) add(clean)
+                            }
+                            extractCompactSourceSize(activeStream)?.let { add(it) }
+                            activeStream.providerName.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+                            if (isEmpty()) {
+                                activeStream.title.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+                            }
+                        }.distinct().joinToString(" · ")
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.Bottom,
@@ -1651,41 +1807,50 @@ fun QuernPlayerScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = request.title,
+                                text = headlineTitle,
                                 color = Color.White,
-                                fontSize = 22.sp,
+                                fontSize = 23.sp,
+                                fontFamily = FontFamily.Serif,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (!episodeDisplayLabel.isNullOrBlank()) {
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = episodeDisplayLabel,
-                                    color = PlayerTimelinePeak,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (streamMetaParts.isNotBlank()) {
+                                    Text(
+                                        text = streamMetaParts,
+                                        color = PlayerEpisodeLabelTint,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                }
+                                Surface(
+                                    color = Color(0xFF0E2920),
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(1.dp, LumaGreen.copy(alpha = 0.55f))
+                                ) {
+                                    Text(
+                                        text = "ExoPlayer",
+                                        color = LumaGreen,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = listOfNotNull(
-                                    activeStream.title.takeIf { it.isNotBlank() },
-                                    activeStream.providerName.takeIf { it.isNotBlank() }
-                                ).joinToString("  "),
-                                color = Color(0xFFD0D5DD),
-                                fontSize = 12.sp,
-                                fontStyle = FontStyle.Italic,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
                         Spacer(Modifier.width(12.dp))
                         Text(
                             text = "${formatDuration(currentPosMs)} / ${formatDuration(durationMs)}",
-                            color = Color.White.copy(alpha = 0.85f),
+                            color = PlayerEpisodeLabelTint,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -1730,40 +1895,57 @@ fun QuernPlayerScreen(
                             .focusable()
                     ) {
                         val progressFraction = (currentPosMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+                        val bufferedFraction = (exoPlayer.bufferedPosition.coerceAtLeast(0L).toFloat() / safeDuration.toFloat())
+                            .coerceIn(0f, 1f)
                         Canvas(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(22.dp)
                         ) {
                             val cy = size.height / 2f
-                            val trackHeightPx = (if (seekBarFocused) 5.5.dp else 4.dp).toPx()
-                            val thumbRadiusPx = (if (seekBarFocused) 7.5.dp else 6.dp).toPx()
+                            val trackHeightPx = (if (seekBarFocused) 7.dp else 5.dp).toPx()
+                            val thumbRadiusPx = (if (seekBarFocused) 8.dp else 6.dp).toPx()
                             val startPadPx = thumbRadiusPx
                             val endPadPx = size.width - thumbRadiusPx
                             val usableWidth = (endPadPx - startPadPx).coerceAtLeast(1f)
                             val trackStartX = if (isRtl) endPadPx else startPadPx
-                            val trackEndX = if (isRtl) startPadPx else endPadPx
+                            val bufferedX = if (isRtl) {
+                                endPadPx - usableWidth * bufferedFraction
+                            } else {
+                                startPadPx + usableWidth * bufferedFraction
+                            }
                             val thumbX = if (isRtl) {
                                 endPadPx - usableWidth * progressFraction
                             } else {
                                 startPadPx + usableWidth * progressFraction
                             }
 
-                            // Inactive track
+                            // Track rail: rgba(255,255,255,0.20)
                             drawLine(
-                                color = PlayerTimelineBase.copy(alpha = if (seekBarFocused) 0.36f else 0.24f),
+                                color = Color.White.copy(alpha = 0.20f),
                                 start = Offset(startPadPx, cy),
                                 end = Offset(endPadPx, cy),
                                 strokeWidth = trackHeightPx,
                                 cap = StrokeCap.Round
                             )
 
-                            // Active played track: full-span #A599A8 gradient that unfolds as time progresses
+                            // Buffered fill: rgba(255,255,255,0.34)
+                            if (bufferedFraction > 0f) {
+                                drawLine(
+                                    color = Color.White.copy(alpha = 0.34f),
+                                    start = Offset(trackStartX, cy),
+                                    end = Offset(bufferedX, cy),
+                                    strokeWidth = trackHeightPx,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+
+                            // Played progress fill: linear-gradient(90deg, #e2e8f0, #ffffff)
                             if (progressFraction > 0f) {
                                 val gradientBrush = Brush.horizontalGradient(
-                                    colors = listOf(PlayerTimelineBase, PlayerTimelineMid, PlayerTimelinePeak),
+                                    colors = listOf(PlayerTimelinePlayedStart, PlayerTimelinePlayedEnd),
                                     startX = trackStartX,
-                                    endX = trackEndX
+                                    endX = thumbX
                                 )
                                 drawLine(
                                     brush = gradientBrush,
@@ -1774,22 +1956,15 @@ fun QuernPlayerScreen(
                                 )
                             }
 
-                            // Playhead thumb with subtle outer ring
-                            if (seekBarFocused) {
-                                drawCircle(
-                                    color = Color.White.copy(alpha = 0.28f),
-                                    radius = thumbRadiusPx + 3.dp.toPx(),
-                                    center = Offset(thumbX, cy)
-                                )
-                            }
+                            // Scrubber thumb: #ffffff with soft white glow
                             drawCircle(
-                                color = if (seekBarFocused) Color.White else PlayerTimelinePeak,
-                                radius = thumbRadiusPx,
+                                color = Color.White.copy(alpha = if (seekBarFocused) 0.36f else 0.24f),
+                                radius = thumbRadiusPx + (if (seekBarFocused) 4.dp else 2.5.dp).toPx(),
                                 center = Offset(thumbX, cy)
                             )
                             drawCircle(
-                                color = PlayerTimelineBase,
-                                radius = (thumbRadiusPx - 2.dp.toPx()).coerceAtLeast(2f),
+                                color = Color.White,
+                                radius = thumbRadiusPx,
                                 center = Offset(thumbX, cy)
                             )
                         }
@@ -1825,14 +2000,14 @@ fun QuernPlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(if (compactControls) 6.dp else 14.dp)
                     ) {
-                        // 1. Play/Pause Circle matching the #A599A8 timeline color
+                        // 1. Play/Pause Circle (matches Quern PC primary button using active theme accent)
                         PlayerCircleIconButton(
                             icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                             contentDescription = qString(R.string.a11y_play_pause),
                             size = 44.dp,
                             iconSize = 24.dp,
                             isPrimary = true,
-                            primaryColorOverride = PlayerTimelineBase,
+                            primaryColorOverride = null,
                             modifier = Modifier.focusRequester(playPauseFocusRequester),
                             onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }
                         )
@@ -1917,6 +2092,21 @@ fun QuernPlayerScreen(
                                 showEngineDialog = true
                             }
                         )
+
+                        // 6b. Per-Series Skip Timings (Recap / Intro / Outro — set once per series)
+                        if (request.mediaType == MediaType.SERIES) {
+                            PlayerMinimalIconButton(
+                                icon = Icons.Default.Timer,
+                                contentDescription = qString(R.string.a11y_skip_timings),
+                                highlighted = request.seriesSkipTimings?.isEmpty == false,
+                                modifier = Modifier.focusRequester(skipMarkersFocusRequester),
+                                onClick = {
+                                    dialogReturnFocus = skipMarkersFocusRequester
+                                    pendingDialogReturn = true
+                                    showSkipMarkersDialog = true
+                                }
+                            )
+                        }
 
                         // 7. Playback Info (i)
                         PlayerMinimalIconButton(
@@ -2143,6 +2333,152 @@ fun QuernPlayerScreen(
         )
     }
 
+    if (showSkipMarkersDialog && request.mediaType == MediaType.SERIES) {
+        val currentTimings = request.seriesSkipTimings ?: SeriesSkipTimings()
+        val livePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val liveDur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: durationMs.coerceAtLeast(0L)
+        val notSetText = qString(R.string.player_skip_not_set)
+        val setStartText = qString(R.string.player_skip_set_start)
+        val setEndText = qString(R.string.player_skip_set_end)
+        val clearText = qString(R.string.player_skip_clear)
+
+        fun formatRange(startMs: Long?, endMs: Long?): String = when {
+            startMs != null && endMs != null -> "${formatDuration(startMs)} – ${formatDuration(endMs)}"
+            startMs != null -> "${formatDuration(startMs)} – ..."
+            endMs != null -> "00:00 – ${formatDuration(endMs)}"
+            else -> notSetText
+        }
+
+        val outroStatus = currentTimings.outroFromEndMs?.takeIf { it > 0L }?.let {
+            qString(R.string.player_skip_outro_last, formatDuration(it))
+        } ?: notSetText
+
+        AlertDialog(
+            onDismissRequest = { showSkipMarkersDialog = false },
+            containerColor = palette.surfaceElevated,
+            title = {
+                Text(
+                    text = qString(R.string.player_skip_timings_title),
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = qString(R.string.player_skip_timings_subtitle, formatDuration(livePos)),
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 12.sp
+                    )
+
+                    // Recap row
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "${qString(R.string.player_skip_recap_label)}: ${formatRange(currentTimings.recapStartMs, currentTimings.recapEndMs)}",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PlayerPillButton(
+                                label = setStartText,
+                                isPrimary = false,
+                                onClick = {
+                                    recapDismissed = false
+                                    onSaveSeriesSkipTimings(currentTimings.withRecapStart(livePos))
+                                }
+                            )
+                            PlayerPillButton(
+                                label = setEndText,
+                                isPrimary = false,
+                                onClick = {
+                                    recapDismissed = false
+                                    onSaveSeriesSkipTimings(currentTimings.withRecapEnd(livePos))
+                                }
+                            )
+                            if (currentTimings.recapStartMs != null || currentTimings.recapEndMs != null) {
+                                PlayerPillButton(
+                                    label = clearText,
+                                    isPrimary = false,
+                                    onClick = { onSaveSeriesSkipTimings(currentTimings.clearRecap()) }
+                                )
+                            }
+                        }
+                    }
+
+                    // Intro row
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "${qString(R.string.player_skip_intro_label)}: ${formatRange(currentTimings.introStartMs, currentTimings.introEndMs)}",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PlayerPillButton(
+                                label = setStartText,
+                                isPrimary = true,
+                                onClick = {
+                                    introDismissed = false
+                                    onSaveSeriesSkipTimings(currentTimings.withIntroStart(livePos))
+                                }
+                            )
+                            PlayerPillButton(
+                                label = setEndText,
+                                isPrimary = false,
+                                onClick = {
+                                    introDismissed = false
+                                    onSaveSeriesSkipTimings(currentTimings.withIntroEnd(livePos))
+                                }
+                            )
+                            if (currentTimings.introStartMs != null || currentTimings.introEndMs != null) {
+                                PlayerPillButton(
+                                    label = clearText,
+                                    isPrimary = false,
+                                    onClick = { onSaveSeriesSkipTimings(currentTimings.clearIntro()) }
+                                )
+                            }
+                        }
+                    }
+
+                    // Outro row
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "${qString(R.string.player_skip_outro_label)}: $outroStatus",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PlayerPillButton(
+                                label = qString(R.string.player_skip_outro_here),
+                                isPrimary = false,
+                                onClick = {
+                                    nextEpisodeCancelled = false
+                                    onSaveSeriesSkipTimings(currentTimings.withOutroAt(livePos, liveDur))
+                                }
+                            )
+                            if (currentTimings.outroFromEndMs != null) {
+                                PlayerPillButton(
+                                    label = clearText,
+                                    isPrimary = false,
+                                    onClick = { onSaveSeriesSkipTimings(currentTimings.clearOutro()) }
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                PlayerPillButton(
+                    label = qString(R.string.common_close),
+                    isPrimary = false,
+                    onClick = { showSkipMarkersDialog = false }
+                )
+            }
+        )
+    }
+
     if (showAudioDialog) {
         val options = remember(exoPlayer.currentTracks) { extractTrackOptions(exoPlayer.currentTracks, C.TRACK_TYPE_AUDIO) }
         TrackPickerDialog(
@@ -2313,22 +2649,25 @@ private fun PlayerMinimalIconButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val palette = LocalQuernPalette.current
     var focused by remember { mutableStateOf(false) }
     val bg = when {
-        focused -> PlayerTimelineBase
-        highlighted -> PlayerTimelineBase.copy(alpha = 0.35f)
-        else -> Color.Transparent
+        focused -> palette.accent
+        highlighted -> palette.accent.copy(alpha = 0.28f)
+        else -> Color.White.copy(alpha = 0.08f)
     }
     val iconTint = when {
-        focused -> Color.White
-        highlighted -> PlayerTimelinePeak
-        else -> PlayerTimelineBase
+        focused -> palette.onAccent
+        else -> Color.White
     }
 
     Surface(
         color = bg,
         shape = CircleShape,
-        border = if (focused) BorderStroke(2.dp, Color.White) else null,
+        border = BorderStroke(
+            width = if (focused) 2.dp else 1.dp,
+            color = if (focused) Color.White else Color.White.copy(alpha = 0.14f)
+        ),
         modifier = modifier.then(compactTouchTarget())
             .size(40.dp)
             .clip(CircleShape)

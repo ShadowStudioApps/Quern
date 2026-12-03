@@ -128,6 +128,31 @@ object SeriesPlaybackPolicy {
     }
 
     private val trailingSeasonEpisodePattern = Regex(""":(\d+):(\d+)$""")
+    private val labelSeasonEpisodePattern = Regex("""\bS(\d+)\s*E(\d+)\b""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Returns a compact season/episode code for series headlines (e.g. "S1E2"), or null for non-series.
+     */
+    fun formatCompactEpisodeCode(
+        mediaType: MediaType,
+        subtitle: String?,
+        episodeId: String?,
+        contentId: String
+    ): String? {
+        if (mediaType != MediaType.SERIES) return null
+        subtitle?.let { raw ->
+            labelSeasonEpisodePattern.find(raw)?.let { m ->
+                val s = m.groupValues[1].toIntOrNull()
+                val e = m.groupValues[2].toIntOrNull()
+                if (s != null && e != null) return "S${s}E${e}"
+            }
+        }
+        val rawId = episodeId?.takeIf { it.isNotBlank() } ?: contentId
+        val match = trailingSeasonEpisodePattern.find(rawId.trim()) ?: return null
+        val season = match.groupValues[1].toIntOrNull() ?: return null
+        val episode = match.groupValues[2].toIntOrNull() ?: return null
+        return "S${season}E${episode}"
+    }
 
     /**
      * Formats a clear season/episode label for series playback (e.g. "S1 E3 • Title" or "S1 E3"),

@@ -1,5 +1,6 @@
 package com.quern.app.player
 
+import com.quern.app.data.local.SeriesSkipTimings
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaType
 import com.quern.app.domain.model.WatchProgress
@@ -235,5 +236,39 @@ class SeriesPlaybackPolicyTest {
                 contentId = "tmdb:movie:12345"
             )
         )
+    }
+
+    @Test
+    fun seriesSkipTimingsHandlesRecapIntroAndOutroAcrossEpisodeLengths() {
+        var timings = SeriesSkipTimings()
+        assertTrue(timings.isEmpty)
+        assertFalse(timings.hasValidRecap)
+        assertFalse(timings.hasValidIntro)
+        assertFalse(timings.hasValidOutro)
+
+        // Recap: 0:00 -> 0:45
+        timings = timings.withRecapStart(0L).withRecapEnd(45_000L)
+        assertTrue(timings.hasValidRecap)
+        assertEquals(0L, timings.recapStartMs)
+        assertEquals(45_000L, timings.recapEndMs)
+
+        // Intro: 1:10 -> 2:35
+        timings = timings.withIntroStart(70_000L).withIntroEnd(155_000L)
+        assertTrue(timings.hasValidIntro)
+        assertEquals(70_000L, timings.introStartMs)
+        assertEquals(155_000L, timings.introEndMs)
+
+        // Outro set at 43:30 of a 45:00 episode -> 90 s before end
+        timings = timings.withOutroAt(positionMs = 43 * 60_000L + 30_000L, durationMs = 45 * 60_000L)
+        assertTrue(timings.hasValidOutro)
+        assertEquals(90_000L, timings.outroFromEndMs)
+        // Applies cleanly to a different episode of length 52:00 -> outro starts at 50:30
+        assertEquals(50 * 60_000L + 30_000L, timings.resolveOutroStartMs(52 * 60_000L))
+        // Episode shorter than outro offset -> null
+        assertNull(timings.resolveOutroStartMs(60_000L))
+
+        // Clearing all returns to empty
+        val cleared = timings.clearRecap().clearIntro().clearOutro()
+        assertTrue(cleared.isEmpty)
     }
 }

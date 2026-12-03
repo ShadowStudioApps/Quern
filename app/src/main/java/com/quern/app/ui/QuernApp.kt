@@ -105,6 +105,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
+import com.quern.app.data.metadata.IntroDbClient
 import com.quern.app.data.stability.SafeModeController
 import com.quern.app.data.sync.PendingDeviceLink
 import com.quern.app.domain.model.AppThemePreset
@@ -520,6 +521,7 @@ fun QuernApp(
             return@QuernTheme
         }
 
+        val introDbClient = remember(okHttpClient) { IntroDbClient(okHttpClient) }
         val playback = activePlayback
         if (playback != null) {
             QuernPlayerScreen(
@@ -531,6 +533,19 @@ fun QuernApp(
                 onPlayNextEpisode = { isAuto -> viewModel.playNextEpisode(isAutoPlay = isAuto) },
                 onPreloadNextEpisode = { viewModel.preloadNextEpisodeForCurrentPlayback() },
                 onUserInteraction = { viewModel.onPlayerUserInteraction() },
+                onSaveSeriesSkipTimings = { timings -> viewModel.updateSeriesSkipTimings(timings) },
+                onFetchAutoSkipSegments = {
+                    val (season, episode) = IntroDbClient.parseSeasonEpisode(
+                        episodeId = playback.episodeId,
+                        contentId = playback.contentId
+                    ) ?: (null to null)
+                    introDbClient.fetchSegments(
+                        imdbId = playback.imdbId ?: playback.sourceMemoryTitle?.imdbId,
+                        mediaType = playback.mediaType,
+                        season = season,
+                        episode = episode
+                    )
+                },
                 onResolveStream = { stream -> viewModel.resolveStreamForPlayer(stream) },
                 onActiveStreamChanged = { stream -> viewModel.onPlayerActiveStreamChanged(stream) },
                 onRecordSourceResult = { stream, ok -> viewModel.recordPlaybackSourceResult(stream, ok) },

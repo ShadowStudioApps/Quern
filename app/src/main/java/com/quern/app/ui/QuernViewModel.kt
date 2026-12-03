@@ -29,6 +29,8 @@ import com.quern.app.data.companion.CompanionSessionState
 import com.quern.app.data.companion.DeviceLinkSessionState
 import com.quern.app.data.companion.TvWebCompanionServer
 import com.quern.app.data.local.PinMigrationState
+import com.quern.app.data.local.SeriesSkipStore
+import com.quern.app.data.local.SeriesSkipTimings
 import com.quern.app.data.local.SettingsStore
 import com.quern.app.data.plugins.PendingPluginRepoPreview
 import com.quern.app.data.plugins.PluginRefreshOutcome
@@ -724,6 +726,27 @@ class QuernViewModel(
     private var nextEpisodePreloadJob: Job? = null
     private var preparedNextEpisode: PreparedNextEpisode? = null
     private var consecutiveAutoPlayedEpisodes: Int = 0
+    private val seriesSkipStore: SeriesSkipStore? by lazy { appContext?.let(::SeriesSkipStore) }
+
+    private fun seriesSkipKeyFor(mediaType: MediaType, imdbId: String?, titleId: String?, contentId: String): String? {
+        if (mediaType != MediaType.SERIES) return null
+        val raw = imdbId?.takeIf { it.isNotBlank() }
+            ?: titleId?.takeIf { it.isNotBlank() }
+            ?: contentId
+        return SeriesPlaybackPolicy.titleProgressKey(raw).takeIf { it.isNotEmpty() }
+    }
+
+    fun updateSeriesSkipTimings(timings: SeriesSkipTimings) {
+        val current = _activePlayback.value ?: return
+        val key = seriesSkipKeyFor(
+            mediaType = current.mediaType,
+            imdbId = current.imdbId,
+            titleId = current.sourceMemoryTitle?.id,
+            contentId = current.contentId
+        ) ?: return
+        seriesSkipStore?.save(key, timings)
+        _activePlayback.value = current.copy(seriesSkipTimings = timings.takeUnless { it.isEmpty })
+    }
 
     private fun cancelNextEpisodePreload() {
         nextEpisodePreloadJob?.cancel()
@@ -1244,6 +1267,12 @@ class QuernViewModel(
         val expectedRuntimeMinutes = ep?.runtimeMinutes?.takeIf { it > 0 }
             ?: SourceStreamGuard.parseRuntimeMinutes(detail.runtime)
             ?: SourceStreamGuard.parseRuntimeMinutes(detail.item.runtime)
+        val savedSkipTimings = seriesSkipKeyFor(
+            mediaType = detail.item.type,
+            imdbId = detail.item.imdbId,
+            titleId = detail.item.id,
+            contentId = contentKey
+        )?.let { seriesSkipStore?.get(it) }
         return PlaybackRequest(
             contentId = contentKey,
             title = detail.item.title,
@@ -1261,7 +1290,8 @@ class QuernViewModel(
             expectedRuntimeMinutes = expectedRuntimeMinutes,
             availableSources = availableSources,
             failoverQueue = failoverQueue,
-            pauseForStillWatching = pauseForStillWatching
+            pauseForStillWatching = pauseForStillWatching,
+            seriesSkipTimings = savedSkipTimings
         )
     }
 
@@ -1718,12 +1748,19 @@ class QuernViewModel(
         } else {
             emptyMap()
         }
+        val resumeImdbId = progress.contentId.substringBefore(":").takeIf { it.startsWith("tt") }
+        val savedSkipTimings = seriesSkipKeyFor(
+            mediaType = progress.type,
+            imdbId = resumeImdbId,
+            titleId = null,
+            contentId = progress.contentId
+        )?.let { seriesSkipStore?.get(it) }
         _activePlayback.value = PlaybackRequest(
             contentId = progress.contentId,
             title = progress.title,
             subtitle = progress.episodeLabel,
             mediaType = progress.type,
-            imdbId = progress.contentId.substringBefore(":").takeIf { it.startsWith("tt") },
+            imdbId = resumeImdbId,
             posterUrl = progress.posterUrl,
             backdropUrl = progress.backdropUrl,
             episodeId = progress.episodeId,
@@ -1736,7 +1773,8 @@ class QuernViewModel(
                 origin = if (isWebDav) SourceOrigin.WEBDAV else SourceOrigin.ADDON,
                 isCached = true
             ),
-            startPositionMs = SourceStreamGuard.effectiveStartPositionMs(progress.positionMs, progress.durationMs)
+            startPositionMs = SourceStreamGuard.effectiveStartPositionMs(progress.positionMs, progress.durationMs),
+            seriesSkipTimings = savedSkipTimings
         )
         return true
     }
