@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -131,6 +132,8 @@ fun DetailScreen(
     state: DetailUiState,
     isFavorite: Boolean,
     isTv: Boolean,
+    hideEpisodeSpoilers: Boolean = false,
+    watchedEpisodeIds: Set<String> = emptySet(),
     onBack: () -> Unit,
     onToggleFavorite: (MediaItem) -> Unit,
     onSelectSeason: (Int) -> Unit,
@@ -769,31 +772,66 @@ fun DetailScreen(
                                                         }
                                                     )
                                             ) {
+                                                val maskSpoiler = SpoilerShieldPolicy.shouldMaskEpisode(
+                                                    hideSpoilers = hideEpisodeSpoilers,
+                                                    episodeId = ep.id,
+                                                    watchedEpisodeIds = watchedEpisodeIds
+                                                )
+                                                val displayEpTitle = SpoilerShieldPolicy.safeEpisodeTitle(
+                                                    hideSpoilers = hideEpisodeSpoilers,
+                                                    episodeId = ep.id,
+                                                    episodeNumber = ep.episodeNumber,
+                                                    originalTitle = ep.title,
+                                                    watchedEpisodeIds = watchedEpisodeIds,
+                                                    isArabic = LocalLayoutDirection.current == LayoutDirection.Rtl
+                                                )
                                                 Box(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .height(106.dp)
                                                         .background(Color(0xFF151923))
                                                 ) {
-                                                    val epThumbUrl = ep.thumbnailUrl ?: item.backdropUrl
-                                                    val epContext = LocalContext.current
-                                                    val epDensity = LocalDensity.current
-                                                    val epThumbW = with(epDensity) { (if (isTv) 210.dp else 176.dp).toPx().roundToInt().coerceAtLeast(160) }
-                                                    val epThumbH = with(epDensity) { 106.dp.toPx().roundToInt().coerceAtLeast(90) }
-                                                    val epThumbReq = remember(epThumbUrl, epThumbW, epThumbH) {
-                                                        ImageRequest.Builder(epContext)
-                                                            .data(epThumbUrl)
-                                                            .size(epThumbW, epThumbH)
-                                                            .precision(Precision.INEXACT)
-                                                            .crossfade(false)
-                                                            .build()
+                                                    if (maskSpoiler) {
+                                                        Column(
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                                            verticalArrangement = Arrangement.Center
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.VisibilityOff,
+                                                                contentDescription = null,
+                                                                tint = Color.White.copy(alpha = 0.55f),
+                                                                modifier = Modifier.size(22.dp)
+                                                            )
+                                                            Spacer(Modifier.height(4.dp))
+                                                            Text(
+                                                                text = qString(R.string.detail_spoiler_hidden),
+                                                                color = Color.White.copy(alpha = 0.65f),
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.SemiBold
+                                                            )
+                                                        }
+                                                    } else {
+                                                        val epThumbUrl = ep.thumbnailUrl ?: item.backdropUrl
+                                                        val epContext = LocalContext.current
+                                                        val epDensity = LocalDensity.current
+                                                        val epThumbW = with(epDensity) { (if (isTv) 210.dp else 176.dp).toPx().roundToInt().coerceAtLeast(160) }
+                                                        val epThumbH = with(epDensity) { 106.dp.toPx().roundToInt().coerceAtLeast(90) }
+                                                        val epThumbReq = remember(epThumbUrl, epThumbW, epThumbH) {
+                                                            ImageRequest.Builder(epContext)
+                                                                .data(epThumbUrl)
+                                                                .size(epThumbW, epThumbH)
+                                                                .precision(Precision.INEXACT)
+                                                                .crossfade(false)
+                                                                .build()
+                                                        }
+                                                        AsyncImage(
+                                                            model = epThumbReq,
+                                                            contentDescription = displayEpTitle,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
                                                     }
-                                                    AsyncImage(
-                                                        model = epThumbReq,
-                                                        contentDescription = ep.title,
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier.fillMaxSize()
-                                                    )
                                                     Surface(
                                                         color = Color.Black.copy(alpha = 0.72f),
                                                         shape = RoundedCornerShape(999.dp),
@@ -809,7 +847,7 @@ fun DetailScreen(
                                                     }
                                                 }
                                                 Text(
-                                                    text = ep.title,
+                                                    text = displayEpTitle,
                                                     color = if (focused) palette.onAccent else Color.White,
                                                     fontSize = 12.sp,
                                                     fontWeight = FontWeight.SemiBold,

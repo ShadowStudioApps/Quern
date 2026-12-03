@@ -1952,6 +1952,12 @@ class QuernViewModel(
             titleId = null,
             contentId = progress.contentId
         )?.let { seriesSkipStore?.get(it) }
+        val savedSeriesPref = seriesPreferenceFor(
+            mediaType = progress.type,
+            imdbId = resumeImdbId,
+            titleId = null,
+            contentId = progress.contentId
+        )
         _activePlayback.value = PlaybackRequest(
             contentId = progress.contentId,
             title = progress.title,
@@ -1971,7 +1977,8 @@ class QuernViewModel(
                 isCached = true
             ),
             startPositionMs = SourceStreamGuard.effectiveStartPositionMs(progress.positionMs, progress.durationMs),
-            seriesSkipTimings = savedSkipTimings
+            seriesSkipTimings = savedSkipTimings,
+            seriesPreference = savedSeriesPref
         )
         return true
     }

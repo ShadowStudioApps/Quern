@@ -289,6 +289,7 @@ private fun isGroupModified(
             settings.showContinueWatching != d.showContinueWatching ||
             settings.continueWatchingSort != d.continueWatchingSort ||
             settings.continueWatchingAction != d.continueWatchingAction ||
+            settings.hideEpisodeSpoilers != d.hideEpisodeSpoilers ||
             settings.cardSize != d.cardSize || settings.cardShape != d.cardShape ||
             settings.cardCorner != d.cardCorner || settings.uiModeOverride != d.uiModeOverride ||
             settings.homeRowOrder.isNotEmpty()
@@ -1705,6 +1706,14 @@ private fun AppearanceSectionPane(
                             }
                         }
                     }
+
+                    Spacer(Modifier.height(10.dp))
+                    SettingToggleRow(
+                        label = qString(R.string.home_hide_spoilers_label),
+                        checked = settings.hideEpisodeSpoilers,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(hideEpisodeSpoilers = v) } }
+                    )
+                    HelpTextLine(qString(R.string.home_hide_spoilers_help))
                 }
             }
 

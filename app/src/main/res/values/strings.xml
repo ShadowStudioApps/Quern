@@ -308,6 +308,9 @@
     <string name="player_finish_episode_stop_cd">Finish episode and stop</string>
     <string name="player_finish_episode_stop_on">Will stop after this episode finishes</string>
     <string name="player_finish_episode_stop_off">Stop after episode cancelled</string>
+    <string name="home_hide_spoilers_label">Hide episode spoilers</string>
+    <string name="home_hide_spoilers_help">Masks thumbnails and titles of unwatched episodes until you watch them.</string>
+    <string name="detail_spoiler_hidden">Spoiler hidden</string>
     <string name="library_empty_webdav">No WebDAV servers configured. Add one in Settings → Services.</string>
 
     <!-- Detail Screen -->

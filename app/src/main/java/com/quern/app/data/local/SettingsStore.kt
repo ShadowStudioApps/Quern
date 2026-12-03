@@ -70,7 +70,8 @@ private data class NonSecretSettingsSnapshot(
     val hideUnreleasedContent: Boolean = false,
     val showContinueWatching: Boolean = true,
     val continueWatchingSort: String = ContinueWatchingSort.RECENT.name,
-    val continueWatchingAction: String = ContinueWatchingAction.OPEN_DETAILS.name,
+    val continueWatchingAction: String = ContinueWatchingAction.RESUME_DIRECT.name,
+    val hideEpisodeSpoilers: Boolean = false,
     val cardSize: String = CardSizePreset.STANDARD.name,
     val cardShape: String = CardShapePreset.PORTRAIT.name,
     val cardCorner: String = CardCornerPreset.ROUNDED.name,
@@ -266,6 +267,7 @@ class SettingsStore(context: Context) {
                 continueWatchingAction = str("continueWatchingAction")
                     ?.let { runCatching { ContinueWatchingAction.valueOf(it) }.getOrNull() }
                     ?: curr.continueWatchingAction,
+                hideEpisodeSpoilers = bool("hideEpisodeSpoilers") ?: curr.hideEpisodeSpoilers,
                 cardShape = str("cardShape")
                     ?.let { runCatching { CardShapePreset.valueOf(it) }.getOrNull() }
                     ?: curr.cardShape,
@@ -436,6 +438,7 @@ class SettingsStore(context: Context) {
             showContinueWatching = s.showContinueWatching,
             continueWatchingSort = s.continueWatchingSort.name,
             continueWatchingAction = s.continueWatchingAction.name,
+            hideEpisodeSpoilers = s.hideEpisodeSpoilers,
             cardSize = s.cardSize.name,
             cardShape = s.cardShape.name,
             cardCorner = s.cardCorner.name,
@@ -500,6 +503,7 @@ class SettingsStore(context: Context) {
                 showContinueWatching = snap.showContinueWatching,
                 continueWatchingSort = runCatching { ContinueWatchingSort.valueOf(snap.continueWatchingSort) }.getOrDefault(curr.continueWatchingSort),
                 continueWatchingAction = runCatching { ContinueWatchingAction.valueOf(snap.continueWatchingAction) }.getOrDefault(curr.continueWatchingAction),
+                hideEpisodeSpoilers = snap.hideEpisodeSpoilers,
                 cardSize = runCatching { CardSizePreset.valueOf(snap.cardSize) }.getOrDefault(curr.cardSize),
                 cardShape = runCatching { CardShapePreset.valueOf(snap.cardShape) }.getOrDefault(curr.cardShape),
                 cardCorner = runCatching { CardCornerPreset.valueOf(snap.cardCorner) }.getOrDefault(curr.cardCorner),
@@ -673,6 +677,7 @@ class SettingsStore(context: Context) {
             showContinueWatching = showCw,
             continueWatchingSort = cwSort,
             continueWatchingAction = cwAction,
+            hideEpisodeSpoilers = prefs.getBoolean("hide_episode_spoilers", defaults.hideEpisodeSpoilers),
             cardSize = cardSize,
             cardShape = cardShape,
             cardCorner = cardCorner,
@@ -733,6 +738,7 @@ class SettingsStore(context: Context) {
             .putBoolean("show_cw", s.showContinueWatching)
             .putString("cw_sort", s.continueWatchingSort.name)
             .putString("cw_action", s.continueWatchingAction.name)
+            .putBoolean("hide_episode_spoilers", s.hideEpisodeSpoilers)
             .putString("card_size", s.cardSize.name)
             .putString("card_shape", s.cardShape.name)
             .putString("card_corner", s.cardCorner.name)
