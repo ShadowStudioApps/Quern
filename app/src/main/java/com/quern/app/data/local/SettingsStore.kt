@@ -18,6 +18,7 @@ import com.quern.app.domain.model.ContinueWatchingAction
 import com.quern.app.domain.model.ContinueWatchingSort
 import com.quern.app.domain.model.DefaultAspectMode
 import com.quern.app.domain.model.FontScalePreset
+import com.quern.app.domain.model.MaxResolutionCap
 import com.quern.app.domain.model.NavigationStyle
 import com.quern.app.domain.model.PlayerEngine
 import com.quern.app.domain.model.QuernDevicePreset
@@ -335,6 +336,10 @@ class SettingsStore(context: Context) {
             put("matchFrameRate", s.matchFrameRate)
             put("stillWatchingEnabled", s.stillWatchingEnabled)
             put("stillWatchingEpisodes", s.stillWatchingEpisodes)
+            put("maxResolutionCap", s.maxResolutionCap.name)
+            put("hideDolbyVision", s.hideDolbyVision)
+            put("hideRemux", s.hideRemux)
+            put("cachedOnlySources", s.cachedOnlySources)
         }
     }
 
@@ -395,7 +400,16 @@ class SettingsStore(context: Context) {
                     ?: curr.stillWatchingEnabled,
                 stillWatchingEpisodes = (values["stillWatchingEpisodes"] as? JsonPrimitive)?.intOrNull
                     ?.takeIf { it in listOf(2, 3, 4) }
-                    ?: curr.stillWatchingEpisodes
+                    ?: curr.stillWatchingEpisodes,
+                maxResolutionCap = str("maxResolutionCap")
+                    ?.let { runCatching { MaxResolutionCap.valueOf(it) }.getOrNull() }
+                    ?: curr.maxResolutionCap,
+                hideDolbyVision = (values["hideDolbyVision"] as? JsonPrimitive)?.booleanOrNull
+                    ?: curr.hideDolbyVision,
+                hideRemux = (values["hideRemux"] as? JsonPrimitive)?.booleanOrNull
+                    ?: curr.hideRemux,
+                cachedOnlySources = (values["cachedOnlySources"] as? JsonPrimitive)?.booleanOrNull
+                    ?: curr.cachedOnlySources
             )
         }
     }
@@ -563,6 +577,11 @@ class SettingsStore(context: Context) {
         val stillWatchingEnabled = prefs.getBoolean("still_watching_enabled", defaults.stillWatchingEnabled)
         val stillWatchingEpisodes = prefs.getInt("still_watching_episodes", defaults.stillWatchingEpisodes)
             .takeIf { it in listOf(2, 3, 4) } ?: defaults.stillWatchingEpisodes
+        val maxResolutionCap = prefs.getString("max_resolution_cap", defaults.maxResolutionCap.name)
+            ?.let { runCatching { MaxResolutionCap.valueOf(it) }.getOrNull() } ?: defaults.maxResolutionCap
+        val hideDolbyVision = prefs.getBoolean("hide_dolby_vision", defaults.hideDolbyVision)
+        val hideRemux = prefs.getBoolean("hide_remux", defaults.hideRemux)
+        val cachedOnlySources = prefs.getBoolean("cached_only_sources", defaults.cachedOnlySources)
         val rawEngine = prefs.getString("player_engine", defaults.playerEngine.name)
         val playerEngine = if (rawEngine == "MPV" || prefs.getBoolean("ext_player", false)) {
             PlayerEngine.EXTERNAL
@@ -638,6 +657,10 @@ class SettingsStore(context: Context) {
             nextEpisodeCountdownSec = countdown,
             stillWatchingEnabled = stillWatchingEnabled,
             stillWatchingEpisodes = stillWatchingEpisodes,
+            maxResolutionCap = maxResolutionCap,
+            hideDolbyVision = hideDolbyVision,
+            hideRemux = hideRemux,
+            cachedOnlySources = cachedOnlySources,
             playerEngine = playerEngine,
             preferredExternalPlayerPackage = externalPkg,
             audioVolumeBoostEnabled = audioBoost,
@@ -694,6 +717,10 @@ class SettingsStore(context: Context) {
             .putInt("next_countdown", s.nextEpisodeCountdownSec)
             .putBoolean("still_watching_enabled", s.stillWatchingEnabled)
             .putInt("still_watching_episodes", s.stillWatchingEpisodes)
+            .putString("max_resolution_cap", s.maxResolutionCap.name)
+            .putBoolean("hide_dolby_vision", s.hideDolbyVision)
+            .putBoolean("hide_remux", s.hideRemux)
+            .putBoolean("cached_only_sources", s.cachedOnlySources)
             .putString("player_engine", s.playerEngine.name)
             .putString("ext_player_pkg", s.preferredExternalPlayerPackage)
             .putBoolean("audio_vol_boost", s.audioVolumeBoostEnabled)

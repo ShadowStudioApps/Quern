@@ -334,6 +334,19 @@
     <string name="detail_no_matching_streams">No matching streams for this filter.</string>
     <string name="detail_resolve_via_debrid">Resolve via Debrid</string>
     <string name="stream_badge_may_not_play">May not play</string>
+    <string name="stream_badge_cached">Cached</string>
+    <string name="stream_badge_filtered_device">Outside device filter</string>
+    <string name="stream_reason_worked_before">Recommended · Worked before</string>
+    <string name="stream_reason_preferred_cached">Recommended · Fastest cached</string>
+    <string name="stream_reason_device_compatible">Recommended · Best for this device</string>
+    <string name="stream_reason_cached_best">Recommended · Cached best quality</string>
+    <string name="stream_reason_best_available">Recommended · Best available</string>
+    <string name="playback_device_filter_title">Source Filter (This Device)</string>
+    <string name="playback_device_filter_help">Demotes incompatible or oversized sources on this device while keeping them selectable if needed.</string>
+    <string name="playback_device_filter_max_res">Max resolution</string>
+    <string name="playback_device_filter_hide_dv">Avoid Dolby Vision</string>
+    <string name="playback_device_filter_hide_remux">Avoid REMUX (huge files)</string>
+    <string name="playback_device_filter_cached_only">Prefer cached sources only</string>
     <!-- Quern account (Shadow Studio server) -->
     <string name="qa_title">Quern Account</string>
     <string name="qa_desc_signed_out">One free account for all your TVs. Sign in on each TV and your addons, settings and watch history stay in sync.</string>

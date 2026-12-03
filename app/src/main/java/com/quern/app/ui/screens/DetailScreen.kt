@@ -89,6 +89,9 @@ import com.quern.app.ui.components.QuernLayoutClass
 import com.quern.app.ui.components.upgradeTmdbBackdropUrl
 import com.quern.app.BuildConfig
 import com.quern.app.R
+import com.quern.app.data.DeviceSourceFilter
+import com.quern.app.data.HonestSourceInfo
+import com.quern.app.data.SourceSelectionReason
 import com.quern.app.data.SourceStreamGuard
 import com.quern.app.domain.model.Episode
 import com.quern.app.domain.model.MediaItem
@@ -411,6 +414,9 @@ fun DetailScreen(
                                 onFilterSelected = { streamFilter = it },
                                 filteredStreams = filteredStreams,
                                 suspectStreamIds = suspectStreamIds,
+                                bestSourceId = state.bestSourceId,
+                                bestSourceReason = state.bestSourceReason,
+                                deviceSourceFilter = state.deviceSourceFilter,
                                 isLoadingStreams = state.isLoadingStreams,
                                 resolvingStreamId = state.resolvingStreamId,
                                 subtitlesCount = state.subtitles.size,
@@ -444,6 +450,9 @@ fun DetailScreen(
                                 onFilterSelected = { streamFilter = it },
                                 filteredStreams = filteredStreams,
                                 suspectStreamIds = suspectStreamIds,
+                                bestSourceId = state.bestSourceId,
+                                bestSourceReason = state.bestSourceReason,
+                                deviceSourceFilter = state.deviceSourceFilter,
                                 isLoadingStreams = state.isLoadingStreams,
                                 resolvingStreamId = state.resolvingStreamId,
                                 subtitlesCount = state.subtitles.size,
@@ -1119,6 +1128,9 @@ private fun StreamsPanelCard(
     onFilterSelected: (String) -> Unit,
     filteredStreams: List<StreamSource>,
     suspectStreamIds: Set<String>,
+    bestSourceId: String?,
+    bestSourceReason: SourceSelectionReason?,
+    deviceSourceFilter: DeviceSourceFilter,
     isLoadingStreams: Boolean,
     resolvingStreamId: String?,
     subtitlesCount: Int,
@@ -1231,10 +1243,14 @@ private fun StreamsPanelCard(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     itemsIndexed(filteredStreams, key = { idx, s -> "${s.id}_$idx" }) { index, stream ->
+                        val isSuspect = stream.id in suspectStreamIds
                         StreamSourceCard(
                             stream = stream,
                             isResolving = resolvingStreamId == stream.id,
-                            isSuspect = stream.id in suspectStreamIds,
+                            isSuspect = isSuspect,
+                            recommendedReason = if (!isSuspect && stream.id == bestSourceId) bestSourceReason else null,
+                            outsideDeviceFilter = deviceSourceFilter.isActive &&
+                                !HonestSourceInfo.matchesDeviceFilter(stream, deviceSourceFilter),
                             modifier = if (index == 0) Modifier.focusRequester(firstStreamFocus) else Modifier,
                             onClick = { onPlayStream(stream) }
                         )
@@ -1475,11 +1491,25 @@ private fun StreamSourceCard(
     stream: StreamSource,
     isResolving: Boolean,
     isSuspect: Boolean = false,
+    recommendedReason: SourceSelectionReason? = null,
+    outsideDeviceFilter: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val palette = LocalQuernPalette.current
     var focused by remember { mutableStateOf(false) }
+    val honestBadges = remember(stream.id, stream.qualityBadges, stream.sizeBytes, stream.title, stream.subtitle, stream.isCached) {
+        HonestSourceInfo.extractBadges(stream)
+    }
+    val reasonLabel = recommendedReason?.let { reason ->
+        when (reason) {
+            SourceSelectionReason.WORKED_BEFORE -> qString(R.string.stream_reason_worked_before)
+            SourceSelectionReason.PREFERRED_CACHED -> qString(R.string.stream_reason_preferred_cached)
+            SourceSelectionReason.DEVICE_COMPATIBLE -> qString(R.string.stream_reason_device_compatible)
+            SourceSelectionReason.CACHED_BEST_QUALITY -> qString(R.string.stream_reason_cached_best)
+            SourceSelectionReason.BEST_AVAILABLE -> qString(R.string.stream_reason_best_available)
+        }
+    }
 
     Surface(
         color = if (focused) Color(0xFF1C2330) else Color(0xFF13151B),
@@ -1522,10 +1552,19 @@ private fun StreamSourceCard(
                     )
                 }
 
-                if (isSuspect ||
+                val structuredSpecs = listOfNotNull(
+                    honestBadges.resolution,
+                    honestBadges.hdr,
+                    honestBadges.audio,
+                    honestBadges.codec,
+                    honestBadges.sizeLabel
+                )
+                if (reasonLabel != null ||
+                    isSuspect ||
+                    outsideDeviceFilter ||
+                    honestBadges.isCached ||
                     stream.origin == SourceOrigin.PLUGIN ||
-                    stream.qualityBadges.isNotEmpty() ||
-                    stream.isCached ||
+                    structuredSpecs.isNotEmpty() ||
                     stream.needsDebridResolution
                 ) {
                     Spacer(Modifier.height(8.dp))
@@ -1533,24 +1572,34 @@ private fun StreamSourceCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
+                        if (reasonLabel != null) {
+                            LumaBadgeChip(reasonLabel, LumaGreen)
+                        }
                         if (isSuspect) {
                             LumaBadgeChip(qString(R.string.stream_badge_may_not_play), LumaAmber)
+                        }
+                        if (outsideDeviceFilter) {
+                            LumaBadgeChip(qString(R.string.stream_badge_filtered_device), LumaAmber)
+                        }
+                        if (honestBadges.isCached && !isSuspect) {
+                            LumaBadgeChip("⚡ ${qString(R.string.stream_badge_cached)}", LumaGreen)
                         }
                         if (stream.origin == SourceOrigin.PLUGIN) {
                             LumaBadgeChip(SourceOrigin.PLUGIN.displayName, palette.accent)
                         }
-                        stream.qualityBadges.take(6).forEach { badge ->
+                        structuredSpecs.forEach { badge ->
+                            val isHdrBadge = badge == "Dolby Vision" || badge == "HDR10+" || badge == "HDR"
                             Surface(
-                                color = if (badge.startsWith("⚡")) Color(0xFF0E2920) else Color(0xFF0B0E14),
+                                color = if (isHdrBadge) palette.accent.copy(alpha = 0.16f) else Color(0xFF0B0E14),
                                 shape = RoundedCornerShape(6.dp),
                                 border = BorderStroke(
                                     1.dp,
-                                    if (badge.startsWith("⚡")) LumaGreen.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.14f)
+                                    if (isHdrBadge) palette.accent.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.14f)
                                 )
                             ) {
                                 Text(
                                     text = badge,
-                                    color = if (badge.startsWith("⚡")) LumaGreen else Color.White,
+                                    color = if (isHdrBadge) palette.focusRing else Color.White,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)

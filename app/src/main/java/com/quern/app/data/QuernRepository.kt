@@ -80,7 +80,8 @@ class QuernRepository(
         title: MediaItem,
         sources: List<StreamSource>,
         preferredQuality: String? = null,
-        preferredService: SourceOrigin? = null
+        preferredService: SourceOrigin? = null,
+        deviceFilter: DeviceSourceFilter = DeviceSourceFilter()
     ): List<StreamSource> {
         val memory = sourceMemoryDao.forTitle(sourceMemoryTitleId(title))
             .associateBy { Triple(it.addonId, it.quality, it.service) }
@@ -89,7 +90,32 @@ class QuernRepository(
             memory = memory,
             preferredQuality = preferredQuality,
             preferredService = preferredService,
-            codecStats = codecMemoryStore?.snapshot().orEmpty()
+            codecStats = codecMemoryStore?.snapshot().orEmpty(),
+            deviceFilter = deviceFilter
+        )
+    }
+
+    suspend fun explainBestSourceReason(
+        title: MediaItem,
+        chosen: StreamSource,
+        allSources: List<StreamSource>,
+        preferredService: SourceOrigin? = null,
+        deviceFilter: DeviceSourceFilter = DeviceSourceFilter()
+    ): SourceSelectionReason {
+        val memory = sourceMemoryDao.forTitle(sourceMemoryTitleId(title))
+            .associateBy { Triple(it.addonId, it.quality, it.service) }
+        val result = memory[sourceMemoryKey(chosen)]
+        val titleScore = if (result == null) 0.0 else {
+            (result.successes.toDouble() - result.failures) /
+                (result.successes.toDouble() + result.failures + 2.0)
+        }
+        return HonestSourceInfo.explainSelectionReason(
+            chosen = chosen,
+            allSources = allSources,
+            titleMemoryScore = titleScore,
+            codecStats = codecMemoryStore?.snapshot().orEmpty(),
+            preferredService = preferredService,
+            deviceFilter = deviceFilter
         )
     }
 
@@ -556,6 +582,7 @@ class QuernRepository(
 private data class RankedStreamCandidate(
     val source: StreamSource,
     val isSuspect: Boolean,
+    val matchesDeviceFilter: Boolean,
     val score: Double
 )
 
@@ -564,7 +591,8 @@ internal fun rankPlaybackSourcesWithMemory(
     memory: Map<Triple<String, String, String>, SourceMemoryEntity>,
     preferredQuality: String? = null,
     preferredService: SourceOrigin? = null,
-    codecStats: Map<String, CodecStat> = emptyMap()
+    codecStats: Map<String, CodecStat> = emptyMap(),
+    deviceFilter: DeviceSourceFilter = DeviceSourceFilter()
 ): List<StreamSource> {
     val suspectIds = SourceStreamGuard.findSuspectSourceIds(sources)
     return sources
@@ -579,11 +607,13 @@ internal fun rankPlaybackSourcesWithMemory(
             RankedStreamCandidate(
                 source = source,
                 isSuspect = source.id in suspectIds,
+                matchesDeviceFilter = HonestSourceInfo.matchesDeviceFilter(source, deviceFilter),
                 score = titleScore + codecScore
             )
         }
         .sortedWith(
             compareBy<RankedStreamCandidate> { it.isSuspect }
+                .thenBy { !it.matchesDeviceFilter }
                 .thenByDescending { it.score }
                 .thenByDescending { preferredQuality != null && sourceQuality(it.source) == preferredQuality }
                 .thenByDescending { it.source.origin == preferredService }

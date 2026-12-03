@@ -142,6 +142,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.quern.app.BuildConfig
 import com.quern.app.R
+import com.quern.app.domain.model.MaxResolutionCap
 import com.quern.app.ui.components.QuernAlertDialog
 import com.quern.app.ui.components.TvMultilineOutlinedTextField
 import com.quern.app.ui.components.tvTextFieldFocusEscape
@@ -307,6 +308,10 @@ private fun isGroupModified(
             settings.nextEpisodeCountdownSec != d.nextEpisodeCountdownSec ||
             settings.stillWatchingEnabled != d.stillWatchingEnabled ||
             settings.stillWatchingEpisodes != d.stillWatchingEpisodes ||
+            settings.maxResolutionCap != d.maxResolutionCap ||
+            settings.hideDolbyVision != d.hideDolbyVision ||
+            settings.hideRemux != d.hideRemux ||
+            settings.cachedOnlySources != d.cachedOnlySources ||
             (settings.playerEngine == PlayerEngine.EXTERNAL &&
                 settings.preferredExternalPlayerPackage != d.preferredExternalPlayerPackage)
         SettingsGroup.PROFILE -> false
@@ -579,7 +584,8 @@ fun SettingsScreen(
         entry(qString(R.string.playback_automation_title), "auto-play next countdown still watching episodes skip intro outro تشغيل تلقائي ما زلت تشاهد تخطي النهاية", SettingsGroup.PLAYBACK, 6)
         entry(qString(R.string.playback_sub_lang_title), "caption language لغة الترجمة", SettingsGroup.PLAYBACK, 5)
         entry(qString(R.string.playback_sub_style_title), "preview subtitle appearance معاينة مظهر الترجمة", SettingsGroup.PLAYBACK, 5)
-        entry(qString(R.string.playback_buffer_title), "buffer network ram cache 4k تخزين مؤقت", SettingsGroup.PLAYBACK, 7)
+        entry(qString(R.string.playback_device_filter_title), "source filter device 4k 1080p 720p dolby vision remux cached فلتر مصادر دقة كاش دولبي", SettingsGroup.PLAYBACK, 7)
+        entry(qString(R.string.playback_buffer_title), "buffer network ram cache 4k تخزين مؤقت", SettingsGroup.PLAYBACK, 8)
 
         entry(qString(R.string.services_debrid_title), "debrid services خدمات ديبريد", SettingsGroup.INTEGRATIONS, subPage = SettingsSubPage.INTEGRATIONS)
         entry(qString(R.string.accounts_tracking_title), "metadata tracking بيانات وصفية تتبع", SettingsGroup.INTEGRATIONS, subPage = SettingsSubPage.TRACKING)
@@ -773,6 +779,10 @@ fun SettingsScreen(
                                 nextEpisodeCountdownSec = d.nextEpisodeCountdownSec,
                                 stillWatchingEnabled = d.stillWatchingEnabled,
                                 stillWatchingEpisodes = d.stillWatchingEpisodes,
+                                maxResolutionCap = d.maxResolutionCap,
+                                hideDolbyVision = d.hideDolbyVision,
+                                hideRemux = d.hideRemux,
+                                cachedOnlySources = d.cachedOnlySources,
                                 preferredExternalPlayerPackage = d.preferredExternalPlayerPackage
                             )
                         }
@@ -2144,8 +2154,54 @@ private fun PlaybackSectionPane(
             }
         }
 
-        // 6. Collapsed Advanced Options (Buffer Profile)
-        rememberedSettingsItem(screenMemory, SettingsGroup.PLAYBACK, "playback_advanced", 7) {
+        // 6. Per-device Source Filter (Honest Source)
+        rememberedSettingsItem(screenMemory, SettingsGroup.PLAYBACK, "device_source_filter", 7) {
+            val dvToggleFocus = remember { FocusRequester() }
+            SettingSectionCard(title = qString(R.string.playback_device_filter_title)) {
+                HelpTextLine(qString(R.string.playback_device_filter_help))
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = qString(R.string.playback_device_filter_max_res),
+                    color = LumaTextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MaxResolutionCap.entries.forEach { cap ->
+                        SelectablePillOption(
+                            label = if (isAr) cap.labelAr else cap.labelEn,
+                            selected = settings.maxResolutionCap == cap,
+                            modifier = Modifier.focusProperties { down = dvToggleFocus },
+                            onClick = { onUpdateSettings { it.copy(maxResolutionCap = cap) } }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                SettingToggleRow(
+                    label = qString(R.string.playback_device_filter_hide_dv),
+                    checked = settings.hideDolbyVision,
+                    modifier = Modifier.focusRequester(dvToggleFocus),
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(hideDolbyVision = v) } }
+                )
+                SettingToggleRow(
+                    label = qString(R.string.playback_device_filter_hide_remux),
+                    checked = settings.hideRemux,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(hideRemux = v) } }
+                )
+                SettingToggleRow(
+                    label = qString(R.string.playback_device_filter_cached_only),
+                    checked = settings.cachedOnlySources,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(cachedOnlySources = v) } }
+                )
+            }
+        }
+
+        // 7. Collapsed Advanced Options (Buffer Profile)
+        rememberedSettingsItem(screenMemory, SettingsGroup.PLAYBACK, "playback_advanced", 8) {
             CollapsibleAdvancedCard(expandRequest) {
                 Text(
                     text = qString(R.string.playback_buffer_title),

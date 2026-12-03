@@ -307,6 +307,13 @@ data class UserProfile(
     val isLocked: Boolean get() = !pinCode.isNullOrBlank()
 }
 
+@Serializable
+enum class MaxResolutionCap(val maxHeight: Int, val labelEn: String, val labelAr: String) {
+    UNLIMITED(Int.MAX_VALUE, "Unlimited (4K+)", "بدون حد (4K+)"),
+    P1080(1080, "Up to 1080p", "حتى 1080p"),
+    P720(720, "Up to 720p", "حتى 720p")
+}
+
 data class AppSettings(
     val language: AppLanguage = AppLanguage.SYSTEM,
     val theme: AppThemePreset = AppThemePreset.ONYX,
@@ -331,6 +338,10 @@ data class AppSettings(
     val nextEpisodeCountdownSec: Int = 10,
     val stillWatchingEnabled: Boolean = true,
     val stillWatchingEpisodes: Int = 3,
+    val maxResolutionCap: MaxResolutionCap = MaxResolutionCap.UNLIMITED,
+    val hideDolbyVision: Boolean = false,
+    val hideRemux: Boolean = false,
+    val cachedOnlySources: Boolean = false,
     val playerEngine: PlayerEngine = PlayerEngine.MEDIA3_EXOPLAYER,
     val preferredExternalPlayerPackage: String = "",
     val audioVolumeBoostEnabled: Boolean = false,

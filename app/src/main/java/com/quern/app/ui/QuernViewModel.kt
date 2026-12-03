@@ -21,7 +21,9 @@ import com.quern.app.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.quern.app.data.DeviceSourceFilter
 import com.quern.app.data.QuernRepository
+import com.quern.app.data.SourceSelectionReason
 import com.quern.app.data.SourceStreamGuard
 import com.quern.app.data.runSuspendCatching
 import com.quern.app.data.addons.AddonHealthResult
@@ -108,7 +110,10 @@ data class DetailUiState(
     val isFindingBestSource: Boolean = false,
     val statusMessage: String? = null,
     val savedPositionMs: Long = 0L,
-    val savedDurationMs: Long = 0L
+    val savedDurationMs: Long = 0L,
+    val bestSourceId: String? = null,
+    val bestSourceReason: SourceSelectionReason? = null,
+    val deviceSourceFilter: DeviceSourceFilter = DeviceSourceFilter()
 )
 
 class QuernViewModel(
@@ -786,7 +791,8 @@ class QuernViewModel(
                 repository.rankPlaybackSources(
                     title = detail.item,
                     sources = streams,
-                    preferredService = preferredConnectedDebridOrigin()
+                    preferredService = preferredConnectedDebridOrigin(),
+                    deviceFilter = currentDeviceSourceFilter()
                 )
             }.getOrDefault(streams)
             val suspectIds = SourceStreamGuard.findSuspectSourceIds(streams)
@@ -1174,20 +1180,39 @@ class QuernViewModel(
 
         suspend fun publishMerged() {
             val combined = mergeMutex.withLock { baseStreams + pluginStreams }
+            val deviceFilter = currentDeviceSourceFilter()
+            val prefService = preferredConnectedDebridOrigin()
             val ranked = runSuspendCatching {
                 repository.rankPlaybackSources(
                     title = detail.item,
                     sources = combined,
-                    preferredService = preferredConnectedDebridOrigin()
+                    preferredService = prefService,
+                    deviceFilter = deviceFilter
                 )
             }.getOrDefault(combined)
             val unranked = combined.filter { c -> ranked.none { it.id == c.id } }
             val ordered = ranked + unranked
+            val suspectIds = SourceStreamGuard.findSuspectSourceIds(ordered)
+            val topRecommended = ranked.firstOrNull { it.id !in suspectIds }
+            val topReason = topRecommended?.let { top ->
+                runSuspendCatching {
+                    repository.explainBestSourceReason(
+                        title = detail.item,
+                        chosen = top,
+                        allSources = ordered,
+                        preferredService = prefService,
+                        deviceFilter = deviceFilter
+                    )
+                }.getOrNull()
+            }
             val embeddedSubs = ordered.flatMap { it.subtitles }
             val allSubs = mergeMutex.withLock { (baseSubs + embeddedSubs).distinctBy { it.url } }
             _detailState.value = _detailState.value.copy(
                 streams = ordered,
                 subtitles = allSubs,
+                bestSourceId = topRecommended?.id,
+                bestSourceReason = topReason,
+                deviceSourceFilter = deviceFilter,
                 statusMessage = if (ordered.isNotEmpty()) null else _detailState.value.statusMessage
             )
         }
@@ -1241,6 +1266,16 @@ class QuernViewModel(
             } else {
                 null
             }
+        )
+    }
+
+    private fun currentDeviceSourceFilter(): DeviceSourceFilter {
+        val s = settingsStore.settings.value
+        return DeviceSourceFilter(
+            maxResolutionCap = s.maxResolutionCap,
+            hideDolbyVision = s.hideDolbyVision,
+            hideRemux = s.hideRemux,
+            cachedOnly = s.cachedOnlySources
         )
     }
 
@@ -1324,7 +1359,8 @@ class QuernViewModel(
                 val ranked = repository.rankPlaybackSources(
                     title = detail.item,
                     sources = state.streams,
-                    preferredService = preferredConnectedDebridOrigin()
+                    preferredService = preferredConnectedDebridOrigin(),
+                    deviceFilter = currentDeviceSourceFilter()
                 )
                 val failoverQueue = ranked.filter { it.id != stream.id && (it.url == null || it.url != playable.url) }
                 val contentKey = ep?.id ?: detail.item.id
@@ -1366,7 +1402,8 @@ class QuernViewModel(
                 var ranked = repository.rankPlaybackSources(
                     title = detail.item,
                     sources = state.streams,
-                    preferredService = preferredConnectedDebridOrigin()
+                    preferredService = preferredConnectedDebridOrigin(),
+                    deviceFilter = currentDeviceSourceFilter()
                 )
                 var suspectIds = SourceStreamGuard.findSuspectSourceIds(state.streams)
                 if (ranked.none { it.id !in suspectIds } && pluginStreamsJob?.isActive == true) {
@@ -1375,7 +1412,8 @@ class QuernViewModel(
                     ranked = repository.rankPlaybackSources(
                         title = detail.item,
                         sources = state.streams,
-                        preferredService = preferredConnectedDebridOrigin()
+                        preferredService = preferredConnectedDebridOrigin(),
+                        deviceFilter = currentDeviceSourceFilter()
                     )
                     suspectIds = SourceStreamGuard.findSuspectSourceIds(state.streams)
                 }
@@ -1464,7 +1502,8 @@ class QuernViewModel(
                 val ranked = repository.rankPlaybackSources(
                     title = detail.item,
                     sources = state.streams,
-                    preferredService = preferredConnectedDebridOrigin()
+                    preferredService = preferredConnectedDebridOrigin(),
+                    deviceFilter = currentDeviceSourceFilter()
                 )
                 if (ranked.isEmpty()) {
                     onNoPlayableSource()
@@ -1549,7 +1588,8 @@ class QuernViewModel(
             val ranked = repository.rankPlaybackSources(
                 title = detail.item,
                 sources = streams,
-                preferredService = preferredConnectedDebridOrigin()
+                preferredService = preferredConnectedDebridOrigin(),
+                deviceFilter = currentDeviceSourceFilter()
             )
             val suspectIds = SourceStreamGuard.findSuspectSourceIds(streams)
             val nonSuspect = ranked.filter { it.id !in suspectIds }

@@ -334,6 +334,19 @@
     <string name="detail_no_matching_streams">لا توجد مصادر مطابقة لهذا الفلتر.</string>
     <string name="detail_resolve_via_debrid">فتح عبر Debrid</string>
     <string name="stream_badge_may_not_play">قد لا يعمل</string>
+    <string name="stream_badge_cached">كاش جاهز</string>
+    <string name="stream_badge_filtered_device">خارج فلتر الجهاز</string>
+    <string name="stream_reason_worked_before">الأفضل · عمل بنجاح سابقاً</string>
+    <string name="stream_reason_preferred_cached">الأفضل · أسرع كاش متاح</string>
+    <string name="stream_reason_device_compatible">الأفضل · متوافق مع هذا الجهاز</string>
+    <string name="stream_reason_cached_best">الأفضل · أعلى جودة كاش</string>
+    <string name="stream_reason_best_available">الأفضل · أفضل مصدر متاح</string>
+    <string name="playback_device_filter_title">فلتر المصادر (لهذا الجهاز)</string>
+    <string name="playback_device_filter_help">يُنزّل المصادر غير المتوافقة أو الضخمة في الترتيب على هذا الجهاز مع إبقائها متاحة للاختيار عند الحاجة.</string>
+    <string name="playback_device_filter_max_res">أقصى دقة</string>
+    <string name="playback_device_filter_hide_dv">تجنّب Dolby Vision</string>
+    <string name="playback_device_filter_hide_remux">تجنّب ملفات REMUX الضخمة</string>
+    <string name="playback_device_filter_cached_only">تفضيل المصادر الجاهزة (كاش) فقط</string>
     <!-- حساب Quern (سيرفر Shadow Studio) -->
     <string name="qa_title">حساب Quern</string>
     <string name="qa_desc_signed_out">حساب واحد مجاني لكل تلفزيوناتك. سجّل دخول على كل تلفزيون وتبقى إضافاتك وإعداداتك وسجل مشاهدتك متزامنة.</string>
