@@ -31,6 +31,8 @@ import com.quern.app.data.companion.CompanionSessionState
 import com.quern.app.data.companion.DeviceLinkSessionState
 import com.quern.app.data.companion.TvWebCompanionServer
 import com.quern.app.data.local.PinMigrationState
+import com.quern.app.data.local.SeriesPreference
+import com.quern.app.data.local.SeriesPreferenceStore
 import com.quern.app.data.local.SeriesSkipStore
 import com.quern.app.data.local.SeriesSkipTimings
 import com.quern.app.data.local.SettingsStore
@@ -736,6 +738,61 @@ class QuernViewModel(
     private var preparedNextEpisode: PreparedNextEpisode? = null
     private var consecutiveAutoPlayedEpisodes: Int = 0
     private val seriesSkipStore: SeriesSkipStore? by lazy { appContext?.let(::SeriesSkipStore) }
+    private val seriesPreferenceStore: SeriesPreferenceStore? by lazy { appContext?.let(::SeriesPreferenceStore) }
+
+    private fun activeProfileId(): String =
+        settingsStore.settings.value.activeProfileId.ifBlank { "default" }
+
+    private fun seriesPreferenceFor(
+        mediaType: MediaType,
+        imdbId: String?,
+        titleId: String?,
+        contentId: String
+    ): SeriesPreference? {
+        val key = seriesSkipKeyFor(mediaType, imdbId, titleId, contentId) ?: return null
+        return seriesPreferenceStore?.get(activeProfileId(), key)
+    }
+
+    private fun preferredAddonIdFor(item: MediaItem): String? =
+        seriesPreferenceFor(item.type, item.imdbId, item.id, item.id)?.preferredAddonId
+
+    fun saveSeriesAudioPreference(language: String?, label: String?) {
+        val current = _activePlayback.value ?: return
+        val key = seriesSkipKeyFor(
+            mediaType = current.mediaType,
+            imdbId = current.imdbId,
+            titleId = current.sourceMemoryTitle?.id,
+            contentId = current.contentId
+        ) ?: return
+        val profileId = activeProfileId()
+        seriesPreferenceStore?.saveAudio(profileId, key, language, label)
+        _activePlayback.value = current.copy(seriesPreference = seriesPreferenceStore?.get(profileId, key))
+    }
+
+    fun saveSeriesSubtitlePreference(disabled: Boolean, language: String?, label: String?) {
+        val current = _activePlayback.value ?: return
+        val key = seriesSkipKeyFor(
+            mediaType = current.mediaType,
+            imdbId = current.imdbId,
+            titleId = current.sourceMemoryTitle?.id,
+            contentId = current.contentId
+        ) ?: return
+        val profileId = activeProfileId()
+        seriesPreferenceStore?.saveSubtitle(profileId, key, disabled, language, label)
+        _activePlayback.value = current.copy(seriesPreference = seriesPreferenceStore?.get(profileId, key))
+    }
+
+    private fun rememberSeriesPreferredAddon(
+        mediaType: MediaType,
+        imdbId: String?,
+        titleId: String?,
+        contentId: String,
+        addonId: String?
+    ) {
+        if (addonId.isNullOrBlank()) return
+        val key = seriesSkipKeyFor(mediaType, imdbId, titleId, contentId) ?: return
+        seriesPreferenceStore?.savePreferredAddon(activeProfileId(), key, addonId)
+    }
 
     private fun seriesSkipKeyFor(mediaType: MediaType, imdbId: String?, titleId: String?, contentId: String): String? {
         if (mediaType != MediaType.SERIES) return null
@@ -792,7 +849,8 @@ class QuernViewModel(
                     title = detail.item,
                     sources = streams,
                     preferredService = preferredConnectedDebridOrigin(),
-                    deviceFilter = currentDeviceSourceFilter()
+                    deviceFilter = currentDeviceSourceFilter(),
+                    preferredAddonId = preferredAddonIdFor(detail.item)
                 )
             }.getOrDefault(streams)
             val suspectIds = SourceStreamGuard.findSuspectSourceIds(streams)
@@ -1182,12 +1240,14 @@ class QuernViewModel(
             val combined = mergeMutex.withLock { baseStreams + pluginStreams }
             val deviceFilter = currentDeviceSourceFilter()
             val prefService = preferredConnectedDebridOrigin()
+            val prefAddon = preferredAddonIdFor(detail.item)
             val ranked = runSuspendCatching {
                 repository.rankPlaybackSources(
                     title = detail.item,
                     sources = combined,
                     preferredService = prefService,
-                    deviceFilter = deviceFilter
+                    deviceFilter = deviceFilter,
+                    preferredAddonId = prefAddon
                 )
             }.getOrDefault(combined)
             val unranked = combined.filter { c -> ranked.none { it.id == c.id } }
@@ -1201,7 +1261,8 @@ class QuernViewModel(
                         chosen = top,
                         allSources = ordered,
                         preferredService = prefService,
-                        deviceFilter = deviceFilter
+                        deviceFilter = deviceFilter,
+                        preferredAddonId = prefAddon
                     )
                 }.getOrNull()
             }
@@ -1312,6 +1373,12 @@ class QuernViewModel(
             titleId = detail.item.id,
             contentId = contentKey
         )?.let { seriesSkipStore?.get(it) }
+        val savedSeriesPref = seriesPreferenceFor(
+            mediaType = detail.item.type,
+            imdbId = detail.item.imdbId,
+            titleId = detail.item.id,
+            contentId = contentKey
+        )
         return PlaybackRequest(
             contentId = contentKey,
             title = detail.item.title,
@@ -1330,7 +1397,8 @@ class QuernViewModel(
             availableSources = availableSources,
             failoverQueue = failoverQueue,
             pauseForStillWatching = pauseForStillWatching,
-            seriesSkipTimings = savedSkipTimings
+            seriesSkipTimings = savedSkipTimings,
+            seriesPreference = savedSeriesPref
         )
     }
 
@@ -1360,11 +1428,19 @@ class QuernViewModel(
                     title = detail.item,
                     sources = state.streams,
                     preferredService = preferredConnectedDebridOrigin(),
-                    deviceFilter = currentDeviceSourceFilter()
+                    deviceFilter = currentDeviceSourceFilter(),
+                    preferredAddonId = preferredAddonIdFor(detail.item)
                 )
                 val failoverQueue = ranked.filter { it.id != stream.id && (it.url == null || it.url != playable.url) }
                 val contentKey = ep?.id ?: detail.item.id
                 val savedPos = repository.getSavedPositionMs(contentKey)
+                rememberSeriesPreferredAddon(
+                    mediaType = detail.item.type,
+                    imdbId = detail.item.imdbId,
+                    titleId = detail.item.id,
+                    contentId = contentKey,
+                    addonId = stream.addonId
+                )
 
                 _activePlayback.value = buildPlaybackRequest(
                     detail = detail,
@@ -1403,7 +1479,8 @@ class QuernViewModel(
                     title = detail.item,
                     sources = state.streams,
                     preferredService = preferredConnectedDebridOrigin(),
-                    deviceFilter = currentDeviceSourceFilter()
+                    deviceFilter = currentDeviceSourceFilter(),
+                    preferredAddonId = preferredAddonIdFor(detail.item)
                 )
                 var suspectIds = SourceStreamGuard.findSuspectSourceIds(state.streams)
                 if (ranked.none { it.id !in suspectIds } && pluginStreamsJob?.isActive == true) {
@@ -1413,7 +1490,8 @@ class QuernViewModel(
                         title = detail.item,
                         sources = state.streams,
                         preferredService = preferredConnectedDebridOrigin(),
-                        deviceFilter = currentDeviceSourceFilter()
+                        deviceFilter = currentDeviceSourceFilter(),
+                        preferredAddonId = preferredAddonIdFor(detail.item)
                     )
                     suspectIds = SourceStreamGuard.findSuspectSourceIds(state.streams)
                 }
@@ -1589,7 +1667,8 @@ class QuernViewModel(
                 title = detail.item,
                 sources = streams,
                 preferredService = preferredConnectedDebridOrigin(),
-                deviceFilter = currentDeviceSourceFilter()
+                deviceFilter = currentDeviceSourceFilter(),
+                preferredAddonId = preferredAddonIdFor(detail.item)
             )
             val suspectIds = SourceStreamGuard.findSuspectSourceIds(streams)
             val nonSuspect = ranked.filter { it.id !in suspectIds }
@@ -1644,7 +1723,15 @@ class QuernViewModel(
         else runSuspendCatching { repository.debridManager.resolveStream(stream) }.getOrNull()
 
     fun onPlayerActiveStreamChanged(stream: StreamSource) {
-        _activePlayback.value = _activePlayback.value?.copy(stream = stream)
+        val current = _activePlayback.value ?: return
+        rememberSeriesPreferredAddon(
+            mediaType = current.mediaType,
+            imdbId = current.imdbId,
+            titleId = current.sourceMemoryTitle?.id,
+            contentId = current.contentId,
+            addonId = stream.addonId
+        )
+        _activePlayback.value = current.copy(stream = stream)
     }
 
     fun recordPlaybackSourceResult(stream: StreamSource, succeeded: Boolean) {

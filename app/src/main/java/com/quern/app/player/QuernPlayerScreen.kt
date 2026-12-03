@@ -146,6 +146,7 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.quern.app.R
 import com.quern.app.data.SourceStreamGuard
+import com.quern.app.data.local.SeriesPreference
 import com.quern.app.data.local.SeriesSkipTimings
 import com.quern.app.data.metadata.ChapterSegmentKind
 import com.quern.app.data.metadata.DetectedSkipSegments
@@ -198,7 +199,8 @@ data class PlaybackRequest(
     val availableSources: List<StreamSource> = emptyList(),
     val failoverQueue: List<StreamSource> = emptyList(),
     val pauseForStillWatching: Boolean = false,
-    val seriesSkipTimings: SeriesSkipTimings? = null
+    val seriesSkipTimings: SeriesSkipTimings? = null,
+    val seriesPreference: SeriesPreference? = null
 )
 
 private data class TrackOption(
@@ -272,6 +274,8 @@ fun QuernPlayerScreen(
     onPreloadNextEpisode: () -> Unit = {},
     onUserInteraction: () -> Unit = {},
     onSaveSeriesSkipTimings: (SeriesSkipTimings) -> Unit = {},
+    onSaveSeriesAudio: (language: String?, label: String?) -> Unit = { _, _ -> },
+    onSaveSeriesSubtitle: (disabled: Boolean, language: String?, label: String?) -> Unit = { _, _, _ -> },
     onFetchAutoSkipSegments: suspend () -> DetectedSkipSegments? = { null },
     onResolveStream: suspend (StreamSource) -> StreamSource? = { it.takeIf { s -> s.isDirectlyPlayable } },
     onActiveStreamChanged: (StreamSource) -> Unit = {},
@@ -407,7 +411,18 @@ fun QuernPlayerScreen(
     var showPlaybackInfo by remember(request.sessionId) { mutableStateOf(false) }
 
     // Preserved track preferences and subtitle sync offset across automatic/manual source switches
-    var trackPref by remember(request.sessionId) { mutableStateOf(TrackPreferenceState()) }
+    var trackPref by remember(request.sessionId) {
+        val sp = request.seriesPreference
+        mutableStateOf(
+            TrackPreferenceState(
+                audioLanguage = sp?.audioLanguage,
+                audioLabel = sp?.audioLabel,
+                subtitlesDisabled = sp?.subtitlesDisabled,
+                subtitleLanguage = sp?.subtitleLanguage,
+                subtitleLabel = sp?.subtitleLabel
+            )
+        )
+    }
     var pendingTrackReapply by remember(request.sessionId) { mutableStateOf(false) }
     val seekStepMs = settings.seekStepSeconds.coerceIn(5, 30) * 1000L
     val subtitleOffsetRef = remember(request.sessionId) { AtomicLong(settings.defaultSubtitleOffsetMs) }
@@ -597,19 +612,37 @@ fun QuernPlayerScreen(
                     setPlaybackParameters(PlaybackParameters(settings.defaultPlaybackSpeed))
                 }
                 val trackParams = trackSelectionParameters.buildUpon().apply {
-                    if (settings.subtitleLanguage == SubtitleLanguage.OFF) {
-                        setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                    } else {
-                        setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                        val code = settings.subtitleLanguage.isoCode
-                        if (code == "ar") {
-                            setPreferredTextLanguages("ar", "ara", "arb")
-                        } else if (code.isNotBlank()) {
-                            setPreferredTextLanguage(code)
+                    val savedPref = request.seriesPreference
+                    when {
+                        savedPref?.subtitlesDisabled == true -> {
+                            setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        }
+                        !savedPref?.subtitleLanguage.isNullOrBlank() -> {
+                            setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                            val code = savedPref!!.subtitleLanguage!!
+                            if (code == "ar") {
+                                setPreferredTextLanguages("ar", "ara", "arb")
+                            } else {
+                                setPreferredTextLanguage(code)
+                            }
+                        }
+                        settings.subtitleLanguage == SubtitleLanguage.OFF -> {
+                            setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        }
+                        else -> {
+                            setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                            val code = settings.subtitleLanguage.isoCode
+                            if (code == "ar") {
+                                setPreferredTextLanguages("ar", "ara", "arb")
+                            } else if (code.isNotBlank()) {
+                                setPreferredTextLanguage(code)
+                            }
                         }
                     }
-                    if (settings.audioLanguage.isoCode.isNotBlank()) {
-                        setPreferredAudioLanguage(settings.audioLanguage.isoCode)
+                    val effectiveAudio = savedPref?.audioLanguage?.takeIf { it.isNotBlank() }
+                        ?: settings.audioLanguage.isoCode.takeIf { it.isNotBlank() }
+                    if (!effectiveAudio.isNullOrBlank()) {
+                        setPreferredAudioLanguage(effectiveAudio)
                     }
                 }.build()
                 trackSelectionParameters = trackParams
@@ -2489,6 +2522,7 @@ fun QuernPlayerScreen(
                 if (opt.group != null) {
                     val fmt = opt.group.getTrackFormat(opt.trackIndex)
                     trackPref = trackPref.copy(audioLanguage = fmt.language, audioLabel = fmt.label)
+                    onSaveSeriesAudio(fmt.language, fmt.label)
                     params.setOverrideForType(TrackSelectionOverride(opt.group.mediaTrackGroup, opt.trackIndex))
                     if (!fmt.language.isNullOrBlank()) {
                         params.setPreferredAudioLanguage(fmt.language)
@@ -2522,6 +2556,7 @@ fun QuernPlayerScreen(
                 val params = exoPlayer.trackSelectionParameters.buildUpon()
                 if (opt.group == null) {
                     trackPref = trackPref.copy(subtitlesDisabled = true, subtitleLanguage = null, subtitleLabel = null)
+                    onSaveSeriesSubtitle(true, null, null)
                     params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 } else {
                     val fmt = opt.group.getTrackFormat(opt.trackIndex)
@@ -2530,6 +2565,7 @@ fun QuernPlayerScreen(
                         subtitleLanguage = fmt.language,
                         subtitleLabel = fmt.label
                     )
+                    onSaveSeriesSubtitle(false, fmt.language, fmt.label)
                     params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                     params.setOverrideForType(TrackSelectionOverride(opt.group.mediaTrackGroup, opt.trackIndex))
                     if (!fmt.language.isNullOrBlank()) {

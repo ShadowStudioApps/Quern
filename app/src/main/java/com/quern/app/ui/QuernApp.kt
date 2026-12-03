@@ -534,6 +534,8 @@ fun QuernApp(
                 onPreloadNextEpisode = { viewModel.preloadNextEpisodeForCurrentPlayback() },
                 onUserInteraction = { viewModel.onPlayerUserInteraction() },
                 onSaveSeriesSkipTimings = { timings -> viewModel.updateSeriesSkipTimings(timings) },
+                onSaveSeriesAudio = { lang, label -> viewModel.saveSeriesAudioPreference(lang, label) },
+                onSaveSeriesSubtitle = { disabled, lang, label -> viewModel.saveSeriesSubtitlePreference(disabled, lang, label) },
                 onFetchAutoSkipSegments = {
                     val (season, episode) = IntroDbClient.parseSeasonEpisode(
                         episodeId = playback.episodeId,
