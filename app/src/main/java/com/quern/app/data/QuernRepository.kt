@@ -7,6 +7,9 @@ import com.quern.app.data.debrid.DebridManager
 import com.quern.app.data.local.FavoriteDao
 import com.quern.app.data.local.FavoriteEntity
 import com.quern.app.data.local.QuernDatabase
+import com.quern.app.data.local.CodecLearning
+import com.quern.app.data.local.CodecMemoryStore
+import com.quern.app.data.local.CodecStat
 import com.quern.app.data.local.SourceMemoryDao
 import com.quern.app.data.local.SourceMemoryEntity
 import com.quern.app.data.local.TombstoneDao
@@ -65,6 +68,7 @@ class QuernRepository(
     private val favoriteDao: FavoriteDao,
     private val tombstoneDao: TombstoneDao,
     private val sourceMemoryDao: SourceMemoryDao,
+    private val codecMemoryStore: CodecMemoryStore? = null,
     /** Active profile id; history and favorites are kept per profile. */
     activeProfileId: Flow<String>,
     /** Current active profile id, read at write time. */
@@ -84,8 +88,14 @@ class QuernRepository(
             sources = sources,
             memory = memory,
             preferredQuality = preferredQuality,
-            preferredService = preferredService
+            preferredService = preferredService,
+            codecStats = codecMemoryStore?.snapshot().orEmpty()
         )
+    }
+
+    fun recordDeviceCodecResult(source: StreamSource, succeeded: Boolean) {
+        if (succeeded && SourceStreamGuard.isSuspectStreamText(source)) return
+        codecMemoryStore?.recordResult(source, succeeded)
     }
 
     suspend fun recordPlaybackSourceResult(title: MediaItem, source: StreamSource, succeeded: Boolean) {
@@ -553,21 +563,23 @@ internal fun rankPlaybackSourcesWithMemory(
     sources: List<StreamSource>,
     memory: Map<Triple<String, String, String>, SourceMemoryEntity>,
     preferredQuality: String? = null,
-    preferredService: SourceOrigin? = null
+    preferredService: SourceOrigin? = null,
+    codecStats: Map<String, CodecStat> = emptyMap()
 ): List<StreamSource> {
     val suspectIds = SourceStreamGuard.findSuspectSourceIds(sources)
     return sources
         .mapNotNull { source ->
             if (!source.isDirectlyPlayable && !source.needsDebridResolution) return@mapNotNull null
             val result = memory[sourceMemoryKey(source)]
-            val score = if (result == null) 0.0 else {
+            val titleScore = if (result == null) 0.0 else {
                 (result.successes.toDouble() - result.failures) /
                     (result.successes.toDouble() + result.failures + 2.0)
             }
+            val codecScore = CodecLearning.codecScoreAdjustment(source, codecStats)
             RankedStreamCandidate(
                 source = source,
                 isSuspect = source.id in suspectIds,
-                score = score
+                score = titleScore + codecScore
             )
         }
         .sortedWith(

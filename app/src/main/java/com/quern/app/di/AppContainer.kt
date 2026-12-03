@@ -100,6 +100,8 @@ class AppContainer(
     val pluginRepositoryManager = PluginRepositoryManager(database, settingsStore)
     val pluginStreamRunner = PluginStreamRunner(context.applicationContext, database.pluginDao())
 
+    val codecMemoryStore = com.quern.app.data.local.CodecMemoryStore(context.applicationContext)
+
     val repository = QuernRepository(
         addonRepository = addonRepository,
         debridManager = debridManager,
@@ -111,6 +113,7 @@ class AppContainer(
         favoriteDao = database.favoriteDao(),
         tombstoneDao = database.tombstoneDao(),
         sourceMemoryDao = database.sourceMemoryDao(),
+        codecMemoryStore = codecMemoryStore,
         activeProfileId = settingsStore.settings.map { it.activeProfileId },
         currentProfileId = { settingsStore.settings.value.activeProfileId }
     )

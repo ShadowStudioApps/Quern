@@ -163,6 +163,10 @@ class QuernViewModel(
 
     fun onPlayerFailure(errorCodeName: String) {
         metricsTracker.recordPlaybackFailure(errorCodeName)
+        val failingStream = _activePlayback.value?.stream
+        if (failingStream != null && com.quern.app.data.local.CodecLearning.isCodecOrFormatError(errorCodeName)) {
+            repository.recordDeviceCodecResult(failingStream, succeeded = false)
+        }
     }
 
     fun debugSimulateCrash() {
@@ -1604,6 +1608,9 @@ class QuernViewModel(
     }
 
     fun recordPlaybackSourceResult(stream: StreamSource, succeeded: Boolean) {
+        if (succeeded) {
+            repository.recordDeviceCodecResult(stream, succeeded = true)
+        }
         val title = _activePlayback.value?.sourceMemoryTitle ?: return
         if (stream.addonId.isNullOrBlank()) return
         viewModelScope.launch {
