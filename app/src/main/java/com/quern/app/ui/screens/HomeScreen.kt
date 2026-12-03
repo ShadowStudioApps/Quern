@@ -112,6 +112,7 @@ import com.quern.app.domain.model.MediaType
 import com.quern.app.domain.model.SourceOrigin
 import com.quern.app.domain.model.WatchProgress
 import com.quern.app.domain.model.homeEpisodeTag
+import com.quern.app.player.SeriesPlaybackPolicy
 import java.util.Calendar
 import com.quern.app.ui.HOME_ROW_CONTINUE
 import com.quern.app.ui.HOME_ROW_HERO
@@ -184,6 +185,7 @@ fun HomeScreen(
     val activeHeroState = screenMemory?.homeActiveHeroState ?: remember { MutableStateFlow<Pair<MediaItem, Int>?>(null) }
     val pendingPreloadItems = remember { MutableStateFlow<List<MediaItem>>(emptyList()) }
     val heroPrimaryCtaFocus = remember { FocusRequester() }
+    val heroDetailsCtaFocus = remember { FocusRequester() }
     val onPosterFocused = remember(pendingHeroFocus) {
         { item: MediaItem, idx: Int -> pendingHeroFocus.value = item to idx }
     }
@@ -223,7 +225,7 @@ fun HomeScreen(
     }
 
     val continueWatchingByBaseId = remember(sortedContinueWatching) {
-        sortedContinueWatching.associateBy { it.contentId.substringBefore(":") }
+        sortedContinueWatching.associateBy { SeriesPlaybackPolicy.titleProgressKey(it.contentId) }
     }
 
     val catalogItemsById = remember(rows) {
@@ -240,7 +242,7 @@ fun HomeScreen(
     val onContinueItemFocused = remember(pendingHeroFocus, pendingPreloadItems, catalogItemsById, sortedContinueWatching) {
         { progress: WatchProgress, idx: Int ->
             fun toMedia(wp: WatchProgress): MediaItem {
-                val bId = wp.contentId.substringBefore(":")
+                val bId = SeriesPlaybackPolicy.titleProgressKey(wp.contentId)
                 return catalogItemsById[bId] ?: MediaItem(
                     id = bId,
                     title = wp.title,
@@ -491,7 +493,12 @@ fun HomeScreen(
                             tvListState.scrollToItem(heroItemIndex)
                             withFrameNanos { }
                         }
-                        runCatching { heroPrimaryCtaFocus.requestFocus() }
+                        if (target.itemKey == HERO_CTA_DETAILS) {
+                            runCatching { heroDetailsCtaFocus.requestFocus() }
+                                .onFailure { runCatching { heroPrimaryCtaFocus.requestFocus() } }
+                        } else {
+                            runCatching { heroPrimaryCtaFocus.requestFocus() }
+                        }
                         screenMemory.clearHomeRestore()
                     }
                     HOME_ROW_CONTINUE -> {
@@ -609,14 +616,8 @@ fun HomeScreen(
                             heroHeight = heroHeight,
                             heroAspectRatio = heroAspectRatio,
                             isTv = true,
-                            onSelect = { item ->
-                                screenMemory?.recordHomeTarget(HOME_ROW_HERO, HOME_ROW_HERO, 0)
-                                onItemClick(item)
-                            },
-                            onResumeDirect = { progress ->
-                                screenMemory?.recordHomeTarget(HOME_ROW_HERO, HOME_ROW_HERO, 0)
-                                onResumeDirect(progress)
-                            },
+                            onSelect = onItemClick,
+                            onResumeDirect = onResumeDirect,
                             continueWatchingByBaseId = continueWatchingByBaseId,
                             onResolveHeroMeta = onResolveHeroMeta,
                             onRefresh = onRefresh,
@@ -625,8 +626,10 @@ fun HomeScreen(
                             activeServiceBadge = activeServiceBadge,
                             firstRowFocusRequester = if (hasAnyContentRow) firstRowFocusRequester else null,
                             isFirstRowAttached = { attachedFirstRowTag == expectedFirstRowTag },
-                            onHeroFocused = { screenMemory?.recordHomeTarget(HOME_ROW_HERO, HOME_ROW_HERO, 0) },
-                            primaryCtaFocus = heroPrimaryCtaFocus
+                            onHeroFocused = { screenMemory?.recordHomeTarget(HOME_ROW_HERO, HERO_CTA_PRIMARY, 0) },
+                            onHeroDetailsFocused = { screenMemory?.recordHomeTarget(HOME_ROW_HERO, HERO_CTA_DETAILS, 1) },
+                            primaryCtaFocus = heroPrimaryCtaFocus,
+                            detailsCtaFocus = heroDetailsCtaFocus
                         )
                     }
 
@@ -704,7 +707,12 @@ fun HomeScreen(
                                 phoneListState.scrollToItem(heroItemIndex)
                                 withFrameNanos { }
                             }
-                            runCatching { heroPrimaryCtaFocus.requestFocus() }
+                            if (target.itemKey == HERO_CTA_DETAILS) {
+                                runCatching { heroDetailsCtaFocus.requestFocus() }
+                                    .onFailure { runCatching { heroPrimaryCtaFocus.requestFocus() } }
+                            } else {
+                                runCatching { heroPrimaryCtaFocus.requestFocus() }
+                            }
                         }
                         screenMemory.clearHomeRestore()
                     }
@@ -762,14 +770,8 @@ fun HomeScreen(
                                 heroHeight = heroHeight,
                                 heroAspectRatio = heroAspectRatio,
                                 isTv = isTv,
-                                onSelect = { item ->
-                                    screenMemory?.recordHomeTarget(HOME_ROW_HERO, HOME_ROW_HERO, 0)
-                                    onItemClick(item)
-                                },
-                                onResumeDirect = { progress ->
-                                    screenMemory?.recordHomeTarget(HOME_ROW_HERO, HOME_ROW_HERO, 0)
-                                    onResumeDirect(progress)
-                                },
+                                onSelect = onItemClick,
+                                onResumeDirect = onResumeDirect,
                                 continueWatchingByBaseId = continueWatchingByBaseId,
                                 onResolveHeroMeta = onResolveHeroMeta,
                                 onRefresh = onRefresh,
@@ -778,8 +780,10 @@ fun HomeScreen(
                                 activeServiceBadge = activeServiceBadge,
                                 firstRowFocusRequester = null,
                                 isFirstRowAttached = { false },
-                                onHeroFocused = { screenMemory?.recordHomeTarget(HOME_ROW_HERO, HOME_ROW_HERO, 0) },
-                                primaryCtaFocus = heroPrimaryCtaFocus
+                                onHeroFocused = { screenMemory?.recordHomeTarget(HOME_ROW_HERO, HERO_CTA_PRIMARY, 0) },
+                                onHeroDetailsFocused = { screenMemory?.recordHomeTarget(HOME_ROW_HERO, HERO_CTA_DETAILS, 1) },
+                                primaryCtaFocus = heroPrimaryCtaFocus,
+                                detailsCtaFocus = heroDetailsCtaFocus
                             )
                         }
                     } else if (rows.isEmpty()) {
@@ -1221,6 +1225,9 @@ private fun HomeAmbientBackdropLayer(
     AmbientBlurredBackdrop(imageUrl = imageUrl, alpha = ambientAlpha)
 }
 
+private const val HERO_CTA_PRIMARY = "hero_primary"
+private const val HERO_CTA_DETAILS = "hero_details"
+
 @Composable
 private fun HomeHeroSection(
     activeHeroState: StateFlow<Pair<MediaItem, Int>?>,
@@ -1239,7 +1246,9 @@ private fun HomeHeroSection(
     firstRowFocusRequester: FocusRequester?,
     isFirstRowAttached: () -> Boolean,
     onHeroFocused: (() -> Unit)? = null,
+    onHeroDetailsFocused: (() -> Unit)? = null,
     primaryCtaFocus: FocusRequester = remember { FocusRequester() },
+    detailsCtaFocus: FocusRequester = remember { FocusRequester() },
     modifier: Modifier = Modifier
 ) {
     val activePair by activeHeroState.collectAsState()
@@ -1260,9 +1269,8 @@ private fun HomeHeroSection(
         }
     }
 
-    val matchedProgress = remember(enrichedItem.id, enrichedItem.imdbId, continueWatchingByBaseId) {
-        continueWatchingByBaseId[enrichedItem.id.substringBefore(":")]
-            ?: enrichedItem.imdbId?.let { continueWatchingByBaseId[it] }
+    val heroResume = remember(enrichedItem.id, enrichedItem.imdbId, enrichedItem.type, continueWatchingByBaseId) {
+        SeriesPlaybackPolicy.resolveHeroResumeState(enrichedItem, continueWatchingByBaseId)
     }
 
     LumaHeroBanner(
@@ -1279,10 +1287,13 @@ private fun HomeHeroSection(
         activeSlideIndex = activeDotIndex,
         heroHeight = heroHeight,
         heroAspectRatio = heroAspectRatio,
-        activeProgress = matchedProgress,
+        activeProgress = heroResume?.progress,
+        activeResume = heroResume,
         onResumeDirect = onResumeDirect,
         onHeroFocused = onHeroFocused,
+        onHeroDetailsFocused = onHeroDetailsFocused,
         primaryCtaFocus = primaryCtaFocus,
+        detailsCtaFocus = detailsCtaFocus,
         modifier = modifier
     )
 }

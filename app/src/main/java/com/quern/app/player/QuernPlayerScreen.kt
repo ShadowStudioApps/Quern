@@ -86,8 +86,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
@@ -188,7 +191,8 @@ data class PlaybackRequest(
     val sourceMemoryTitle: MediaItem? = null,
     val expectedRuntimeMinutes: Int? = null,
     val availableSources: List<StreamSource> = emptyList(),
-    val failoverQueue: List<StreamSource> = emptyList()
+    val failoverQueue: List<StreamSource> = emptyList(),
+    val pauseForStillWatching: Boolean = false
 )
 
 private data class TrackOption(
@@ -255,7 +259,9 @@ fun QuernPlayerScreen(
     okHttpClient: OkHttpClient,
     onProgressUpdate: (positionMs: Long, durationMs: Long, isPlaying: Boolean) -> Unit,
     onPlaybackStop: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> },
-    onPlayNextEpisode: () -> Unit = {},
+    onPlayNextEpisode: (isAutoPlay: Boolean) -> Unit = {},
+    onPreloadNextEpisode: () -> Unit = {},
+    onUserInteraction: () -> Unit = {},
     onResolveStream: suspend (StreamSource) -> StreamSource? = { it.takeIf { s -> s.isDirectlyPlayable } },
     onActiveStreamChanged: (StreamSource) -> Unit = {},
     onRecordSourceResult: (StreamSource, Boolean) -> Unit = { _, _ -> },
@@ -331,10 +337,15 @@ fun QuernPlayerScreen(
     }
 
     var controlsVisible by remember { mutableStateOf(false) }
-    var isPlaying by remember { mutableStateOf(true) }
+    var isPlaying by remember(request.sessionId) { mutableStateOf(!request.pauseForStillWatching) }
     var isBuffering by remember { mutableStateOf(true) }
     var hasRenderedFirstFrame by remember(request.sessionId) { mutableStateOf(false) }
     var isSwitchingSource by remember(request.sessionId) { mutableStateOf(false) }
+    var preloadedNextForAttempt by remember(request.sessionId) { mutableStateOf(false) }
+    var showStillWatchingDialog by remember(request.sessionId) { mutableStateOf(request.pauseForStillWatching) }
+    var stillWatchingSecondsLeft by remember(request.sessionId) {
+        mutableIntStateOf(SeriesPlaybackPolicy.STILL_WATCHING_TIMEOUT_SECONDS)
+    }
     var firstFrameAtMs by remember(request.sessionId) { mutableLongStateOf(0L) }
     var autoAttemptsUsed by remember(request.sessionId) { mutableIntStateOf(1) }
     var failoverCursor by remember(request.sessionId) { mutableIntStateOf(0) }
@@ -385,7 +396,7 @@ fun QuernPlayerScreen(
     }
 
     val anyModalOpen = showAudioDialog || showSubtitleDialog || showSpeedDialog ||
-        showEngineDialog || showSwitchSourceDialog || showSubtitleSyncBar
+        showEngineDialog || showSwitchSourceDialog || showSubtitleSyncBar || showStillWatchingDialog
 
     var detectedIntroStartMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
     var detectedIntroEndMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
@@ -430,7 +441,7 @@ fun QuernPlayerScreen(
             }
             if (countdownRemaining <= 0 && !nextEpisodeCancelled && !nextEpisodeTriggered) {
                 nextEpisodeTriggered = true
-                onPlayNextEpisode()
+                onPlayNextEpisode(true)
             }
         }
     }
@@ -531,7 +542,7 @@ fun QuernPlayerScreen(
                 if (request.startPositionMs > 5_000L) {
                     seekTo(request.startPositionMs)
                 }
-                playWhenReady = true
+                playWhenReady = !request.pauseForStillWatching
                 prepare()
             }
     }
@@ -567,6 +578,10 @@ fun QuernPlayerScreen(
 
     fun handleBackAction() {
         when {
+            showStillWatchingDialog -> {
+                showStillWatchingDialog = false
+                exitPlayer()
+            }
             showSubtitleSyncBar -> showSubtitleSyncBar = false
             showSwitchSourceDialog -> showSwitchSourceDialog = false
             showEngineDialog -> showEngineDialog = false
@@ -574,6 +589,19 @@ fun QuernPlayerScreen(
             showSubtitleDialog -> showSubtitleDialog = false
             showSpeedDialog -> showSpeedDialog = false
             else -> exitPlayer()
+        }
+    }
+
+    LaunchedEffect(showStillWatchingDialog, request.sessionId) {
+        if (!showStillWatchingDialog) return@LaunchedEffect
+        stillWatchingSecondsLeft = SeriesPlaybackPolicy.STILL_WATCHING_TIMEOUT_SECONDS
+        while (stillWatchingSecondsLeft > 0 && showStillWatchingDialog) {
+            delay(1_000L)
+            stillWatchingSecondsLeft--
+        }
+        if (showStillWatchingDialog) {
+            showStillWatchingDialog = false
+            exitPlayer()
         }
     }
 
@@ -893,7 +921,7 @@ fun QuernPlayerScreen(
                             !nextEpisodeTriggered
                         ) {
                             nextEpisodeTriggered = true
-                            onPlayNextEpisode()
+                            onPlayNextEpisode(true)
                         }
                     } else if (!isSwitchingSource && !shortDurationRejectedForAttempt) {
                         exitPlayer(overridePosMs = dur, overrideDurMs = dur)
@@ -1018,6 +1046,18 @@ fun QuernPlayerScreen(
                 if (!checkShortDurationRejection(rawDur)) {
                     currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                     durationMs = rawDur.coerceAtLeast(0L)
+                    if (!preloadedNextForAttempt && SeriesPlaybackPolicy.shouldPreloadNextEpisode(
+                            mediaType = request.mediaType,
+                            hasNextEpisode = !request.nextEpisodeTitle.isNullOrBlank(),
+                            alreadyPreloaded = preloadedNextForAttempt,
+                            positionMs = currentPosMs,
+                            durationMs = durationMs,
+                            outroStartMs = effectiveOutroStartMs
+                        )
+                    ) {
+                        preloadedNextForAttempt = true
+                        onPreloadNextEpisode()
+                    }
                     tick++
                     if (tick % 10 == 0 && durationMs > 0L) {
                         onProgressUpdate(currentPosMs, durationMs, exoPlayer.isPlaying)
@@ -1081,6 +1121,7 @@ fun QuernPlayerScreen(
             .onPreviewKeyEvent { keyEvent ->
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val code = keyEvent.nativeKeyEvent.keyCode
+                if (!showStillWatchingDialog) onUserInteraction()
                 if (controlsVisible) hudInteraction++
 
                 // Dedicated media keys and Back ALWAYS work in every player state
@@ -1145,6 +1186,7 @@ fun QuernPlayerScreen(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) {
+                if (!showStillWatchingDialog) onUserInteraction()
                 if (showSubtitleSyncBar) {
                     showSubtitleSyncBar = false
                 } else {
@@ -1363,8 +1405,9 @@ fun QuernPlayerScreen(
                             isPrimary = true,
                             onClick = {
                                 if (!nextEpisodeTriggered) {
+                                    onUserInteraction()
                                     nextEpisodeTriggered = true
-                                    onPlayNextEpisode()
+                                    onPlayNextEpisode(false)
                                 }
                             }
                         )
@@ -1653,17 +1696,86 @@ fun QuernPlayerScreen(
                             }
                             .focusable()
                     ) {
+                        val progressFraction = (currentPosMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+                        val timelineBase = Color(0xFFA599A8)
+                        val timelineMid = Color(0xFFC2ABD9)
+                        val timelinePeak = Color(0xFFE7D6F7)
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(22.dp)
+                        ) {
+                            val cy = size.height / 2f
+                            val trackHeightPx = (if (seekBarFocused) 5.5.dp else 4.dp).toPx()
+                            val thumbRadiusPx = (if (seekBarFocused) 7.5.dp else 6.dp).toPx()
+                            val startPadPx = thumbRadiusPx
+                            val endPadPx = size.width - thumbRadiusPx
+                            val usableWidth = (endPadPx - startPadPx).coerceAtLeast(1f)
+                            val trackStartX = if (isRtl) endPadPx else startPadPx
+                            val trackEndX = if (isRtl) startPadPx else endPadPx
+                            val thumbX = if (isRtl) {
+                                endPadPx - usableWidth * progressFraction
+                            } else {
+                                startPadPx + usableWidth * progressFraction
+                            }
+
+                            // Inactive track
+                            drawLine(
+                                color = timelineBase.copy(alpha = if (seekBarFocused) 0.36f else 0.24f),
+                                start = Offset(startPadPx, cy),
+                                end = Offset(endPadPx, cy),
+                                strokeWidth = trackHeightPx,
+                                cap = StrokeCap.Round
+                            )
+
+                            // Active played track: full-span #A599A8 gradient that unfolds as time progresses
+                            if (progressFraction > 0f) {
+                                val gradientBrush = Brush.horizontalGradient(
+                                    colors = listOf(timelineBase, timelineMid, timelinePeak),
+                                    startX = trackStartX,
+                                    endX = trackEndX
+                                )
+                                drawLine(
+                                    brush = gradientBrush,
+                                    start = Offset(trackStartX, cy),
+                                    end = Offset(thumbX, cy),
+                                    strokeWidth = trackHeightPx,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+
+                            // Playhead thumb with subtle outer ring
+                            if (seekBarFocused) {
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.28f),
+                                    radius = thumbRadiusPx + 3.dp.toPx(),
+                                    center = Offset(thumbX, cy)
+                                )
+                            }
+                            drawCircle(
+                                color = if (seekBarFocused) Color.White else timelinePeak,
+                                radius = thumbRadiusPx,
+                                center = Offset(thumbX, cy)
+                            )
+                            drawCircle(
+                                color = timelineBase,
+                                radius = (thumbRadiusPx - 2.dp.toPx()).coerceAtLeast(2f),
+                                center = Offset(thumbX, cy)
+                            )
+                        }
                         Slider(
-                            value = (currentPosMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f),
+                            value = progressFraction,
                             onValueChange = { fraction ->
                                 val target = (fraction * safeDuration).toLong()
                                 currentPosMs = target
                                 exoPlayer.seekTo(target)
                             },
                             colors = SliderDefaults.colors(
-                                thumbColor = if (seekBarFocused) Color.White else if (palette.amoled) palette.accent else Color(0xFF3B82F6),
-                                activeTrackColor = if (palette.amoled) palette.accent else Color(0xFF3B82F6),
-                                inactiveTrackColor = Color.White.copy(alpha = if (seekBarFocused) 0.40f else 0.24f)
+                                thumbColor = Color.Transparent,
+                                activeTrackColor = Color.Transparent,
+                                inactiveTrackColor = Color.Transparent,
+                                activeTickColor = Color.Transparent,
+                                inactiveTickColor = Color.Transparent
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1694,6 +1806,21 @@ fun QuernPlayerScreen(
                             modifier = Modifier.focusRequester(playPauseFocusRequester),
                             onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }
                         )
+
+                        // 1b. Next Episode (shown for series whenever a next episode exists)
+                        if (!request.nextEpisodeTitle.isNullOrBlank()) {
+                            PlayerMinimalIconButton(
+                                icon = Icons.Default.SkipNext,
+                                contentDescription = qString(R.string.a11y_next_episode),
+                                onClick = {
+                                    if (!nextEpisodeTriggered) {
+                                        onUserInteraction()
+                                        nextEpisodeTriggered = true
+                                        onPlayNextEpisode(false)
+                                    }
+                                }
+                            )
+                        }
 
                         // 2. Aspect Ratio [ ]
                         PlayerMinimalIconButton(
@@ -1918,6 +2045,70 @@ fun QuernPlayerScreen(
                 resolvingManualSourceId = null
                 switchDialogNotice = null
                 showSwitchSourceDialog = false
+            }
+        )
+    }
+
+    if (showStillWatchingDialog) {
+        val keepWatchingFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            runCatching { keepWatchingFocus.requestFocus() }
+        }
+        AlertDialog(
+            onDismissRequest = {
+                showStillWatchingDialog = false
+                exitPlayer()
+            },
+            containerColor = palette.surfaceElevated,
+            title = {
+                Text(
+                    text = qString(R.string.player_still_watching_title),
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!request.subtitle.isNullOrBlank()) {
+                        Text(
+                            text = request.subtitle,
+                            color = Color.White.copy(alpha = 0.9f),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = qString(R.string.player_still_watching_body, stillWatchingSecondsLeft),
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 13.sp
+                    )
+                }
+            },
+            confirmButton = {
+                PlayerPillButton(
+                    label = qString(R.string.player_still_watching_keep),
+                    isPrimary = true,
+                    modifier = Modifier.focusRequester(keepWatchingFocus),
+                    onClick = {
+                        showStillWatchingDialog = false
+                        onUserInteraction()
+                        exoPlayer.playWhenReady = true
+                        exoPlayer.play()
+                    }
+                )
+            },
+            dismissButton = {
+                PlayerPillButton(
+                    label = qString(R.string.player_still_watching_stop),
+                    isPrimary = false,
+                    onClick = {
+                        showStillWatchingDialog = false
+                        exitPlayer()
+                    }
+                )
             }
         )
     }

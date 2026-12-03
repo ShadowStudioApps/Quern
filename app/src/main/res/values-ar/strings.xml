@@ -469,6 +469,13 @@
     <string name="home_qr_add_addons">أضف الإضافات من موبايلك</string>
     <string name="player_switched_source">تم التبديل إلى مصدر آخر</string>
     <string name="player_short_stream_rejected">مدة المصدر قصيرة جداً مقارنة بمدة العمل</string>
+    <string name="player_still_watching_title">هل ما زلت تشاهد؟</string>
+    <string name="player_still_watching_body">سيتوقف التشغيل خلال %1$d ثانية في حال عدم الاستجابة.</string>
+    <string name="player_still_watching_keep">متابعة المشاهدة</string>
+    <string name="player_still_watching_stop">إيقاف</string>
+    <string name="playback_still_watching_label">السؤال إن كنت ما زلت تشاهد</string>
+    <string name="playback_still_watching_count_label">اسأل بعد عدد الحلقات المتتالية</string>
+    <string name="playback_still_watching_episodes">%1$d حلقات</string>
     <string name="player_switching_source">جاري التبديل لمصدر آخر…</string>
     <string name="player_switch_source">تبديل المصدر</string>
     <string name="player_switch_source_title">تبديل المصدر</string>
@@ -513,6 +520,7 @@
     <string name="addon_deeplink_confirm_install">تثبيت</string>
     <string name="a11y_skip_intro">تخطّي المقدمة</string>
     <string name="a11y_play_pause">تشغيل أو إيقاف مؤقت</string>
+    <string name="a11y_next_episode">الحلقة التالية</string>
     <string name="a11y_aspect">نسبة العرض</string>
     <string name="a11y_speed">سرعة التشغيل</string>
     <string name="a11y_subtitles">الترجمة</string>

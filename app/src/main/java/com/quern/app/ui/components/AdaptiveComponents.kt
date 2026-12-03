@@ -699,9 +699,12 @@ fun LumaHeroBanner(
     heroHeight: Dp = if (isTv) 405.dp else 280.dp,
     heroAspectRatio: Float = if (isTv) 2.37f else 1.45f,
     activeProgress: WatchProgress? = null,
+    activeResume: com.quern.app.player.SeriesPlaybackPolicy.HeroResumeState? = null,
     onResumeDirect: ((WatchProgress) -> Unit)? = null,
     onHeroFocused: (() -> Unit)? = null,
+    onHeroDetailsFocused: (() -> Unit)? = null,
     primaryCtaFocus: FocusRequester = remember { FocusRequester() },
+    detailsCtaFocus: FocusRequester = remember { FocusRequester() },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -999,10 +1002,17 @@ fun LumaHeroBanner(
                     }
                 }
                 val ctaMinHeightMod = if (isCompactLayout) Modifier.heightIn(min = 48.dp) else Modifier
-                if (activeProgress != null && onResumeDirect != null) {
-                    val minsLeft = ((activeProgress.durationMs - activeProgress.positionMs)
-                        .coerceAtLeast(0L) / 60_000L)
-                    val episodeTag = activeProgress.homeEpisodeTag().takeIf { item.type == MediaType.SERIES }
+                val resolvedResume = activeResume ?: activeProgress?.let { prog ->
+                    com.quern.app.player.SeriesPlaybackPolicy.resolveHeroResumeState(
+                        item = item,
+                        progressByTitleKey = mapOf(
+                            com.quern.app.player.SeriesPlaybackPolicy.titleProgressKey(prog.contentId) to prog
+                        )
+                    )
+                }
+                if (resolvedResume != null && onResumeDirect != null) {
+                    val minsLeft = resolvedResume.minutesLeft
+                    val episodeTag = resolvedResume.episodeTag
                     val resumeAction = if (episodeTag == null) {
                         qString(R.string.home_resume)
                     } else {
@@ -1029,7 +1039,10 @@ fun LumaHeroBanner(
                                 .tvClickable(
                                     onFocusChangedState = { resumeFocused = it },
                                     onFocused = { onHeroFocused?.invoke() },
-                                    onClick = { onResumeDirect(activeProgress) }
+                                    onClick = {
+                                        onHeroFocused?.invoke()
+                                        onResumeDirect(resolvedResume.progress)
+                                    }
                                 )
                         ) {
                             Row(
@@ -1067,12 +1080,16 @@ fun LumaHeroBanner(
                             ),
                             modifier = Modifier
                                 .then(ctaMinHeightMod)
+                                .focusRequester(detailsCtaFocus)
                                 .then(downTargetMod)
                                 .clip(RoundedCornerShape(999.dp))
                                 .tvClickable(
                                     onFocusChangedState = { detailsFocused = it },
-                                    onFocused = { onHeroFocused?.invoke() },
-                                    onClick = { onSelect(item) }
+                                    onFocused = { onHeroDetailsFocused?.invoke() },
+                                    onClick = {
+                                        onHeroDetailsFocused?.invoke()
+                                        onSelect(item)
+                                    }
                                 )
                         ) {
                             Row(
@@ -1109,7 +1126,10 @@ fun LumaHeroBanner(
                             .tvClickable(
                                 onFocusChangedState = { detailsFocused = it },
                                 onFocused = { onHeroFocused?.invoke() },
-                                onClick = { onSelect(item) }
+                                onClick = {
+                                    onHeroFocused?.invoke()
+                                    onSelect(item)
+                                }
                             )
                     ) {
                         Row(

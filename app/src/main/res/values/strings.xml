@@ -469,6 +469,13 @@
     <string name="home_qr_add_addons">Add addons from your phone</string>
     <string name="player_switched_source">Switched to another source</string>
     <string name="player_short_stream_rejected">Stream too short for this title</string>
+    <string name="player_still_watching_title">Still watching?</string>
+    <string name="player_still_watching_body">Playback will stop in %1$d s if there is no response.</string>
+    <string name="player_still_watching_keep">Keep watching</string>
+    <string name="player_still_watching_stop">Stop</string>
+    <string name="playback_still_watching_label">Ask if I\'m still watching</string>
+    <string name="playback_still_watching_count_label">Ask after episodes in a row</string>
+    <string name="playback_still_watching_episodes">%1$d episodes</string>
     <string name="player_switching_source">Switching source…</string>
     <string name="player_switch_source">Switch Source</string>
     <string name="player_switch_source_title">Switch Source</string>
@@ -513,6 +520,7 @@
     <string name="addon_deeplink_confirm_install">Install</string>
     <string name="a11y_skip_intro">Skip Intro</string>
     <string name="a11y_play_pause">Play/Pause</string>
+    <string name="a11y_next_episode">Next episode</string>
     <string name="a11y_aspect">Aspect Ratio</string>
     <string name="a11y_speed">Playback Speed</string>
     <string name="a11y_subtitles">Subtitles</string>

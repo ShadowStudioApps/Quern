@@ -91,6 +91,8 @@ private data class NonSecretSettingsSnapshot(
     val skipOutroEnabled: Boolean = true,
     val autoPlayNext: Boolean = true,
     val nextEpisodeCountdownSec: Int = 10,
+    val stillWatchingEnabled: Boolean = true,
+    val stillWatchingEpisodes: Int = 3,
     val hiddenCatalogKeys: List<String> = emptyList(),
     val homeRowOrder: List<String> = emptyList(),
     val updateChannel: String = UpdateChannel.STABLE.name,
@@ -297,6 +299,10 @@ class SettingsStore(context: Context) {
                 nextEpisodeCountdownSec = int("nextEpisodeCountdownSec")
                     ?.coerceIn(3, 30)
                     ?: curr.nextEpisodeCountdownSec,
+                stillWatchingEnabled = bool("stillWatchingEnabled") ?: curr.stillWatchingEnabled,
+                stillWatchingEpisodes = int("stillWatchingEpisodes")
+                    ?.takeIf { it in listOf(2, 3, 4) }
+                    ?: curr.stillWatchingEpisodes,
                 updateChannel = str("updateChannel")
                     ?.let { runCatching { UpdateChannel.valueOf(it) }.getOrNull() }
                     ?: curr.updateChannel,
@@ -327,6 +333,8 @@ class SettingsStore(context: Context) {
             put("screenScalePercent", s.screenScalePercent)
             put("pluginsEnabled", s.pluginsEnabled)
             put("matchFrameRate", s.matchFrameRate)
+            put("stillWatchingEnabled", s.stillWatchingEnabled)
+            put("stillWatchingEpisodes", s.stillWatchingEpisodes)
         }
     }
 
@@ -382,7 +390,12 @@ class SettingsStore(context: Context) {
                     ?: curr.screenScalePercent,
                 pluginsEnabled = (values["pluginsEnabled"] as? JsonPrimitive)?.booleanOrNull ?: curr.pluginsEnabled,
                 matchFrameRate = (values["matchFrameRate"] as? JsonPrimitive)?.booleanOrNull
-                    ?: curr.matchFrameRate
+                    ?: curr.matchFrameRate,
+                stillWatchingEnabled = (values["stillWatchingEnabled"] as? JsonPrimitive)?.booleanOrNull
+                    ?: curr.stillWatchingEnabled,
+                stillWatchingEpisodes = (values["stillWatchingEpisodes"] as? JsonPrimitive)?.intOrNull
+                    ?.takeIf { it in listOf(2, 3, 4) }
+                    ?: curr.stillWatchingEpisodes
             )
         }
     }
@@ -430,6 +443,8 @@ class SettingsStore(context: Context) {
             skipOutroEnabled = s.skipOutroEnabled,
             autoPlayNext = s.autoPlayNext,
             nextEpisodeCountdownSec = s.nextEpisodeCountdownSec,
+            stillWatchingEnabled = s.stillWatchingEnabled,
+            stillWatchingEpisodes = s.stillWatchingEpisodes,
             hiddenCatalogKeys = s.hiddenCatalogKeys.toList(),
             homeRowOrder = s.homeRowOrder,
             updateChannel = s.updateChannel.name,
@@ -497,6 +512,8 @@ class SettingsStore(context: Context) {
                 skipOutroEnabled = snap.skipOutroEnabled,
                 autoPlayNext = snap.autoPlayNext,
                 nextEpisodeCountdownSec = snap.nextEpisodeCountdownSec.coerceIn(3, 30),
+                stillWatchingEnabled = snap.stillWatchingEnabled,
+                stillWatchingEpisodes = snap.stillWatchingEpisodes.takeIf { it in listOf(2, 3, 4) } ?: 3,
                 hiddenCatalogKeys = snap.hiddenCatalogKeys.toSet(),
                 homeRowOrder = snap.homeRowOrder.filter { it.isNotBlank() }.distinct(),
                 updateChannel = runCatching { UpdateChannel.valueOf(snap.updateChannel) }.getOrDefault(curr.updateChannel),
@@ -543,6 +560,9 @@ class SettingsStore(context: Context) {
         val skipOutro = prefs.getBoolean("skip_outro", defaults.skipOutroEnabled)
         val autoPlayNext = prefs.getBoolean("auto_next", defaults.autoPlayNext)
         val countdown = prefs.getInt("next_countdown", defaults.nextEpisodeCountdownSec)
+        val stillWatchingEnabled = prefs.getBoolean("still_watching_enabled", defaults.stillWatchingEnabled)
+        val stillWatchingEpisodes = prefs.getInt("still_watching_episodes", defaults.stillWatchingEpisodes)
+            .takeIf { it in listOf(2, 3, 4) } ?: defaults.stillWatchingEpisodes
         val rawEngine = prefs.getString("player_engine", defaults.playerEngine.name)
         val playerEngine = if (rawEngine == "MPV" || prefs.getBoolean("ext_player", false)) {
             PlayerEngine.EXTERNAL
@@ -616,6 +636,8 @@ class SettingsStore(context: Context) {
             skipOutroEnabled = skipOutro,
             autoPlayNext = autoPlayNext,
             nextEpisodeCountdownSec = countdown,
+            stillWatchingEnabled = stillWatchingEnabled,
+            stillWatchingEpisodes = stillWatchingEpisodes,
             playerEngine = playerEngine,
             preferredExternalPlayerPackage = externalPkg,
             audioVolumeBoostEnabled = audioBoost,
@@ -670,6 +692,8 @@ class SettingsStore(context: Context) {
             .putBoolean("skip_outro", s.skipOutroEnabled)
             .putBoolean("auto_next", s.autoPlayNext)
             .putInt("next_countdown", s.nextEpisodeCountdownSec)
+            .putBoolean("still_watching_enabled", s.stillWatchingEnabled)
+            .putInt("still_watching_episodes", s.stillWatchingEpisodes)
             .putString("player_engine", s.playerEngine.name)
             .putString("ext_player_pkg", s.preferredExternalPlayerPackage)
             .putBoolean("audio_vol_boost", s.audioVolumeBoostEnabled)

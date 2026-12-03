@@ -283,18 +283,10 @@ fun SearchScreen(
                     )
                 }
                 else -> {
-                    val tvCardWidthDp = if (cardShape == CardShapePreset.LANDSCAPE) {
-                        (cardSize.tvWidthDp * 1.45f).toInt()
-                    } else {
-                        cardSize.tvWidthDp
-                    }
-                    val gridMinSize = if (isTv) {
-                        maxOf(150.dp, (tvCardWidthDp + 24).dp)
-                    } else {
-                        val basePhoneDp = QuernHomeSpacing.posterWidth(cardSize, layout, screenWidthDp) - 6
-                        val scaledPhoneDp = if (cardShape == CardShapePreset.LANDSCAPE) (basePhoneDp * 1.35f).toInt() else basePhoneDp
-                        scaledPhoneDp.coerceAtLeast(88).dp
-                    }
+                    val baseWidth = QuernHomeSpacing.posterWidth(cardSize, layout, screenWidthDp)
+                    val gridMinSize = if (cardShape == CardShapePreset.LANDSCAPE) {
+                        (baseWidth * 1.45f).toInt().dp
+                    } else baseWidth.dp
                     LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Adaptive(minSize = gridMinSize),
@@ -310,7 +302,7 @@ fun SearchScreen(
                                 cardShape = cardShape,
                                 cardCorner = cardCorner,
                                 showPosterLabels = showPosterLabels,
-                                fillGridWidth = !isTv,
+                                fillGridWidth = false,
                                 onClick = {
                                     screenMemory?.recordSearchTarget(itemKey, index)
                                     onItemClick(item)

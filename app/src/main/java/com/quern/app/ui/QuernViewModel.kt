@@ -34,6 +34,7 @@ import com.quern.app.data.plugins.PendingPluginRepoPreview
 import com.quern.app.data.plugins.PluginRefreshOutcome
 import com.quern.app.data.plugins.PluginRepositoryManager
 import com.quern.app.data.plugins.PluginStreamRunner
+import com.quern.app.player.SeriesPlaybackPolicy
 import com.quern.app.data.servers.ServerTestResult
 import com.quern.app.data.servers.WebDavEntry
 import com.quern.app.data.sync.CloudSyncManager
@@ -711,12 +712,105 @@ class QuernViewModel(
         pluginStreamRunner.releaseSandbox()
     }
 
+    private data class PreparedNextEpisode(
+        val forEpisodeId: String,
+        val nextEpisode: Episode,
+        val streams: List<StreamSource>,
+        val subtitles: List<SubtitleTrack>,
+        val playable: StreamSource,
+        val failoverQueue: List<StreamSource>
+    )
+
+    private var nextEpisodePreloadJob: Job? = null
+    private var preparedNextEpisode: PreparedNextEpisode? = null
+    private var consecutiveAutoPlayedEpisodes: Int = 0
+
+    private fun cancelNextEpisodePreload() {
+        nextEpisodePreloadJob?.cancel()
+        nextEpisodePreloadJob = null
+        preparedNextEpisode = null
+    }
+
+    fun onPlayerUserInteraction() {
+        consecutiveAutoPlayedEpisodes = SeriesPlaybackPolicy.onUserInput()
+    }
+
+    /**
+     * Resolves the next episode's best source in the background once the current episode reaches
+     * its outro marker (or 90% progress). Never creates a second ExoPlayer.
+     */
+    fun preloadNextEpisodeForCurrentPlayback() {
+        val state = _detailState.value
+        val detail = state.detail ?: return
+        val currentEp = state.selectedEpisode ?: return
+        if (detail.item.type != MediaType.SERIES) return
+        val nextEp = findNextEpisode(detail, currentEp) ?: return
+        if (preparedNextEpisode?.forEpisodeId == currentEp.id || nextEpisodePreloadJob?.isActive == true) {
+            return
+        }
+
+        nextEpisodePreloadJob = viewModelScope.launch {
+            val (streams, subs) = runSuspendCatching {
+                repository.loadStreamsAndSubtitles(detail, nextEp.id)
+            }.getOrDefault(emptyList<StreamSource>() to emptyList())
+            if (streams.isEmpty()) return@launch
+
+            val ranked = runSuspendCatching {
+                repository.rankPlaybackSources(
+                    title = detail.item,
+                    sources = streams,
+                    preferredService = preferredConnectedDebridOrigin()
+                )
+            }.getOrDefault(streams)
+            val suspectIds = SourceStreamGuard.findSuspectSourceIds(streams)
+            val nonSuspect = ranked.filter { it.id !in suspectIds }
+            val selectionPool = if (nonSuspect.isNotEmpty()) nonSuspect else ranked
+
+            var chosenOriginal: StreamSource? = null
+            var playable: StreamSource? = null
+            val failedIds = HashSet<String>()
+            for (cand in selectionPool.take(3)) {
+                val resolved = if (cand.isDirectlyPlayable) {
+                    cand
+                } else {
+                    runSuspendCatching { repository.debridManager.resolveStream(cand) }.getOrNull()
+                }
+                if (resolved != null && resolved.isDirectlyPlayable) {
+                    chosenOriginal = cand
+                    playable = resolved
+                    break
+                } else {
+                    failedIds += cand.id
+                    if (!cand.addonId.isNullOrBlank()) {
+                        runSuspendCatching { repository.recordPlaybackSourceResult(detail.item, cand, false) }
+                    }
+                }
+            }
+            if (playable == null || chosenOriginal == null) return@launch
+
+            val failoverQueue = ranked.filter {
+                it.id != chosenOriginal.id &&
+                    it.id !in failedIds &&
+                    (it.url == null || it.url != playable.url)
+            }
+            preparedNextEpisode = PreparedNextEpisode(
+                forEpisodeId = currentEp.id,
+                nextEpisode = nextEp,
+                streams = streams,
+                subtitles = subs,
+                playable = playable,
+                failoverQueue = failoverQueue
+            )
+        }
+    }
+
     /**
      * The user left Details (Back). Cancels metadata/stream loading too, so a late detail load
      * can never start a new plugin run after Details closed.
      */
     fun closeDetail() {
         cancelBestSourceSearch()
+        cancelNextEpisodePreload()
         detailJob?.cancel()
         detailJob = null
         streamsJob?.cancel()
@@ -902,6 +996,8 @@ class QuernViewModel(
         pluginStreamsJob?.cancel()
         pluginStreamsJob = null
         bestSourceJob?.cancel()
+        cancelNextEpisodePreload()
+        consecutiveAutoPlayedEpisodes = 0
         detailJob = viewModelScope.launch {
             val initialProgress = runSuspendCatching { repository.getSavedWatchProgress(item.id) }.getOrNull()
             _detailState.value = DetailUiState(
@@ -1138,7 +1234,8 @@ class QuernViewModel(
         availableSources: List<StreamSource>,
         failoverQueue: List<StreamSource>,
         externalSubtitles: List<SubtitleTrack>,
-        startPositionMs: Long
+        startPositionMs: Long,
+        pauseForStillWatching: Boolean = false
     ): PlaybackRequest {
         val contentKey = ep?.id ?: detail.item.id
         val epLabel = ep?.let { "S${it.seasonNumber} E${it.episodeNumber} • ${it.title}" }
@@ -1163,7 +1260,8 @@ class QuernViewModel(
             sourceMemoryTitle = detail.item,
             expectedRuntimeMinutes = expectedRuntimeMinutes,
             availableSources = availableSources,
-            failoverQueue = failoverQueue
+            failoverQueue = failoverQueue,
+            pauseForStillWatching = pauseForStillWatching
         )
     }
 
@@ -1171,6 +1269,8 @@ class QuernViewModel(
         val state = _detailState.value
         val detail = state.detail ?: return
         val ep = state.selectedEpisode
+        cancelNextEpisodePreload()
+        consecutiveAutoPlayedEpisodes = 0
 
         viewModelScope.launch {
             try {
@@ -1219,6 +1319,8 @@ class QuernViewModel(
         onNoPlayableSource: () -> Unit
     ) {
         bestSourceJob?.cancel()
+        cancelNextEpisodePreload()
+        consecutiveAutoPlayedEpisodes = 0
         bestSourceJob = viewModelScope.launch {
             _detailState.value = _detailState.value.copy(isFindingBestSource = true)
             try {
@@ -1361,25 +1463,101 @@ class QuernViewModel(
         }
     }
 
-    fun playNextEpisode() {
+    fun playNextEpisode(isAutoPlay: Boolean = false) {
         val state = _detailState.value
         val detail = state.detail ?: return
         val currentEp = state.selectedEpisode ?: return
         val nextEp = findNextEpisode(detail, currentEp) ?: return
 
+        val settings = settingsStore.settings.value
+        val transition = SeriesPlaybackPolicy.onEpisodeTransition(
+            currentConsecutiveAutoPlays = consecutiveAutoPlayedEpisodes,
+            isAutoPlay = isAutoPlay,
+            enabled = settings.stillWatchingEnabled,
+            threshold = settings.stillWatchingEpisodes
+        )
+        consecutiveAutoPlayedEpisodes = transition.nextConsecutiveAutoPlays
+        val pauseForPrompt = transition.shouldPauseAndPrompt
+
+        val prepared = preparedNextEpisode?.takeIf {
+            it.forEpisodeId == currentEp.id && it.nextEpisode.id == nextEp.id
+        }
+        cancelNextEpisodePreload()
+
         viewModelScope.launch {
+            if (prepared != null && prepared.playable.isDirectlyPlayable) {
+                _detailState.value = state.copy(
+                    selectedSeason = nextEp.seasonNumber,
+                    selectedEpisode = nextEp,
+                    isLoadingStreams = false,
+                    streams = prepared.streams,
+                    subtitles = prepared.subtitles
+                )
+                val startPos = repository.getSavedPositionMs(nextEp.id)
+                _activePlayback.value = buildPlaybackRequest(
+                    detail = detail,
+                    ep = nextEp,
+                    stream = prepared.playable,
+                    availableSources = prepared.streams,
+                    failoverQueue = prepared.failoverQueue,
+                    externalSubtitles = prepared.subtitles,
+                    startPositionMs = startPos,
+                    pauseForStillWatching = pauseForPrompt
+                )
+                return@launch
+            }
+
             _detailState.value = state.copy(selectedSeason = nextEp.seasonNumber, selectedEpisode = nextEp, isLoadingStreams = true)
             val (streams, subs) = runSuspendCatching {
                 repository.loadStreamsAndSubtitles(detail, nextEp.id)
             }.getOrDefault(emptyList<StreamSource>() to emptyList())
             _detailState.value = _detailState.value.copy(isLoadingStreams = false, streams = streams, subtitles = subs)
-            val best = repository.rankPlaybackSources(
+            val ranked = repository.rankPlaybackSources(
                 title = detail.item,
                 sources = streams,
                 preferredService = preferredConnectedDebridOrigin()
-            ).firstOrNull() ?: streams.firstOrNull()
-            if (best != null) {
-                playStream(best)
+            )
+            val suspectIds = SourceStreamGuard.findSuspectSourceIds(streams)
+            val nonSuspect = ranked.filter { it.id !in suspectIds }
+            val selectionPool = if (nonSuspect.isNotEmpty()) nonSuspect else ranked
+
+            var chosenOriginal: StreamSource? = null
+            var playable: StreamSource? = null
+            val failedIds = HashSet<String>()
+            for (cand in selectionPool.take(3)) {
+                val resolved = if (cand.isDirectlyPlayable) {
+                    cand
+                } else {
+                    runSuspendCatching { repository.debridManager.resolveStream(cand) }.getOrNull()
+                }
+                if (resolved != null && resolved.isDirectlyPlayable) {
+                    chosenOriginal = cand
+                    playable = resolved
+                    break
+                } else {
+                    failedIds += cand.id
+                    if (!cand.addonId.isNullOrBlank()) {
+                        runSuspendCatching { repository.recordPlaybackSourceResult(detail.item, cand, false) }
+                    }
+                }
+            }
+            if (playable != null && chosenOriginal != null) {
+                val failoverQueue = ranked.filter {
+                    it.id != chosenOriginal.id &&
+                        it.id !in failedIds &&
+                        (it.url == null || it.url != playable.url)
+                }
+                val startPos = repository.getSavedPositionMs(nextEp.id)
+                _activePlayback.value = buildPlaybackRequest(
+                    detail = detail,
+                    ep = nextEp,
+                    stream = playable,
+                    availableSources = streams,
+                    failoverQueue = failoverQueue,
+                    externalSubtitles = subs,
+                    startPositionMs = startPos,
+                    pauseForStillWatching = pauseForPrompt
+                )
             } else {
                 _activePlayback.value = null
                 _toastMessage.value = localizedMessage(R.string.toast_next_episode_missing, nextEp.seasonNumber, nextEp.episodeNumber)
@@ -1502,6 +1680,8 @@ class QuernViewModel(
     }
 
     fun closePlayer() {
+        cancelNextEpisodePreload()
+        consecutiveAutoPlayedEpisodes = 0
         val finishedContentId = _activePlayback.value?.contentId
         lastScrobbleContentId = null
         lastScrobbleAction = null

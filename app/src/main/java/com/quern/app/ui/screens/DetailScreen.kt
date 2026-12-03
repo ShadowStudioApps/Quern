@@ -748,8 +748,8 @@ fun DetailScreen(
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .background(if (focused) palette.accent else Color(0xCC131720))
                                                     .border(
-                                                        width = if (focused || selected) 2.dp else 1.dp,
-                                                        color = if (focused) Color.White else if (selected) palette.focusRing else Color.White.copy(alpha = 0.12f),
+                                                        width = if (focused) 2.dp else 1.dp,
+                                                        color = if (focused) Color.White else Color.White.copy(alpha = 0.12f),
                                                         shape = RoundedCornerShape(12.dp)
                                                     )
                                                     .tvClickable(

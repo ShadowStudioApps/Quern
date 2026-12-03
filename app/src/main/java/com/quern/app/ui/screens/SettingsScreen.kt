@@ -305,6 +305,8 @@ private fun isGroupModified(
             settings.skipOutroEnabled != d.skipOutroEnabled ||
             settings.autoPlayNext != d.autoPlayNext ||
             settings.nextEpisodeCountdownSec != d.nextEpisodeCountdownSec ||
+            settings.stillWatchingEnabled != d.stillWatchingEnabled ||
+            settings.stillWatchingEpisodes != d.stillWatchingEpisodes ||
             (settings.playerEngine == PlayerEngine.EXTERNAL &&
                 settings.preferredExternalPlayerPackage != d.preferredExternalPlayerPackage)
         SettingsGroup.PROFILE -> false
@@ -574,7 +576,7 @@ fun SettingsScreen(
         entry(qString(R.string.settings_seek_step), "seek skip step seconds تقديم ترجيع ثواني", SettingsGroup.PLAYBACK, 3)
         entry(qString(R.string.playback_audio_lang_title), "audio language volume boost صوت لغة رفع الصوت", SettingsGroup.PLAYBACK, 4)
         entry(qString(R.string.settings_subtitles_group), "subtitles caption language size color background timing offset ترجمة لون توقيت خلفية", SettingsGroup.PLAYBACK, 5)
-        entry(qString(R.string.playback_automation_title), "auto-play next countdown skip intro outro تشغيل تلقائي تخطي النهاية", SettingsGroup.PLAYBACK, 6)
+        entry(qString(R.string.playback_automation_title), "auto-play next countdown still watching episodes skip intro outro تشغيل تلقائي ما زلت تشاهد تخطي النهاية", SettingsGroup.PLAYBACK, 6)
         entry(qString(R.string.playback_sub_lang_title), "caption language لغة الترجمة", SettingsGroup.PLAYBACK, 5)
         entry(qString(R.string.playback_sub_style_title), "preview subtitle appearance معاينة مظهر الترجمة", SettingsGroup.PLAYBACK, 5)
         entry(qString(R.string.playback_buffer_title), "buffer network ram cache 4k تخزين مؤقت", SettingsGroup.PLAYBACK, 7)
@@ -769,6 +771,8 @@ fun SettingsScreen(
                                 skipOutroEnabled = d.skipOutroEnabled,
                                 autoPlayNext = d.autoPlayNext,
                                 nextEpisodeCountdownSec = d.nextEpisodeCountdownSec,
+                                stillWatchingEnabled = d.stillWatchingEnabled,
+                                stillWatchingEpisodes = d.stillWatchingEpisodes,
                                 preferredExternalPlayerPackage = d.preferredExternalPlayerPackage
                             )
                         }
@@ -2071,6 +2075,7 @@ private fun PlaybackSectionPane(
 
         rememberedSettingsItem(screenMemory, SettingsGroup.PLAYBACK, "automation", 6) {
             val autoPlayFocus = remember { FocusRequester() }
+            val stillWatchingFocus = remember { FocusRequester() }
             val skipOutroFocus = remember { FocusRequester() }
             SettingSectionCard(title = qString(R.string.playback_automation_title)) {
                 SettingToggleRow(
@@ -2090,9 +2095,34 @@ private fun PlaybackSectionPane(
                                 selected = settings.nextEpisodeCountdownSec == sec,
                                 modifier = Modifier.focusProperties {
                                     up = autoPlayFocus
-                                    down = skipOutroFocus
+                                    down = stillWatchingFocus
                                 },
                                 onClick = { onUpdateSettings { it.copy(nextEpisodeCountdownSec = sec) } }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                SettingToggleRow(
+                    label = qString(R.string.playback_still_watching_label),
+                    checked = settings.stillWatchingEnabled,
+                    modifier = Modifier.focusRequester(stillWatchingFocus),
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(stillWatchingEnabled = v) } }
+                )
+                if (settings.stillWatchingEnabled) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(qString(R.string.playback_still_watching_count_label), color = LumaTextSecondary, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(2, 3, 4).forEach { count ->
+                            SelectablePillOption(
+                                label = qString(R.string.playback_still_watching_episodes, count),
+                                selected = settings.stillWatchingEpisodes == count,
+                                modifier = Modifier.focusProperties {
+                                    up = stillWatchingFocus
+                                    down = skipOutroFocus
+                                },
+                                onClick = { onUpdateSettings { it.copy(stillWatchingEpisodes = count) } }
                             )
                         }
                     }

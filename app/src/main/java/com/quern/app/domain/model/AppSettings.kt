@@ -329,6 +329,8 @@ data class AppSettings(
     val skipOutroEnabled: Boolean = true,
     val autoPlayNext: Boolean = true,
     val nextEpisodeCountdownSec: Int = 10,
+    val stillWatchingEnabled: Boolean = true,
+    val stillWatchingEpisodes: Int = 3,
     val playerEngine: PlayerEngine = PlayerEngine.MEDIA3_EXOPLAYER,
     val preferredExternalPlayerPackage: String = "",
     val audioVolumeBoostEnabled: Boolean = false,

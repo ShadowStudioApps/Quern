@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -527,7 +528,9 @@ fun QuernApp(
                 okHttpClient = okHttpClient,
                 onProgressUpdate = { pos, dur, playing -> viewModel.onPlaybackProgress(pos, dur, playing) },
                 onPlaybackStop = { pos, dur -> viewModel.onPlaybackStopped(pos, dur) },
-                onPlayNextEpisode = { viewModel.playNextEpisode() },
+                onPlayNextEpisode = { isAuto -> viewModel.playNextEpisode(isAutoPlay = isAuto) },
+                onPreloadNextEpisode = { viewModel.preloadNextEpisodeForCurrentPlayback() },
+                onUserInteraction = { viewModel.onPlayerUserInteraction() },
                 onResolveStream = { stream -> viewModel.resolveStreamForPlayer(stream) },
                 onActiveStreamChanged = { stream -> viewModel.onPlayerActiveStreamChanged(stream) },
                 onRecordSourceResult = { stream, ok -> viewModel.recordPlaybackSourceResult(stream, ok) },
@@ -1434,6 +1437,7 @@ fun QuernTvNavigationRail(
     val hasProfileButton = activeProfile != null && onOpenProfiles != null
 
     val isAmoled = palette.amoled
+    val isNonTvWide = LocalQuernLayout.current == QuernLayoutClass.WIDE
     Box(
         modifier = modifier
             .layout { measurable, constraints ->
@@ -1478,6 +1482,7 @@ fun QuernTvNavigationRail(
             .focusProperties { enter = { tabFocusRequesters.getValue(latestTab) } }
             .onFocusChanged { railHasFocus = it.hasFocus }
             .focusGroup()
+            .then(if (isNonTvWide) Modifier.statusBarsPadding() else Modifier)
             .padding(top = 13.dp, bottom = 16.dp, start = 10.dp, end = 10.dp)
     ) {
         // Always-visible brand mark aligned horizontally with the Hero top bar pills & tab icons below
