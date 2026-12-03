@@ -408,7 +408,6 @@ fun QuernPlayerScreen(
     var showAudioDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
     var showSpeedDialog by remember { mutableStateOf(false) }
-    var showSkipMarkersDialog by remember { mutableStateOf(false) }
     var showWatchTogetherDialog by remember { mutableStateOf(false) }
     var finishEpisodeAndStop by remember(request.sessionId) { mutableStateOf(false) }
     var showEndOfSeasonCard by remember(request.sessionId) { mutableStateOf(false) }
@@ -448,7 +447,7 @@ fun QuernPlayerScreen(
 
     val anyModalOpen = showAudioDialog || showSubtitleDialog || showSpeedDialog ||
         showEngineDialog || showSwitchSourceDialog || showSubtitleSyncBar ||
-        showStillWatchingDialog || showSkipMarkersDialog || showWatchTogetherDialog
+        showStillWatchingDialog || showWatchTogetherDialog
 
     var detectedRecapStartMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
     var detectedRecapEndMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
@@ -462,10 +461,9 @@ fun QuernPlayerScreen(
         autoSkipSegments = runCatching { onFetchAutoSkipSegments() }.getOrNull()
     }
 
-    val savedSkipTimings = request.seriesSkipTimings
-    val savedRecap = savedSkipTimings?.takeIf { it.hasValidRecap }
-    val effectiveRecapStartMs = savedRecap?.recapStartMs ?: detectedRecapStartMs ?: autoSkipSegments?.recapStartMs
-    val effectiveRecapEndMs = savedRecap?.recapEndMs ?: detectedRecapEndMs ?: autoSkipSegments?.recapEndMs
+    // 100% automatic detection for Recap / Intro / Outro (MKV/MP4 chapters + IntroDB + smart outro fallback)
+    val effectiveRecapStartMs = detectedRecapStartMs ?: autoSkipSegments?.recapStartMs
+    val effectiveRecapEndMs = detectedRecapEndMs ?: autoSkipSegments?.recapEndMs
     val hasRealRecapMarkers = effectiveRecapStartMs != null &&
         effectiveRecapEndMs != null &&
         effectiveRecapEndMs > effectiveRecapStartMs
@@ -473,8 +471,7 @@ fun QuernPlayerScreen(
         hasRealRecapMarkers &&
         !recapDismissed &&
         currentPosMs in effectiveRecapStartMs!!..effectiveRecapEndMs!! &&
-        !showSubtitleSyncBar &&
-        !showSkipMarkersDialog
+        !showSubtitleSyncBar
     val skipRecapProgress = if (hasRealRecapMarkers) {
         ((currentPosMs - effectiveRecapStartMs!!).toFloat() /
             (effectiveRecapEndMs!! - effectiveRecapStartMs).coerceAtLeast(1L).toFloat())
@@ -483,13 +480,10 @@ fun QuernPlayerScreen(
         0f
     }
 
-    val savedIntro = savedSkipTimings?.takeIf { it.hasValidIntro }
-    val effectiveIntroStartMs = savedIntro?.introStartMs
-        ?: request.introStartMs
+    val effectiveIntroStartMs = request.introStartMs
         ?: detectedIntroStartMs
         ?: autoSkipSegments?.introStartMs
-    val effectiveIntroEndMs = savedIntro?.introEndMs
-        ?: request.introEndMs
+    val effectiveIntroEndMs = request.introEndMs
         ?: detectedIntroEndMs
         ?: autoSkipSegments?.introEndMs
     val hasRealIntroMarkers = effectiveIntroStartMs != null &&
@@ -500,8 +494,7 @@ fun QuernPlayerScreen(
         !introDismissed &&
         !showSkipRecap &&
         currentPosMs in effectiveIntroStartMs!!..effectiveIntroEndMs!! &&
-        !showSubtitleSyncBar &&
-        !showSkipMarkersDialog
+        !showSubtitleSyncBar
     val skipIntroProgress = if (hasRealIntroMarkers) {
         ((currentPosMs - effectiveIntroStartMs!!).toFloat() /
             (effectiveIntroEndMs!! - effectiveIntroStartMs).coerceAtLeast(1L).toFloat())
@@ -510,16 +503,19 @@ fun QuernPlayerScreen(
         0f
     }
 
-    val savedOutroStartMs = savedSkipTimings?.resolveOutroStartMs(durationMs)
-    val effectiveOutroStartMs = savedOutroStartMs
-        ?: request.outroStartMs
+    // Automatic outro detection: chapters -> IntroDB -> smart last-45s fallback for series episodes >= 10m
+    val autoFallbackOutroStartMs = if (request.mediaType == MediaType.SERIES && durationMs >= 600_000L) {
+        (durationMs - 45_000L).coerceAtLeast(0L)
+    } else null
+    val effectiveOutroStartMs = request.outroStartMs
         ?: detectedOutroStartMs
         ?: autoSkipSegments?.outroStartMs
+        ?: autoFallbackOutroStartMs
     val effectiveOutroEndMs = when {
-        savedOutroStartMs != null -> null
         request.outroStartMs != null -> request.outroEndMs
         detectedOutroStartMs != null -> detectedOutroEndMs
-        else -> autoSkipSegments?.outroEndMs
+        autoSkipSegments?.outroStartMs != null -> autoSkipSegments?.outroEndMs
+        else -> null
     }
     val hasRealOutroMarkers = effectiveOutroStartMs != null &&
         (effectiveOutroEndMs == null || effectiveOutroEndMs > effectiveOutroStartMs)
@@ -529,7 +525,7 @@ fun QuernPlayerScreen(
     val showNextEpisodeCard = !request.nextEpisodeTitle.isNullOrBlank() &&
         settings.skipOutroEnabled &&
         !finishEpisodeAndStop &&
-        inOutroWindow && !nextEpisodeCancelled && !showSubtitleSyncBar && !showSkipMarkersDialog && !showWatchTogetherDialog
+        inOutroWindow && !nextEpisodeCancelled && !showSubtitleSyncBar && !showWatchTogetherDialog
 
     LaunchedEffect(showNextEpisodeCard, settings.autoPlayNext) {
         if (showNextEpisodeCard && settings.autoPlayNext && !nextEpisodeTriggered) {
@@ -549,7 +545,6 @@ fun QuernPlayerScreen(
     val playPauseFocusRequester = remember { FocusRequester() }
     val skipRecapFocusRequester = remember { FocusRequester() }
     val skipIntroFocusRequester = remember { FocusRequester() }
-    val skipMarkersFocusRequester = remember { FocusRequester() }
     val syncBarFocusRequester = remember { FocusRequester() }
     val seekBarFocusRequester = remember { FocusRequester() }
     val speedFocusRequester = remember { FocusRequester() }
@@ -702,7 +697,6 @@ fun QuernPlayerScreen(
                 exitPlayer()
             }
             showSubtitleSyncBar -> showSubtitleSyncBar = false
-            showSkipMarkersDialog -> showSkipMarkersDialog = false
             showWatchTogetherDialog -> showWatchTogetherDialog = false
             showSwitchSourceDialog -> showSwitchSourceDialog = false
             showEngineDialog -> showEngineDialog = false
@@ -2266,22 +2260,7 @@ fun QuernPlayerScreen(
                             }
                         )
 
-                        // 6b. Per-Series Skip Timings (Recap / Intro / Outro — set once per series)
-                        if (request.mediaType == MediaType.SERIES) {
-                            PlayerMinimalIconButton(
-                                icon = Icons.Default.Timer,
-                                contentDescription = qString(R.string.a11y_skip_timings),
-                                highlighted = request.seriesSkipTimings?.isEmpty == false,
-                                modifier = Modifier.focusRequester(skipMarkersFocusRequester),
-                                onClick = {
-                                    dialogReturnFocus = skipMarkersFocusRequester
-                                    pendingDialogReturn = true
-                                    showSkipMarkersDialog = true
-                                }
-                            )
-                        }
-
-                        // 6c. Finish Episode & Stop (Sleep timer at end of current episode/movie)
+                        // 6b. Finish Episode & Stop (Sleep timer at end of current episode/movie)
                         val finishStopOnText = qString(R.string.player_finish_episode_stop_on)
                         val finishStopOffText = qString(R.string.player_finish_episode_stop_off)
                         PlayerMinimalIconButton(
@@ -2526,152 +2505,6 @@ fun QuernPlayerScreen(
                         showStillWatchingDialog = false
                         exitPlayer()
                     }
-                )
-            }
-        )
-    }
-
-    if (showSkipMarkersDialog && request.mediaType == MediaType.SERIES) {
-        val currentTimings = request.seriesSkipTimings ?: SeriesSkipTimings()
-        val livePos = exoPlayer.currentPosition.coerceAtLeast(0L)
-        val liveDur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: durationMs.coerceAtLeast(0L)
-        val notSetText = qString(R.string.player_skip_not_set)
-        val setStartText = qString(R.string.player_skip_set_start)
-        val setEndText = qString(R.string.player_skip_set_end)
-        val clearText = qString(R.string.player_skip_clear)
-
-        fun formatRange(startMs: Long?, endMs: Long?): String = when {
-            startMs != null && endMs != null -> "${formatDuration(startMs)} – ${formatDuration(endMs)}"
-            startMs != null -> "${formatDuration(startMs)} – ..."
-            endMs != null -> "00:00 – ${formatDuration(endMs)}"
-            else -> notSetText
-        }
-
-        val outroStatus = currentTimings.outroFromEndMs?.takeIf { it > 0L }?.let {
-            qString(R.string.player_skip_outro_last, formatDuration(it))
-        } ?: notSetText
-
-        AlertDialog(
-            onDismissRequest = { showSkipMarkersDialog = false },
-            containerColor = palette.surfaceElevated,
-            title = {
-                Text(
-                    text = qString(R.string.player_skip_timings_title),
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = qString(R.string.player_skip_timings_subtitle, formatDuration(livePos)),
-                        color = Color.White.copy(alpha = 0.72f),
-                        fontSize = 12.sp
-                    )
-
-                    // Recap row
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "${qString(R.string.player_skip_recap_label)}: ${formatRange(currentTimings.recapStartMs, currentTimings.recapEndMs)}",
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PlayerPillButton(
-                                label = setStartText,
-                                isPrimary = false,
-                                onClick = {
-                                    recapDismissed = false
-                                    onSaveSeriesSkipTimings(currentTimings.withRecapStart(livePos))
-                                }
-                            )
-                            PlayerPillButton(
-                                label = setEndText,
-                                isPrimary = false,
-                                onClick = {
-                                    recapDismissed = false
-                                    onSaveSeriesSkipTimings(currentTimings.withRecapEnd(livePos))
-                                }
-                            )
-                            if (currentTimings.recapStartMs != null || currentTimings.recapEndMs != null) {
-                                PlayerPillButton(
-                                    label = clearText,
-                                    isPrimary = false,
-                                    onClick = { onSaveSeriesSkipTimings(currentTimings.clearRecap()) }
-                                )
-                            }
-                        }
-                    }
-
-                    // Intro row
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "${qString(R.string.player_skip_intro_label)}: ${formatRange(currentTimings.introStartMs, currentTimings.introEndMs)}",
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PlayerPillButton(
-                                label = setStartText,
-                                isPrimary = true,
-                                onClick = {
-                                    introDismissed = false
-                                    onSaveSeriesSkipTimings(currentTimings.withIntroStart(livePos))
-                                }
-                            )
-                            PlayerPillButton(
-                                label = setEndText,
-                                isPrimary = false,
-                                onClick = {
-                                    introDismissed = false
-                                    onSaveSeriesSkipTimings(currentTimings.withIntroEnd(livePos))
-                                }
-                            )
-                            if (currentTimings.introStartMs != null || currentTimings.introEndMs != null) {
-                                PlayerPillButton(
-                                    label = clearText,
-                                    isPrimary = false,
-                                    onClick = { onSaveSeriesSkipTimings(currentTimings.clearIntro()) }
-                                )
-                            }
-                        }
-                    }
-
-                    // Outro row
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "${qString(R.string.player_skip_outro_label)}: $outroStatus",
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PlayerPillButton(
-                                label = qString(R.string.player_skip_outro_here),
-                                isPrimary = false,
-                                onClick = {
-                                    nextEpisodeCancelled = false
-                                    onSaveSeriesSkipTimings(currentTimings.withOutroAt(livePos, liveDur))
-                                }
-                            )
-                            if (currentTimings.outroFromEndMs != null) {
-                                PlayerPillButton(
-                                    label = clearText,
-                                    isPrimary = false,
-                                    onClick = { onSaveSeriesSkipTimings(currentTimings.clearOutro()) }
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                PlayerPillButton(
-                    label = qString(R.string.common_close),
-                    isPrimary = false,
-                    onClick = { showSkipMarkersDialog = false }
                 )
             }
         )
