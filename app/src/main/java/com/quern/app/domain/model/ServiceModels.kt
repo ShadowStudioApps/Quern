@@ -57,7 +57,8 @@ data class DebridCloudItem(
     val sizeBytes: Long? = null,
     val status: String = "ready",
     val downloadUrl: String? = null,
-    val fileId: String? = null
+    val fileId: String? = null,
+    val progressPercent: Int? = null
 )
 
 data class MediaServerConfig(

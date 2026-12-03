@@ -213,6 +213,10 @@ class TorBoxClient(
                     val name = obj.strOrNull("name") ?: "TorBox Item"
                     val size = obj.longOrNull("size")
                     val state = obj.strOrNull("download_state") ?: "ready"
+                    val rawProgress = obj.strOrNull("progress")?.toDoubleOrNull()
+                    val progressPct = rawProgress?.let { p ->
+                        if (p <= 1.0) (p * 100.0).toInt().coerceIn(0, 100) else p.toInt().coerceIn(0, 100)
+                    }
                     val files = obj.arrOrNull("files")
                     val mainFile = files?.mapNotNull { it as? JsonObject }
                         ?.filter { isVideoName(it.strOrEmpty("name")) }
@@ -225,7 +229,8 @@ class TorBoxClient(
                         service = serviceType,
                         sizeBytes = size,
                         status = state,
-                        fileId = fileId
+                        fileId = fileId,
+                        progressPercent = progressPct
                     )
                 }
             }

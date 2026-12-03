@@ -290,6 +290,12 @@
     <string name="library_tab_webdav">WebDAV Files</string>
     <string name="library_empty_favorites">No favorites saved yet.</string>
     <string name="library_empty_cloud">No cloud files found. Connect TorBox, Real-Debrid, AllDebrid, or Premiumize in Settings → Services.</string>
+    <string name="debrid_days_left">%1$d days left</string>
+    <string name="debrid_expires_today">Expires today</string>
+    <string name="debrid_expired">Expired</string>
+    <string name="debrid_queue_section">Uncached / Downloading Queue (%1$d)</string>
+    <string name="debrid_ready_section">Ready to Play (%1$d)</string>
+    <string name="debrid_queue_caching_hint">Caching on Debrid — refresh to check progress</string>
     <string name="library_empty_webdav">No WebDAV servers configured. Add one in Settings → Services.</string>
 
     <!-- Detail Screen -->

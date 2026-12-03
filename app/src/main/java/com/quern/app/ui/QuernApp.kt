@@ -831,12 +831,14 @@ fun QuernApp(
                             val favorites by viewModel.favorites.collectAsState()
                             val cloudItems by viewModel.cloudItems.collectAsState()
                             val isLoadingCloud by viewModel.isLoadingCloud.collectAsState()
+                            val debridStatuses by viewModel.debridStatuses.collectAsState()
                             val mediaServers by viewModel.mediaServers.collectAsState()
                             val webDavEntries by viewModel.webDavEntries.collectAsState()
                             LibraryScreen(
                                 favorites = favorites,
                                 cloudItems = cloudItems,
                                 isLoadingCloud = isLoadingCloud,
+                                debridStatuses = debridStatuses,
                                 servers = mediaServers,
                                 webDavEntries = webDavEntries,
                                 isTv = isTv,

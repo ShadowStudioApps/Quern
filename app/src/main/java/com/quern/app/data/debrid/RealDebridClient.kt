@@ -10,6 +10,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -114,6 +115,36 @@ class RealDebridClient(
     override suspend fun getCloudLibrary(apiKey: String): List<DebridCloudItem> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext emptyList()
         val items = mutableListOf<DebridCloudItem>()
+        // 1. Fetch active/uncached torrents queue first so users can track caching progress
+        runSuspendCatching {
+            val torrentsReq = Request.Builder()
+                .url("$BASE_URL/torrents?limit=25")
+                .header("Authorization", "Bearer $apiKey")
+                .build()
+            httpClient.newCall(torrentsReq).execute().use { resp ->
+                if (!resp.isSuccessful) return@use
+                val arr = json.parseToJsonElement(resp.body?.string().orEmpty()) as? JsonArray ?: return@use
+                arr.forEach { elem ->
+                    val obj = elem as? JsonObject ?: return@forEach
+                    val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+                    val filename = obj["filename"]?.jsonPrimitive?.contentOrNull ?: "Real-Debrid Torrent"
+                    val status = obj["status"]?.jsonPrimitive?.contentOrNull ?: "queued"
+                    val progress = obj["progress"]?.jsonPrimitive?.doubleOrNull?.toInt()?.coerceIn(0, 100)
+                    val size = obj["bytes"]?.jsonPrimitive?.longOrNull
+                    if (status.lowercase() != "downloaded" || (progress != null && progress < 100)) {
+                        items += DebridCloudItem(
+                            id = "torrent_$id",
+                            name = filename,
+                            service = serviceType,
+                            sizeBytes = size,
+                            status = status,
+                            progressPercent = progress
+                        )
+                    }
+                }
+            }
+        }
+        // 2. Fetch ready-to-play downloads
         runSuspendCatching {
             val req = Request.Builder()
                 .url("$BASE_URL/downloads?limit=40")
@@ -134,7 +165,8 @@ class RealDebridClient(
                         service = serviceType,
                         sizeBytes = size,
                         status = "downloaded",
-                        downloadUrl = download
+                        downloadUrl = download,
+                        progressPercent = 100
                     )
                 }
             }

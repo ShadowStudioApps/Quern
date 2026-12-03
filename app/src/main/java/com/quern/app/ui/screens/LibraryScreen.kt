@@ -64,9 +64,13 @@ import com.quern.app.ui.ScreenMemory
 import com.quern.app.ui.components.LocalQuernLayout
 import com.quern.app.ui.components.QuernHomeSpacing
 import com.quern.app.ui.components.QuernLayoutClass
+import androidx.compose.material3.LinearProgressIndicator
 import com.quern.app.R
+import com.quern.app.data.debrid.DebridStatusHelper
 import com.quern.app.data.servers.WebDavEntry
+import com.quern.app.domain.model.DebridAccountStatus
 import com.quern.app.domain.model.DebridCloudItem
+import com.quern.app.domain.model.DebridServiceType
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaServerConfig
 import com.quern.app.domain.model.MediaServerType
@@ -84,6 +88,7 @@ fun LibraryScreen(
     favorites: List<MediaItem>,
     cloudItems: List<DebridCloudItem>,
     isLoadingCloud: Boolean,
+    debridStatuses: Map<DebridServiceType, DebridAccountStatus> = emptyMap(),
     servers: List<MediaServerConfig>,
     webDavEntries: List<WebDavEntry>,
     isTv: Boolean,
@@ -307,11 +312,17 @@ fun LibraryScreen(
             }
 
             1 -> {
+                val connectedDebrid = remember(debridStatuses) {
+                    debridStatuses.values.filter { it.isConnected }
+                }
+                val (queuedItems, readyItems) = remember(cloudItems) {
+                    DebridStatusHelper.partitionCloudItems(cloudItems)
+                }
                 if (isLoadingCloud) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = palette.focusRing)
                     }
-                } else if (cloudItems.isEmpty()) {
+                } else if (cloudItems.isEmpty() && connectedDebrid.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
                             qString(R.string.library_empty_cloud),
@@ -324,47 +335,162 @@ fun LibraryScreen(
                         contentPadding = PaddingValues(bottom = listBottomPadding),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        lazyItemsIndexed(cloudItems, key = { _, it -> "${it.service}_${it.id}" }) { index, cloudItem ->
-                            val itemKey = "${cloudItem.service}_${cloudItem.id}"
-                            var focused by remember { mutableStateOf(false) }
-                            Surface(
-                                color = if (focused) palette.glassElevated else palette.glassSurface,
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(if (focused) 2.5.dp else 1.dp, if (focused) palette.focusRing else palette.border),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .then(if (index == resolvedCloudRestoreIdx) Modifier.focusRequester(restoreRequester) else Modifier)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .tvClickable(
-                                        onFocusChangedState = { focused = it },
-                                        onFocused = { screenMemory?.recordLibraryTarget(1, itemKey, index) },
-                                        onClick = {
-                                            screenMemory?.recordLibraryTarget(1, itemKey, index)
-                                            onPlayCloudItem(cloudItem)
-                                        }
-                                    )
-                            ) {
+                        if (connectedDebrid.isNotEmpty()) {
+                            item(key = "debrid_subscription_strip") {
                                 Row(
-                                    modifier = Modifier.padding(14.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.CloudDownload, null, tint = palette.focusRing, modifier = Modifier.size(28.dp))
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            cloudItem.name,
-                                            color = LumaTextPrimary,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
+                                    connectedDebrid.forEach { acc ->
+                                        val daysLeft = remember(acc.expiresAt) {
+                                            DebridStatusHelper.daysRemaining(acc.expiresAt)
+                                        }
+                                        val (badgeText, badgeColor) = when {
+                                            daysLeft == null -> "${acc.type.displayName} • ${acc.plan ?: "Active"}" to LumaGreen
+                                            daysLeft < 0 -> "${acc.type.displayName} • ${qString(R.string.debrid_expired)}" to Color(0xFFEF4444)
+                                            daysLeft == 0 -> "${acc.type.displayName} • ${qString(R.string.debrid_expires_today)}" to Color(0xFFF59E0B)
+                                            DebridStatusHelper.isExpiringSoon(daysLeft) -> "${acc.type.displayName} • ${qString(R.string.debrid_days_left, daysLeft)}" to Color(0xFFF59E0B)
+                                            else -> "${acc.type.displayName} • ${qString(R.string.debrid_days_left, daysLeft)}" to LumaGreen
+                                        }
+                                        LumaBadgeChip(badgeText, badgeColor)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (cloudItems.isEmpty()) {
+                            item(key = "cloud_empty_msg") {
+                                Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
+                                    Text(qString(R.string.library_empty_cloud), color = LumaTextSecondary)
+                                }
+                            }
+                        }
+
+                        if (queuedItems.isNotEmpty()) {
+                            item(key = "debrid_queue_header") {
+                                Column(modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)) {
+                                    Text(
+                                        text = qString(R.string.debrid_queue_section, queuedItems.size),
+                                        color = Color(0xFFF59E0B),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = qString(R.string.debrid_queue_caching_hint),
+                                        color = LumaTextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                            lazyItemsIndexed(queuedItems, key = { _, it -> "q_${it.service}_${it.id}" }) { index, cloudItem ->
+                                val itemKey = "${cloudItem.service}_${cloudItem.id}"
+                                var focused by remember { mutableStateOf(false) }
+                                Surface(
+                                    color = if (focused) palette.glassElevated else palette.glassSurface,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(
+                                        if (focused) 2.5.dp else 1.dp,
+                                        if (focused) palette.focusRing else Color(0xFFF59E0B).copy(alpha = 0.45f)
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .tvClickable(
+                                            onFocusChangedState = { focused = it },
+                                            onFocused = { screenMemory?.recordLibraryTarget(1, itemKey, index) },
+                                            onClick = { onRefreshCloud() }
                                         )
-                                        Spacer(Modifier.height(4.dp))
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            LumaBadgeChip(cloudItem.service.displayName, palette.accent)
-                                            LumaBadgeChip(cloudItem.status, LumaGreen)
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Default.CloudDownload, null, tint = Color(0xFFF59E0B), modifier = Modifier.size(26.dp))
+                                            Spacer(Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    cloudItem.name,
+                                                    color = LumaTextPrimary,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Spacer(Modifier.height(4.dp))
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    LumaBadgeChip(cloudItem.service.displayName, palette.accent)
+                                                    val pctLabel = cloudItem.progressPercent?.let { "${cloudItem.status} · $it%" } ?: cloudItem.status
+                                                    LumaBadgeChip(pctLabel, Color(0xFFF59E0B))
+                                                }
+                                            }
+                                            Icon(Icons.Default.Refresh, null, tint = LumaTextSecondary)
+                                        }
+                                        val pct = cloudItem.progressPercent
+                                        if (pct != null) {
+                                            LinearProgressIndicator(
+                                                progress = { (pct / 100f).coerceIn(0f, 1f) },
+                                                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                                                color = Color(0xFFF59E0B),
+                                                trackColor = Color.White.copy(alpha = 0.14f)
+                                            )
                                         }
                                     }
-                                    Icon(Icons.Default.PlayArrow, null, tint = Color.White)
+                                }
+                            }
+                        }
+
+                        if (readyItems.isNotEmpty()) {
+                            if (queuedItems.isNotEmpty()) {
+                                item(key = "debrid_ready_header") {
+                                    Text(
+                                        text = qString(R.string.debrid_ready_section, readyItems.size),
+                                        color = LumaGreen,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                                    )
+                                }
+                            }
+                            lazyItemsIndexed(readyItems, key = { _, it -> "${it.service}_${it.id}" }) { index, cloudItem ->
+                                val itemKey = "${cloudItem.service}_${cloudItem.id}"
+                                var focused by remember { mutableStateOf(false) }
+                                Surface(
+                                    color = if (focused) palette.glassElevated else palette.glassSurface,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(if (focused) 2.5.dp else 1.dp, if (focused) palette.focusRing else palette.border),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(if (index == resolvedCloudRestoreIdx) Modifier.focusRequester(restoreRequester) else Modifier)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .tvClickable(
+                                            onFocusChangedState = { focused = it },
+                                            onFocused = { screenMemory?.recordLibraryTarget(1, itemKey, index) },
+                                            onClick = {
+                                                screenMemory?.recordLibraryTarget(1, itemKey, index)
+                                                onPlayCloudItem(cloudItem)
+                                            }
+                                        )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Default.CloudDownload, null, tint = palette.focusRing, modifier = Modifier.size(28.dp))
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                cloudItem.name,
+                                                color = LumaTextPrimary,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(Modifier.height(4.dp))
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                LumaBadgeChip(cloudItem.service.displayName, palette.accent)
+                                                LumaBadgeChip(cloudItem.status, LumaGreen)
+                                            }
+                                        }
+                                        Icon(Icons.Default.PlayArrow, null, tint = Color.White)
+                                    }
                                 }
                             }
                         }

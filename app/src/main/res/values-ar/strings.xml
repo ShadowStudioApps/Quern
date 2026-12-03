@@ -290,6 +290,12 @@
     <string name="library_tab_webdav">ملفات WebDAV</string>
     <string name="library_empty_favorites">لا توجد عناصر في المفضلة بعد.</string>
     <string name="library_empty_cloud">لا توجد ملفات سحابية. اربط TorBox أو Real-Debrid أو AllDebrid أو Premiumize من الإعدادات ← الخدمات.</string>
+    <string name="debrid_days_left">باقي %1$d يوم</string>
+    <string name="debrid_expires_today">ينتهي اليوم</string>
+    <string name="debrid_expired">منتهي</string>
+    <string name="debrid_queue_section">طابور الملفات غير المكاش (%1$d)</string>
+    <string name="debrid_ready_section">جاهز للتشغيل (%1$d)</string>
+    <string name="debrid_queue_caching_hint">جاري التحميل على Debrid — حدّث لمتابعة التقدّم</string>
     <string name="library_empty_webdav">لم يتم إعداد سيرفرات WebDAV. أضف سيرفر من الإعدادات ← الخدمات.</string>
 
     <!-- شاشة التفاصيل -->

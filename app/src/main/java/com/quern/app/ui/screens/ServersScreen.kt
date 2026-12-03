@@ -68,6 +68,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.quern.app.R
+import com.quern.app.data.debrid.DebridStatusHelper
 import com.quern.app.data.servers.ServerTestResult
 import com.quern.app.domain.model.DebridAccountStatus
 import com.quern.app.domain.model.DebridServiceType
@@ -531,6 +532,18 @@ private fun DebridServiceCard(
                         Text(type.displayName, color = LumaTextPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                         if (connected) {
                             LumaBadgeChip(status?.plan ?: "Active", LumaGreen)
+                            val daysLeft = remember(status?.expiresAt) {
+                                DebridStatusHelper.daysRemaining(status?.expiresAt)
+                            }
+                            if (daysLeft != null) {
+                                val (expiryLabel, expiryColor) = when {
+                                    daysLeft < 0 -> qString(R.string.debrid_expired) to Color(0xFFEF4444)
+                                    daysLeft == 0 -> qString(R.string.debrid_expires_today) to Color(0xFFF59E0B)
+                                    DebridStatusHelper.isExpiringSoon(daysLeft) -> qString(R.string.debrid_days_left, daysLeft) to Color(0xFFF59E0B)
+                                    else -> qString(R.string.debrid_days_left, daysLeft) to LumaGreen
+                                }
+                                LumaBadgeChip(expiryLabel, expiryColor)
+                            }
                         }
                     }
                     Text(
