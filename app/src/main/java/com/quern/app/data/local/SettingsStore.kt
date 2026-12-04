@@ -68,6 +68,7 @@ private data class NonSecretSettingsSnapshot(
     val showHeroBanner: Boolean = true,
     val showPosterLabels: Boolean = true,
     val hideUnreleasedContent: Boolean = false,
+    val releaseAlertsEnabled: Boolean = false,
     val showContinueWatching: Boolean = true,
     val continueWatchingSort: String = ContinueWatchingSort.RECENT.name,
     val continueWatchingAction: String = ContinueWatchingAction.RESUME_DIRECT.name,
@@ -260,6 +261,7 @@ class SettingsStore(context: Context) {
                 showHeroBanner = bool("showHeroBanner") ?: curr.showHeroBanner,
                 showPosterLabels = bool("showPosterLabels") ?: curr.showPosterLabels,
                 hideUnreleasedContent = bool("hideUnreleasedContent") ?: curr.hideUnreleasedContent,
+                releaseAlertsEnabled = bool("releaseAlertsEnabled") ?: curr.releaseAlertsEnabled,
                 showContinueWatching = bool("showContinueWatching") ?: curr.showContinueWatching,
                 continueWatchingSort = str("continueWatchingSort")
                     ?.let { runCatching { ContinueWatchingSort.valueOf(it) }.getOrNull() }
@@ -435,6 +437,7 @@ class SettingsStore(context: Context) {
             showHeroBanner = s.showHeroBanner,
             showPosterLabels = s.showPosterLabels,
             hideUnreleasedContent = s.hideUnreleasedContent,
+            releaseAlertsEnabled = s.releaseAlertsEnabled,
             showContinueWatching = s.showContinueWatching,
             continueWatchingSort = s.continueWatchingSort.name,
             continueWatchingAction = s.continueWatchingAction.name,
@@ -500,6 +503,7 @@ class SettingsStore(context: Context) {
                 showHeroBanner = snap.showHeroBanner,
                 showPosterLabels = snap.showPosterLabels,
                 hideUnreleasedContent = snap.hideUnreleasedContent,
+                releaseAlertsEnabled = snap.releaseAlertsEnabled,
                 showContinueWatching = snap.showContinueWatching,
                 continueWatchingSort = runCatching { ContinueWatchingSort.valueOf(snap.continueWatchingSort) }.getOrDefault(curr.continueWatchingSort),
                 continueWatchingAction = runCatching { ContinueWatchingAction.valueOf(snap.continueWatchingAction) }.getOrDefault(curr.continueWatchingAction),
@@ -607,6 +611,7 @@ class SettingsStore(context: Context) {
         val showHero = prefs.getBoolean("show_hero", defaults.showHeroBanner)
         val showPosterLabels = prefs.getBoolean("show_poster_labels", defaults.showPosterLabels)
         val hideUnreleased = prefs.getBoolean("hide_unreleased", defaults.hideUnreleasedContent)
+        val releaseAlerts = prefs.getBoolean("release_alerts_enabled", defaults.releaseAlertsEnabled)
         val showCw = prefs.getBoolean("show_cw", defaults.showContinueWatching)
         val cwSort = prefs.getString("cw_sort", defaults.continueWatchingSort.name)
             ?.let { runCatching { ContinueWatchingSort.valueOf(it) }.getOrNull() } ?: defaults.continueWatchingSort
@@ -674,6 +679,7 @@ class SettingsStore(context: Context) {
             showHeroBanner = showHero,
             showPosterLabels = showPosterLabels,
             hideUnreleasedContent = hideUnreleased,
+            releaseAlertsEnabled = releaseAlerts,
             showContinueWatching = showCw,
             continueWatchingSort = cwSort,
             continueWatchingAction = cwAction,
@@ -735,6 +741,7 @@ class SettingsStore(context: Context) {
             .putBoolean("show_hero", s.showHeroBanner)
             .putBoolean("show_poster_labels", s.showPosterLabels)
             .putBoolean("hide_unreleased", s.hideUnreleasedContent)
+            .putBoolean("release_alerts_enabled", s.releaseAlertsEnabled)
             .putBoolean("show_cw", s.showContinueWatching)
             .putString("cw_sort", s.continueWatchingSort.name)
             .putString("cw_action", s.continueWatchingAction.name)

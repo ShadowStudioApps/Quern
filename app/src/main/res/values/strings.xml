@@ -298,6 +298,9 @@
     <string name="debrid_queue_caching_hint">Caching on Debrid — refresh to check progress</string>
     <string name="badge_ready">⚡ Ready</string>
     <string name="home_released_today_title">Released Today</string>
+    <string name="home_release_alerts_label">Released Today Notifications</string>
+    <string name="home_release_alerts_help">Checks for titles released today when Home loads and sends at most one notification per day. Does not run in the background.</string>
+    <string name="home_release_alerts_permission_denied">Notification permission is off. Browsing and playback continue normally; you can allow notifications later in system settings.</string>
     <string name="notif_released_today_channel">Released Today</string>
     <string name="notif_released_today_title">New in Quern today</string>
     <string name="notif_released_today_body_single">%1$s is out today.</string>

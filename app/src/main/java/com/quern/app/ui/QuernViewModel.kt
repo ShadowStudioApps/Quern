@@ -995,6 +995,28 @@ class QuernViewModel(
         if (beforeRowOrder != next.homeRowOrder) {
             refreshHome()
         }
+        if (!prev.releaseAlertsEnabled && next.releaseAlertsEnabled) {
+            notifyReleasedTodayIfEligible(alertsEnabled = next.releaseAlertsEnabled)
+        }
+    }
+
+    fun notifyReleasedTodayIfEligible(
+        alertsEnabled: Boolean = settingsStore.settings.value.releaseAlertsEnabled,
+        todayIso: String = ReleaseAlertHelper.todayIsoDate()
+    ) {
+        if (!alertsEnabled) return
+        val cachedItems = _homeRows.value
+            .firstOrNull { it.id == ReleaseAlertHelper.RELEASED_TODAY_ROW_ID }
+            ?.items
+            .orEmpty()
+        val eligibleToday = ReleaseAlertHelper.filterEligibleForToday(cachedItems, todayIso)
+        if (eligibleToday.isNotEmpty()) {
+            releaseNotifier?.notifyIfNeeded(
+                alertsEnabled = true,
+                items = eligibleToday,
+                todayIso = todayIso
+            )
+        }
     }
 
     fun applyDevicePreset(preset: QuernDevicePreset) {
@@ -1073,7 +1095,10 @@ class QuernViewModel(
                     }
                     _homeRows.value = withReleasedToday
                     if (isComplete && releasedToday.isNotEmpty()) {
-                        releaseNotifier?.notifyIfNeeded(releasedToday)
+                        releaseNotifier?.notifyIfNeeded(
+                            alertsEnabled = appSettings.value.releaseAlertsEnabled,
+                            items = releasedToday
+                        )
                     }
                     if (isComplete) {
                         refreshReadyTitleKeys()

@@ -298,6 +298,9 @@
     <string name="debrid_queue_caching_hint">جاري التحميل على Debrid — حدّث لمتابعة التقدّم</string>
     <string name="badge_ready">⚡ جاهز</string>
     <string name="home_released_today_title">نزل اليوم</string>
+    <string name="home_release_alerts_label">إشعارات «نزل اليوم»</string>
+    <string name="home_release_alerts_help">يتحقق من الأعمال الصادرة اليوم عند تحميل الشاشة الرئيسية فقط ويرسل إشعاراً واحداً كحد أقصى يومياً (لا يعمل في الخلفية).</string>
+    <string name="home_release_alerts_permission_denied">إذن الإشعارات متوقف. يستمر التصفح والتشغيل بشكل طبيعي ويمكنك تفعيله لاحقاً من إعدادات النظام.</string>
     <string name="notif_released_today_channel">إصدارات اليوم</string>
     <string name="notif_released_today_title">نزل اليوم في Quern</string>
     <string name="notif_released_today_body_single">%1$s نزل اليوم.</string>

@@ -75,4 +75,164 @@ class ReleaseAlertHelperTest {
         assertFalse(ReleaseAlertHelper.isItemReady(interstellar, readyKeys))
         assertTrue(ReleaseAlertHelper.isItemReady(workedShow, readyKeys))
     }
+
+    @Test
+    fun android13OptInRequiresRuntimePermissionWhileOlderSdkEnablesImmediately() {
+        assertEquals(
+            ReleaseAlertHelper.NotificationPermissionRequestDecision.REQUEST_RUNTIME_PERMISSION,
+            ReleaseAlertHelper.decideOptInAction(sdkInt = 33, hasNotificationPermission = false)
+        )
+        assertEquals(
+            ReleaseAlertHelper.NotificationPermissionRequestDecision.REQUEST_RUNTIME_PERMISSION,
+            ReleaseAlertHelper.decideOptInAction(sdkInt = 34, hasNotificationPermission = false)
+        )
+        assertEquals(
+            ReleaseAlertHelper.NotificationPermissionRequestDecision.ENABLE_IMMEDIATELY,
+            ReleaseAlertHelper.decideOptInAction(sdkInt = 33, hasNotificationPermission = true)
+        )
+        assertEquals(
+            ReleaseAlertHelper.NotificationPermissionRequestDecision.ENABLE_IMMEDIATELY,
+            ReleaseAlertHelper.decideOptInAction(sdkInt = 32, hasNotificationPermission = false)
+        )
+    }
+
+    @Test
+    fun deliveryHandlesDenialRevocationGrantAndDeduplicatesRepeatedHomeLoads() {
+        val today = "2026-12-05"
+        val nextDay = "2026-12-06"
+        val releasedItem = MediaItem(
+            id = "tmdb:movie:777",
+            title = "Premiere Today",
+            type = MediaType.MOVIE,
+            releaseDate = today
+        )
+
+        var lastNotifiedDate: String? = null
+        var postedCount = 0
+
+        // 1. User has not opted in (or denied opt-in) -> skipped cleanly without posting
+        val disabledResult = ReleaseAlertHelper.deliverIfEligible(
+            alertsEnabled = false,
+            items = listOf(releasedItem),
+            todayIso = today,
+            readLastNotifiedDate = { lastNotifiedDate },
+            writeLastNotifiedDate = { lastNotifiedDate = it },
+            sdkInt = 34,
+            hasRuntimePermission = false,
+            notificationsEnabledInSystem = true,
+            postNotification = { postedCount++ }
+        )
+        assertEquals(ReleaseAlertHelper.ReleaseNotificationResult.SKIPPED_DISABLED, disabledResult)
+        assertEquals(0, postedCount)
+
+        // 2. Opted in, but permission revoked in Android 14 system settings -> safely skipped, does not burn today's date
+        val revokedResult = ReleaseAlertHelper.deliverIfEligible(
+            alertsEnabled = true,
+            items = listOf(releasedItem),
+            todayIso = today,
+            readLastNotifiedDate = { lastNotifiedDate },
+            writeLastNotifiedDate = { lastNotifiedDate = it },
+            sdkInt = 34,
+            hasRuntimePermission = false,
+            notificationsEnabledInSystem = true,
+            postNotification = { postedCount++ }
+        )
+        assertEquals(ReleaseAlertHelper.ReleaseNotificationResult.SKIPPED_NO_PERMISSION, revokedResult)
+        assertEquals(0, postedCount)
+        assertEquals(null, lastNotifiedDate)
+
+        // 3. Permission granted -> posts eligible notification once
+        val grantedResult = ReleaseAlertHelper.deliverIfEligible(
+            alertsEnabled = true,
+            items = listOf(releasedItem),
+            todayIso = today,
+            readLastNotifiedDate = { lastNotifiedDate },
+            writeLastNotifiedDate = { lastNotifiedDate = it },
+            sdkInt = 34,
+            hasRuntimePermission = true,
+            notificationsEnabledInSystem = true,
+            postNotification = { postedCount++ }
+        )
+        assertEquals(ReleaseAlertHelper.ReleaseNotificationResult.POSTED, grantedResult)
+        assertEquals(1, postedCount)
+        assertEquals(today, lastNotifiedDate)
+
+        // 4. Repeated Home loads on the same day -> deduplicated (no duplicate notification)
+        val secondHomeLoad = ReleaseAlertHelper.deliverIfEligible(
+            alertsEnabled = true,
+            items = listOf(releasedItem),
+            todayIso = today,
+            readLastNotifiedDate = { lastNotifiedDate },
+            writeLastNotifiedDate = { lastNotifiedDate = it },
+            sdkInt = 34,
+            hasRuntimePermission = true,
+            notificationsEnabledInSystem = true,
+            postNotification = { postedCount++ }
+        )
+        assertEquals(ReleaseAlertHelper.ReleaseNotificationResult.SKIPPED_ALREADY_NOTIFIED_TODAY, secondHomeLoad)
+        assertEquals(1, postedCount)
+
+        // 5. Next calendar day -> eligible again and posts once
+        val nextDayResult = ReleaseAlertHelper.deliverIfEligible(
+            alertsEnabled = true,
+            items = listOf(releasedItem.copy(releaseDate = nextDay)),
+            todayIso = nextDay,
+            readLastNotifiedDate = { lastNotifiedDate },
+            writeLastNotifiedDate = { lastNotifiedDate = it },
+            sdkInt = 34,
+            hasRuntimePermission = true,
+            notificationsEnabledInSystem = true,
+            postNotification = { postedCount++ }
+        )
+        assertEquals(ReleaseAlertHelper.ReleaseNotificationResult.POSTED, nextDayResult)
+        assertEquals(2, postedCount)
+        assertEquals(nextDay, lastNotifiedDate)
+    }
+
+    @Test
+    fun deliveryHandlesRuntimeNotificationExceptionWithoutDisruptingApp() {
+        val today = "2026-12-05"
+        val item = MediaItem(id = "tmdb:movie:888", title = "Safe Fallback", type = MediaType.MOVIE, releaseDate = today)
+        var lastNotifiedDate: String? = null
+
+        val result = ReleaseAlertHelper.deliverIfEligible(
+            alertsEnabled = true,
+            items = listOf(item),
+            todayIso = today,
+            readLastNotifiedDate = { lastNotifiedDate },
+            writeLastNotifiedDate = { lastNotifiedDate = it },
+            sdkInt = 34,
+            hasRuntimePermission = true,
+            notificationsEnabledInSystem = true,
+            postNotification = { throw SecurityException("Permission revoked mid-call") }
+        )
+        assertEquals(ReleaseAlertHelper.ReleaseNotificationResult.FAILED, result)
+        assertEquals(null, lastNotifiedDate)
+    }
+
+    @Test
+    fun filterEligibleForTodayDropsStaleCachedItemsFromYesterday() {
+        val today = "2026-12-05"
+        val yesterdayItem = MediaItem(
+            id = "tmdb:movie:901",
+            title = "Yesterday Premiere",
+            type = MediaType.MOVIE,
+            releaseDate = "2026-12-04"
+        )
+        val todayItem = MediaItem(
+            id = "tmdb:movie:902",
+            title = "Today Premiere",
+            type = MediaType.MOVIE,
+            releaseDate = "2026-12-05"
+        )
+
+        val eligible = ReleaseAlertHelper.filterEligibleForToday(
+            items = listOf(yesterdayItem, todayItem),
+            todayIso = today
+        )
+        assertEquals(listOf("tmdb:movie:902"), eligible.map { it.id })
+        assertTrue(
+            ReleaseAlertHelper.filterEligibleForToday(listOf(yesterdayItem), todayIso = today).isEmpty()
+        )
+    }
 }

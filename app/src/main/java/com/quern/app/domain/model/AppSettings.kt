@@ -353,6 +353,7 @@ data class AppSettings(
     val showHeroBanner: Boolean = true,
     val showPosterLabels: Boolean = true,
     val hideUnreleasedContent: Boolean = false,
+    val releaseAlertsEnabled: Boolean = false,
     val showContinueWatching: Boolean = true,
     val continueWatchingSort: ContinueWatchingSort = ContinueWatchingSort.RECENT,
     val continueWatchingAction: ContinueWatchingAction = ContinueWatchingAction.RESUME_DIRECT,

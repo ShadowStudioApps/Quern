@@ -17,6 +17,89 @@ import java.util.TimeZone
  */
 object ReleaseAlertHelper {
     const val RELEASED_TODAY_ROW_ID = "quern_released_today"
+    const val ANDROID_13_SDK_INT = 33
+
+    enum class NotificationPermissionRequestDecision {
+        ENABLE_IMMEDIATELY,
+        REQUEST_RUNTIME_PERMISSION
+    }
+
+    enum class ReleaseNotificationResult {
+        POSTED,
+        SKIPPED_DISABLED,
+        SKIPPED_NO_ITEMS,
+        SKIPPED_ALREADY_NOTIFIED_TODAY,
+        SKIPPED_NO_PERMISSION,
+        FAILED
+    }
+
+    /**
+     * Decides whether enabling Released Today notifications requires requesting `POST_NOTIFICATIONS`
+     * at runtime (Android 13+ when not yet granted) or can enable immediately.
+     */
+    fun decideOptInAction(
+        sdkInt: Int,
+        hasNotificationPermission: Boolean
+    ): NotificationPermissionRequestDecision =
+        if (sdkInt >= ANDROID_13_SDK_INT && !hasNotificationPermission) {
+            NotificationPermissionRequestDecision.REQUEST_RUNTIME_PERMISSION
+        } else {
+            NotificationPermissionRequestDecision.ENABLE_IMMEDIATELY
+        }
+
+    /**
+     * Pure eligibility check for posting a Released Today notification when Home loads.
+     * Returns `null` when eligible to post, or the exact [ReleaseNotificationResult] skip reason.
+     */
+    fun checkNotificationEligibility(
+        alertsEnabled: Boolean,
+        items: List<MediaItem>,
+        todayIso: String,
+        lastNotifiedDate: String?,
+        sdkInt: Int,
+        hasRuntimePermission: Boolean,
+        notificationsEnabledInSystem: Boolean
+    ): ReleaseNotificationResult? = when {
+        !alertsEnabled -> ReleaseNotificationResult.SKIPPED_DISABLED
+        items.isEmpty() -> ReleaseNotificationResult.SKIPPED_NO_ITEMS
+        lastNotifiedDate == todayIso -> ReleaseNotificationResult.SKIPPED_ALREADY_NOTIFIED_TODAY
+        (sdkInt >= ANDROID_13_SDK_INT && !hasRuntimePermission) || !notificationsEnabledInSystem ->
+            ReleaseNotificationResult.SKIPPED_NO_PERMISSION
+        else -> null
+    }
+
+    /**
+     * Coordinates delivery and once-per-day deduplication without Android framework dependencies,
+     * keeping `lastNotifiedDate` unchanged when skipped or failed so re-granting permission later
+     * the same day still allows delivery once.
+     */
+    fun deliverIfEligible(
+        alertsEnabled: Boolean,
+        items: List<MediaItem>,
+        todayIso: String,
+        readLastNotifiedDate: () -> String?,
+        writeLastNotifiedDate: (String) -> Unit,
+        sdkInt: Int,
+        hasRuntimePermission: Boolean,
+        notificationsEnabledInSystem: Boolean,
+        postNotification: (List<MediaItem>) -> Unit
+    ): ReleaseNotificationResult {
+        val skipReason = checkNotificationEligibility(
+            alertsEnabled = alertsEnabled,
+            items = items,
+            todayIso = todayIso,
+            lastNotifiedDate = readLastNotifiedDate(),
+            sdkInt = sdkInt,
+            hasRuntimePermission = hasRuntimePermission,
+            notificationsEnabledInSystem = notificationsEnabledInSystem
+        )
+        if (skipReason != null) return skipReason
+        return runCatching {
+            postNotification(items)
+            writeLastNotifiedDate(todayIso)
+            ReleaseNotificationResult.POSTED
+        }.getOrElse { ReleaseNotificationResult.FAILED }
+    }
 
     private val nonAlphaNum = Regex("""[^a-z0-9]+""")
 
@@ -31,6 +114,15 @@ object ReleaseAlertHelper {
         val raw = releaseDate?.trim()?.takeIf { it.length >= 10 } ?: return false
         return raw.substring(0, 10) == todayIso
     }
+
+    /**
+     * Re-validates cached Released Today items against [todayIso] so items cached from an earlier
+     * calendar day cannot trigger a notification after midnight.
+     */
+    fun filterEligibleForToday(
+        items: List<MediaItem>,
+        todayIso: String = todayIsoDate()
+    ): List<MediaItem> = items.filter { isReleasedToday(it.releaseDate, todayIso) }
 
     /**
      * Collects unique items released on [todayIso] from [favorites] (prioritized first)

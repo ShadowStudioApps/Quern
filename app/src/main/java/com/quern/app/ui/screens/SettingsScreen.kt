@@ -1,8 +1,13 @@
 package com.quern.app.ui.screens
 
 import com.quern.app.ui.components.compactTouchTarget
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.quern.app.data.ReleaseAlertHelper
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -567,6 +572,7 @@ fun SettingsScreen(
         entry(qString(R.string.home_hero_label), "hero spotlight بانر", SettingsGroup.LAYOUT, 1)
         entry(qString(R.string.home_poster_labels_label), "poster titles labels عناوين ملصقات", SettingsGroup.LAYOUT, 1)
         entry(qString(R.string.home_hide_unreleased_label), "hide unreleased إخفاء غير المعروض", SettingsGroup.LAYOUT, 1)
+        entry(qString(R.string.home_release_alerts_label), "released today notifications alerts إشعارات نزل اليوم تنبيهات", SettingsGroup.LAYOUT, 1)
         entry(qString(R.string.settings_show_rating_badges), "ratings badges تقييم شارات", SettingsGroup.LAYOUT, 1)
         entry(qString(R.string.home_card_style_title), "poster card size shape corner radius بطاقات حجم شكل حواف", SettingsGroup.LAYOUT, 2)
         entry(qString(R.string.home_cw_title), "continue watching sort resume history متابعة المشاهدة", SettingsGroup.LAYOUT, 3)
@@ -1545,6 +1551,47 @@ private fun AppearanceSectionPane(
                         onCheckedChange = { v -> onUpdateSettings { it.copy(hideUnreleasedContent = v) } }
                     )
                     HelpTextLine(qString(R.string.home_hide_unreleased_help))
+
+                    val notifContext = LocalContext.current
+                    var notifPermissionDeniedNotice by remember { mutableStateOf(false) }
+                    val hasPostNotifPermission = Build.VERSION.SDK_INT < ReleaseAlertHelper.ANDROID_13_SDK_INT ||
+                        notifContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                    val notifPermissionLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.RequestPermission()
+                    ) { granted ->
+                        if (granted) {
+                            notifPermissionDeniedNotice = false
+                            onUpdateSettings { it.copy(releaseAlertsEnabled = true) }
+                        } else {
+                            notifPermissionDeniedNotice = true
+                            onUpdateSettings { it.copy(releaseAlertsEnabled = false) }
+                        }
+                    }
+                    SettingToggleRow(
+                        label = qString(R.string.home_release_alerts_label),
+                        checked = settings.releaseAlertsEnabled,
+                        onCheckedChange = { enable ->
+                            if (!enable) {
+                                notifPermissionDeniedNotice = false
+                                onUpdateSettings { it.copy(releaseAlertsEnabled = false) }
+                            } else {
+                                val hasPermNow = Build.VERSION.SDK_INT < ReleaseAlertHelper.ANDROID_13_SDK_INT ||
+                                    notifContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                                when (ReleaseAlertHelper.decideOptInAction(Build.VERSION.SDK_INT, hasPermNow)) {
+                                    ReleaseAlertHelper.NotificationPermissionRequestDecision.REQUEST_RUNTIME_PERMISSION ->
+                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    ReleaseAlertHelper.NotificationPermissionRequestDecision.ENABLE_IMMEDIATELY -> {
+                                        notifPermissionDeniedNotice = false
+                                        onUpdateSettings { it.copy(releaseAlertsEnabled = true) }
+                                    }
+                                }
+                            }
+                        }
+                    )
+                    HelpTextLine(qString(R.string.home_release_alerts_help))
+                    if (notifPermissionDeniedNotice || (settings.releaseAlertsEnabled && !hasPostNotifPermission)) {
+                        HelpTextLine(qString(R.string.home_release_alerts_permission_denied))
+                    }
                 }
             }
 
