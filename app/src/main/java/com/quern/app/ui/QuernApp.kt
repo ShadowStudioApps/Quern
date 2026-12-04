@@ -640,14 +640,7 @@ fun QuernApp(
                     DisposableEffect(Unit) {
                         onDispose { viewModel.releasePluginSandbox() }
                     }
-                    val detailHistory by viewModel.continueWatching.collectAsState()
-                    val watchedEpIds = remember(detailHistory) {
-                        detailHistory
-                            .asSequence()
-                            .filter { it.positionMs > 0L }
-                            .mapNotNull { it.episodeId ?: it.contentId }
-                            .toSet()
-                    }
+                    val watchedEpIds by viewModel.watchedEpisodeIds.collectAsState()
                     DetailScreen(
                         state = detailState,
                         isFavorite = isFav,

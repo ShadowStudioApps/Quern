@@ -565,6 +565,12 @@ class QuernViewModel(
     ) { list, resetPending -> if (resetPending) emptyList() else list }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val watchedEpisodeIds: StateFlow<Set<String>> = combine(
+        repository.watchedEpisodeIds,
+        syncEngine.accountResetPending
+    ) { watched, resetPending -> if (resetPending) emptySet() else watched }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
     val favorites: StateFlow<List<MediaItem>> = combine(
         repository.favorites,
         syncEngine.accountResetPending

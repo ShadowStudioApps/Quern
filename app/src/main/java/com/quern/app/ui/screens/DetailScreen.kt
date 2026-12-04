@@ -709,7 +709,12 @@ fun DetailScreen(
 
                         // "Previously on..." recap card for series when resuming past Episode 1
                         val previousEp = DiscoveryAndLanguageHelper.findPreviousEpisode(detail.episodes, state.selectedEpisode)
-                        if (previousEp != null && !previousEp.overview.isNullOrBlank()) {
+                        val previouslyOn = SpoilerShieldPolicy.resolvePreviouslyOnRecap(
+                            previousEpisode = previousEp,
+                            hideSpoilers = hideEpisodeSpoilers,
+                            watchedEpisodeIds = watchedEpisodeIds
+                        )
+                        if (previouslyOn != null) {
                             item(key = "previously_on_card") {
                                 Surface(
                                     color = palette.glassSurface,
@@ -724,14 +729,14 @@ fun DetailScreen(
                                         Text(
                                             text = qString(
                                                 R.string.detail_previously_on_title,
-                                                "S${previousEp.seasonNumber}E${previousEp.episodeNumber} · ${previousEp.title}"
+                                                "S${previouslyOn.seasonNumber}E${previouslyOn.episodeNumber} · ${previouslyOn.title}"
                                             ),
                                             color = palette.accent,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            text = previousEp.overview.orEmpty(),
+                                            text = previouslyOn.synopsis,
                                             color = Color.White.copy(alpha = 0.82f),
                                             fontSize = 12.5.sp,
                                             lineHeight = 17.sp,

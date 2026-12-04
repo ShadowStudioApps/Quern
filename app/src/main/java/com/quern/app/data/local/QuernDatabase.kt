@@ -108,6 +108,9 @@ interface WatchHistoryDao {
     @Query("SELECT * FROM watch_history WHERE profileId = :profileId ORDER BY updatedAt DESC LIMIT 30")
     fun observeRecent(profileId: String): Flow<List<WatchHistoryEntity>>
 
+    @Query("SELECT * FROM watch_history WHERE profileId = :profileId")
+    fun observeAllForProfile(profileId: String): Flow<List<WatchHistoryEntity>>
+
     @Query("SELECT * FROM watch_history WHERE profileId = :profileId AND contentId = :contentId LIMIT 1")
     suspend fun getById(profileId: String, contentId: String): WatchHistoryEntity?
 

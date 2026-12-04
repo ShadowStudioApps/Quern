@@ -36,6 +36,8 @@ import com.quern.app.domain.model.TmdbHomeRowSpec
 import com.quern.app.domain.model.WatchProgress
 import com.quern.app.domain.model.applyHomeRowOrder
 import com.quern.app.domain.model.serverHomeRowKey
+import com.quern.app.ui.screens.EpisodeWatchRecord
+import com.quern.app.ui.screens.SpoilerShieldPolicy
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -181,6 +183,23 @@ class QuernRepository(
             )
         }
     }
+
+    val watchedEpisodeIds: Flow<Set<String>> = SpoilerShieldPolicy.observeWatchedEpisodeIds(
+        activeProfileId = profileId,
+        observeProfileRecords = { pid ->
+            historyDao.observeAllForProfile(pid).map { rows ->
+                rows.map { row ->
+                    EpisodeWatchRecord(
+                        profileId = row.profileId,
+                        contentId = row.contentId,
+                        episodeId = row.episodeId,
+                        positionMs = row.positionMs,
+                        durationMs = row.durationMs
+                    )
+                }
+            }
+        }
+    )
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val favorites: Flow<List<MediaItem>> = profileId.flatMapLatest { favoriteDao.observeAll(it) }.map { list ->
