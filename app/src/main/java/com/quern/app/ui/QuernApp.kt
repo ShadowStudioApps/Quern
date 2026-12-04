@@ -229,8 +229,15 @@ fun QuernApp(
         var openDetailId by rememberSaveable { mutableStateOf<String?>(null) }
         var openDetailType by rememberSaveable { mutableStateOf<String?>(null) }
         var showDiagnosticReportDialog by remember { mutableStateOf(false) }
-        var openFolder by remember(settings.activeProfileId) { mutableStateOf<CollectionFolder?>(null) }
-        var folderTitles by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+        var openFolder by remember(settings.activeProfileId, settings.activeProfile.isKids) {
+            mutableStateOf<CollectionFolder?>(null)
+        }
+        var folderTitles by remember(settings.activeProfileId, settings.activeProfile.isKids) {
+            mutableStateOf<List<MediaItem>>(emptyList())
+        }
+        LaunchedEffect(settings.activeProfileId, settings.activeProfile.isKids) {
+            screenMemory.clearSearchRestore()
+        }
         var folderLoading by remember { mutableStateOf(false) }
         val folderMemory = remember(openFolder?.id) { ScreenMemory() }
         LaunchedEffect(openFolder) {

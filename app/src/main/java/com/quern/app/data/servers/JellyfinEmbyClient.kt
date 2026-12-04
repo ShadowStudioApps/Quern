@@ -274,6 +274,7 @@ class JellyfinEmbyClient(
         val imdbId = obj["ProviderIds"]?.jsonObject?.get("Imdb")?.jsonPrimitive?.contentOrNull
         val year = obj["ProductionYear"]?.jsonPrimitive?.contentOrNull
         val rating = obj["CommunityRating"]?.jsonPrimitive?.doubleOrNull?.let { String.format(Locale.US, "%.1f", it) }
+        val officialRating = obj["OfficialRating"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
 
         return MediaItem(
             id = "srv:$serverId:$rawId",
@@ -284,6 +285,7 @@ class JellyfinEmbyClient(
             overview = obj["Overview"]?.jsonPrimitive?.contentOrNull,
             year = year,
             rating = rating,
+            ageRating = officialRating,
             imdbId = imdbId,
             origin = origin,
             sourceId = serverId

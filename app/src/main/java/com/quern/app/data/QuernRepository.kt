@@ -326,7 +326,10 @@ class QuernRepository(
         data class Addon(override val key: String, val spec: HomeCatalogSpec) : HomeRowTask
     }
 
-    private suspend fun fetchHomeRowBatch(tasks: List<HomeRowTask>): List<CatalogRow> = coroutineScope {
+    private suspend fun fetchHomeRowBatch(
+        tasks: List<HomeRowTask>,
+        isKidsProfile: Boolean = false
+    ): List<CatalogRow> = coroutineScope {
         if (tasks.isEmpty()) return@coroutineScope emptyList()
         tasks.map { task ->
             async {
@@ -341,7 +344,7 @@ class QuernRepository(
                         )
                     )
                     is HomeRowTask.Server -> serverManager.getCatalogRowsForServer(task.config)
-                    is HomeRowTask.Tmdb -> listOfNotNull(tmdbClient.fetchHomeCatalogRow(task.spec))
+                    is HomeRowTask.Tmdb -> listOfNotNull(tmdbClient.fetchHomeCatalogRow(task.spec, isKidsProfile))
                     is HomeRowTask.Addon -> listOfNotNull(addonRepository.fetchCatalogSpecRow(task.spec))
                 }
             }
@@ -357,6 +360,7 @@ class QuernRepository(
         hiddenCatalogKeys: Set<String> = emptySet(),
         homeRowOrder: List<String> = emptyList(),
         skipBackgroundBatches: Boolean = false,
+        isKidsProfile: Boolean = false,
         onRowsUpdated: (rows: List<CatalogRow>, isComplete: Boolean) -> Unit
     ) {
         val started = SystemClock.elapsedRealtime()
@@ -385,12 +389,12 @@ class QuernRepository(
         }
 
         coroutineScope {
-            val allRows = fetchHomeRowBatch(firstTasks).toMutableList()
+            val allRows = fetchHomeRowBatch(firstTasks, isKidsProfile).toMutableList()
             Log.i("QuernCatalogs", "First Home batch in ${SystemClock.elapsedRealtime() - started} ms (n=${allRows.size})")
             onRowsUpdated(PosterArtworkResolver.enrichCatalogRows(allRows), remainingChunks.isEmpty())
 
             remainingChunks.forEachIndexed { index, chunk ->
-                val batch = fetchHomeRowBatch(chunk)
+                val batch = fetchHomeRowBatch(chunk, isKidsProfile)
                 val isComplete = index == remainingChunks.lastIndex
                 if (batch.isNotEmpty() || isComplete) {
                     allRows.addAll(batch)
@@ -404,10 +408,10 @@ class QuernRepository(
 
     suspend fun searchAddonTitles(query: String): List<MediaItem> = addonRepository.searchCatalogs(query)
 
-    suspend fun searchEverywhere(query: String): List<MediaItem> = coroutineScope {
+    suspend fun searchEverywhere(query: String, isKidsProfile: Boolean = false): List<MediaItem> = coroutineScope {
         if (query.isBlank()) return@coroutineScope emptyList()
         val serverTask = async { serverManager.searchAll(query) }
-        val tmdbTask = async { tmdbClient.search(query) }
+        val tmdbTask = async { tmdbClient.searchForProfile(query, isKidsProfile) }
         val addonTask = async { addonRepository.searchCatalogs(query) }
 
         PosterArtworkResolver.enrichMediaItems(

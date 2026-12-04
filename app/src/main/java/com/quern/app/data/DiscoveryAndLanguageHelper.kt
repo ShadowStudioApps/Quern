@@ -20,14 +20,71 @@ object DiscoveryAndLanguageHelper {
     private val arabicRange = Regex("""[\u0600-\u06FF]""")
     private val arabicDiacritics = Regex("""[\u064B-\u065F\u0670\u0640]""")
 
-    private val kidsAllowedGenres = setOf(
-        "animation", "family", "kids", "children", "comedy", "adventure", "fantasy", "documentary", "music",
-        "رسوم متحركة", "عائلي", "أطفال", "كوميديا", "مغامرة", "فانتازيا", "وثائقي"
+    /**
+     * Age-rating classification used for Kids profile filtering (max allowed age: 12 / PG / TV-PG).
+     *
+     * Policy for missing or unrecognized ratings:
+     * - [ALLOWED]: Recognized kids-safe certification (G, PG, TV-Y, TV-Y7, TV-G, TV-PG, U, 0+..12+).
+     *   Allowed unless the title also carries a hard-blocked mature genre (Horror, Adult, Erotic).
+     * - [BLOCKED]: Recognized certification above the allowed age (PG-13, R, NC-17, TV-14, TV-MA,
+     *   13+..18+, M, MA15+, etc.). Always blocked, even if genres include Family, Animation, or Comedy.
+     * - [UNRATED_OR_UNRECOGNIZED]: Missing (`null`/blank), explicit unrated tokens (`NR`, `Unrated`,
+     *   `Not Rated`), failed/pending rating lookups, or unknown strings. **Strictly fail-closed**:
+     *   always excluded on Kids profiles, even when genres include `Family`, `Animation`, or `Comedy`.
+     */
+    enum class AgeRatingClassification {
+        ALLOWED,
+        BLOCKED,
+        UNRATED_OR_UNRECOGNIZED
+    }
+
+    private val kidsExplicitFamilyGenres = setOf(
+        "family", "kids", "children",
+        "عائلي", "أطفال"
     )
     private val kidsBlockedGenres = setOf(
-        "horror", "thriller", "crime", "war", "western", "mystery",
+        "horror", "thriller", "crime", "war", "western", "mystery", "adult", "erotic",
         "رعب", "إثارة", "جريمة", "حرب"
     )
+    private val kidsHardBlockedGenres = setOf(
+        "horror", "adult", "erotic", "رعب"
+    )
+
+    private val allowedKidsRatings = setOf(
+        "G", "PG", "TV-Y", "TVY", "TV-Y7", "TVY7", "TV-Y7-FV", "TVY7FV", "TV-G", "TVG", "TV-PG", "TVPG",
+        "U", "UC", "AL", "ALL", "E", "L", "KIDS", "FAMILY",
+        "0", "0+", "6", "6+", "7", "7+", "8", "8+", "9", "9+", "10", "10+", "11", "11+", "12", "12+", "12A",
+        "FSK 0", "FSK 6", "FSK 12", "FSK0", "FSK6", "FSK12"
+    )
+    private val blockedMatureRatings = setOf(
+        "PG-13", "PG13", "R", "NC-17", "NC17", "X", "XXX", "AO", "ADULT",
+        "TV-14", "TV14", "TV-MA", "TVMA",
+        "M", "MA", "MA15+", "MA 15+", "R15+", "R16", "R18", "R18+", "18A",
+        "13", "13+", "14", "14+", "15", "15+", "16", "16+", "17", "17+", "18", "18+",
+        "FSK 16", "FSK 18", "FSK16", "FSK18"
+    )
+    private val countryPrefixPattern = Regex("""^[A-Z]{2,3}\s*[:\-]\s*""")
+    private val numericAgePattern = Regex("""^(?:FSK\s*|TV\s*-?\s*|PG\s*-?\s*)?(\d{1,2})\+?$""")
+
+    fun classifyAgeRating(rawRating: String?): AgeRatingClassification {
+        val cleaned = rawRating?.trim()?.takeIf { it.isNotEmpty() } ?: return AgeRatingClassification.UNRATED_OR_UNRECOGNIZED
+        val upper = cleaned.uppercase(Locale.US).replace(Regex("""\s+"""), " ")
+        val stripped = countryPrefixPattern.replace(upper, "").trim()
+        val candidates = listOf(upper, stripped).distinct()
+
+        for (token in candidates) {
+            if (token in blockedMatureRatings) return AgeRatingClassification.BLOCKED
+            if (token in allowedKidsRatings) return AgeRatingClassification.ALLOWED
+        }
+        val numMatch = numericAgePattern.matchEntire(stripped)
+        if (numMatch != null) {
+            val age = numMatch.groupValues[1].toIntOrNull()
+            if (age != null) {
+                return if (age <= 12) AgeRatingClassification.ALLOWED else AgeRatingClassification.BLOCKED
+            }
+        }
+        return AgeRatingClassification.UNRATED_OR_UNRECOGNIZED
+    }
 
     fun containsArabic(text: String?): Boolean =
         !text.isNullOrBlank() && arabicRange.containsMatchIn(text)
@@ -63,16 +120,42 @@ object DiscoveryAndLanguageHelper {
     }
 
     fun isKidsSafe(item: MediaItem): Boolean {
-        if (item.genres.isEmpty()) return false
         val lowerGenres = item.genres.map { it.trim().lowercase(Locale.US) }
-        if (lowerGenres.any { g -> kidsBlockedGenres.any { blocked -> g.contains(blocked) } }) {
-            return false
+        return when (classifyAgeRating(item.ageRating)) {
+            AgeRatingClassification.BLOCKED -> false
+            AgeRatingClassification.ALLOWED ->
+                lowerGenres.none { g -> kidsHardBlockedGenres.any { blocked -> g.contains(blocked) } }
+            AgeRatingClassification.UNRATED_OR_UNRECOGNIZED -> false
         }
-        return lowerGenres.any { g -> kidsAllowedGenres.any { allowed -> g.contains(allowed) } }
     }
 
     fun filterForKids(items: List<MediaItem>, isKidsProfile: Boolean): List<MediaItem> =
         if (!isKidsProfile) items else items.filter(::isKidsSafe)
+
+    /**
+     * Unified regular-search result resolution for both Standard and Kids profiles.
+     */
+    fun resolveRegularSearchResults(
+        remoteResults: List<MediaItem>,
+        localMatches: List<MediaItem>,
+        isKidsProfile: Boolean
+    ): List<MediaItem> {
+        val merged = (remoteResults + localMatches).distinctBy { "${it.type}_${it.id}" }
+        return filterForKids(merged, isKidsProfile)
+    }
+
+    /**
+     * Unified actor-search result resolution applying the exact same Kids suitability policy
+     * as regular search to both TMDB person credits and addon fallback results.
+     */
+    fun resolveActorSearchResults(
+        personTitles: List<MediaItem>?,
+        addonFallbackTitles: List<MediaItem>,
+        isKidsProfile: Boolean
+    ): List<MediaItem> {
+        val raw = personTitles ?: addonFallbackTitles
+        return filterForKids(raw, isKidsProfile)
+    }
 
     fun filterRowsForKids(rows: List<CatalogRow>, isKidsProfile: Boolean): List<CatalogRow> {
         if (!isKidsProfile) return rows

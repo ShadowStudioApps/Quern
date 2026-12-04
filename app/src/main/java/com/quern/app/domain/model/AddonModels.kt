@@ -155,6 +155,9 @@ data class StremioMetaPreview(
     val released: String? = null,
     val runtime: String? = null,
     val imdbRating: String? = null,
+    val certification: String? = null,
+    val ageRating: String? = null,
+    val contentRating: String? = null,
     val genres: List<String> = emptyList()
 )
 
@@ -176,6 +179,9 @@ data class StremioMetaDetail(
     val released: String? = null,
     val imdbRating: String? = null,
     val runtime: String? = null,
+    val certification: String? = null,
+    val ageRating: String? = null,
+    val contentRating: String? = null,
     val genres: List<String> = emptyList(),
     val cast: List<String> = emptyList(),
     val director: List<String> = emptyList(),

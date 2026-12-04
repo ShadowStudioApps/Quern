@@ -50,6 +50,7 @@ data class MediaItem(
     val releaseDate: String? = null, // ISO YYYY-MM-DD when available from TMDB/addons
     val runtime: String? = null,
     val rating: String? = null,
+    val ageRating: String? = null,
     val imdbId: String? = null,
     val tmdbId: Int? = null,
     val origin: SourceOrigin = SourceOrigin.ADDON,

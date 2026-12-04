@@ -99,6 +99,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
@@ -296,6 +297,17 @@ class QuernViewModel(
                 }
             }
         }
+        // Switching active profile or toggling Kids Mode cancels/clears search state and reloads Home rows.
+        viewModelScope.launch {
+            settingsStore.settings
+                .map { it.activeProfile.id to it.activeProfile.isKids }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { (profileId, isKids) ->
+                    searchCoordinator.onProfileOrModeChanged(profileId, isKids)
+                    refreshHome()
+                }
+        }
     }
 
     val appSettings: StateFlow<AppSettings> = combine(
@@ -371,11 +383,7 @@ class QuernViewModel(
     }
 
     private fun onAccountDataCleared() {
-        searchJob?.cancel()
-        _personSearchTitle.value = null
-        _searchQuery.value = ""
-        _searchResults.value = emptyList()
-        _isSearching.value = false
+        searchCoordinator.resetAll()
         val resetPending = syncEngine.hasPendingAccountReset()
         _tmdbConfig.value = if (resetPending) TmdbConfig() else repository.tmdbClient.getConfig()
         _traktState.value = if (resetPending) TraktAuthState() else repository.traktClient.getState()
@@ -631,17 +639,15 @@ class QuernViewModel(
     private val _isLoadingHome = MutableStateFlow(false)
     val isLoadingHome: StateFlow<Boolean> = _isLoadingHome.asStateFlow()
 
-    private val _personSearchTitle = MutableStateFlow<String?>(null)
-    val personSearchTitle = _personSearchTitle.asStateFlow()
+    private val searchCoordinator = SearchSessionCoordinator(
+        initialProfileId = settingsStore.settings.value.activeProfile.id,
+        initialIsKids = settingsStore.settings.value.activeProfile.isKids
+    )
 
-    private val _searchQuery = MutableStateFlow("")
-    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
-
-    private val _searchResults = MutableStateFlow<List<MediaItem>>(emptyList())
-    val searchResults: StateFlow<List<MediaItem>> = _searchResults.asStateFlow()
-
-    private val _isSearching = MutableStateFlow(false)
-    val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
+    val personSearchTitle: StateFlow<String?> = searchCoordinator.personSearchTitle
+    val searchQuery: StateFlow<String> = searchCoordinator.searchQuery
+    val searchResults: StateFlow<List<MediaItem>> = searchCoordinator.searchResults
+    val isSearching: StateFlow<Boolean> = searchCoordinator.isSearching
 
     private val _detailState = MutableStateFlow(DetailUiState())
     val detailState: StateFlow<DetailUiState> = _detailState.asStateFlow()
@@ -700,7 +706,6 @@ class QuernViewModel(
     val isRefreshingAddons: StateFlow<Boolean> = _isRefreshingAddons.asStateFlow()
 
     private var homeJob: Job? = null
-    private var searchJob: Job? = null
     private var detailJob: Job? = null
     private var streamsJob: Job? = null
     private var pluginStreamsJob: Job? = null
@@ -976,6 +981,7 @@ class QuernViewModel(
         val beforeRowOrder = prev.homeRowOrder
         settingsStore.update(transform)
         val next = settingsStore.settings.value
+        searchCoordinator.onProfileOrModeChanged(next.activeProfile.id, next.activeProfile.isKids)
         val afterProfiles = next.profiles.map { it.id }.toSet()
         // A deleted profile takes its own watch history and favorites with it.
         val removed = beforeProfiles - afterProfiles
@@ -1046,7 +1052,8 @@ class QuernViewModel(
                 repository.loadHomeCatalogsProgressive(
                     hiddenCatalogKeys = appSettings.value.hiddenCatalogKeys,
                     homeRowOrder = appSettings.value.homeRowOrder,
-                    skipBackgroundBatches = isSafeMode
+                    skipBackgroundBatches = isSafeMode,
+                    isKidsProfile = appSettings.value.activeProfile.isKids
                 ) { rows, isComplete ->
                     val releasedToday = ReleaseAlertHelper.findReleasedToday(
                         rows = rows,
@@ -1091,60 +1098,36 @@ class QuernViewModel(
     }
 
     fun openCastResults(name: String, personId: Int?) {
-        if (syncEngine.hasPendingAccountReset()) return
-        searchJob?.cancel()
-        _searchQuery.value = name
-        _personSearchTitle.value = name
-        _searchResults.value = emptyList()
-        _isSearching.value = true
-        searchJob = viewModelScope.launch {
-            try {
-                val person = repository.tmdbClient.personTitles(name, personId)
-                _searchResults.value = if (person != null) {
-                    _personSearchTitle.value = person.first
-                    person.second
-                } else {
-                    runSuspendCatching { repository.searchAddonTitles(name) }.getOrDefault(emptyList())
-                }
-            } finally {
-                if (isActive) _isSearching.value = false
+        searchCoordinator.openActorSearch(
+            scope = viewModelScope,
+            name = name,
+            personId = personId,
+            isResetPending = syncEngine.hasPendingAccountReset(),
+            fetchPerson = { actorName, actorId, isKids ->
+                repository.tmdbClient.personTitlesForProfile(actorName, actorId, isKids)
+            },
+            fetchAddonFallback = { actorName ->
+                repository.searchAddonTitles(actorName)
             }
-        }
+        )
     }
 
     fun updateSearchQuery(query: String) {
-        if (_personSearchTitle.value != null) {
-            searchJob?.cancel()
-            _personSearchTitle.value = null
-            _searchResults.value = emptyList()
-            _isSearching.value = false
-        }
-        _searchQuery.value = query
+        searchCoordinator.updateQuery(query)
     }
 
     fun performSearch() {
-        _personSearchTitle.value = null
-        val q = _searchQuery.value.trim()
-        searchJob?.cancel()
-        if (q.isBlank() || syncEngine.hasPendingAccountReset()) {
-            _searchResults.value = emptyList()
-            _isSearching.value = false
-            return
-        }
-        searchJob = viewModelScope.launch {
-            _isSearching.value = true
-            val isKids = settingsStore.settings.value.activeProfile.isKids
-            val remote = runSuspendCatching { repository.searchEverywhere(q) }.getOrDefault(emptyList())
-            val localMatches = if (DiscoveryAndLanguageHelper.containsArabic(q)) {
+        searchCoordinator.performRegularSearch(
+            scope = viewModelScope,
+            isResetPending = syncEngine.hasPendingAccountReset(),
+            fetchRemote = { q, isKids ->
+                repository.searchEverywhere(q, isKidsProfile = isKids)
+            },
+            fetchLocalArabicMatches = { q ->
                 (favorites.value + _homeRows.value.flatMap { it.items })
                     .filter { DiscoveryAndLanguageHelper.matchesNormalizedQuery(it.title, q) }
-            } else {
-                emptyList()
             }
-            val merged = (remote + localMatches).distinctBy { "${it.type}_${it.id}" }
-            _searchResults.value = DiscoveryAndLanguageHelper.filterForKids(merged, isKids)
-            _isSearching.value = false
-        }
+        )
     }
 
     fun openDetail(item: MediaItem) {

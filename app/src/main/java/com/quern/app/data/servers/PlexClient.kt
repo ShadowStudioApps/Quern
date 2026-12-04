@@ -200,6 +200,7 @@ class PlexClient(
             overview = obj["summary"]?.jsonPrimitive?.contentOrNull,
             year = obj["year"]?.jsonPrimitive?.contentOrNull,
             rating = obj["rating"]?.jsonPrimitive?.doubleOrNull?.let { String.format(Locale.US, "%.1f", it) },
+            ageRating = obj["contentRating"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() },
             origin = SourceOrigin.PLEX,
             sourceId = serverId
         )
