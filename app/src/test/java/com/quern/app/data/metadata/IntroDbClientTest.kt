@@ -42,10 +42,28 @@ class IntroDbClientTest {
     }
 
     @Test
-    fun parsesSeasonAndEpisodeFromIds() {
+    fun parsesSeasonAndEpisodeFromIdsAndSubtitleFallback() {
         assertEquals(1 to 3, IntroDbClient.parseSeasonEpisode("tt7631058:1:3", "tt7631058:1:3"))
         assertEquals(2 to 10, IntroDbClient.parseSeasonEpisode(null, "tmdb:tv:84773:2:10"))
-        assertNull(IntroDbClient.parseSeasonEpisode(null, "tmdb:movie:12345"))
+        assertEquals(1 to 2, IntroDbClient.parseSeasonEpisode("jellyfin:item42", "jellyfin:item42", "S1 E2 • Cat's in the Bag"))
+        assertEquals(3 to 9, IntroDbClient.parseSeasonEpisode("show_S03E09", "show_S03E09"))
+        assertNull(IntroDbClient.parseSeasonEpisode(null, "tmdb:movie:12345", "2024"))
+    }
+
+    @Test
+    fun extractsImdbIdFromFallbackFields() {
+        assertEquals("tt0903747", IntroDbClient.extractImdbId(null, "tt0903747", "tt0903747:1:2"))
+        assertEquals("tt0944947", IntroDbClient.extractImdbId(null, "tmdb:tv:1399", "tt0944947:1:2"))
+        assertNull(IntroDbClient.extractImdbId(null, "tmdb:tv:1399", "tmdb:tv:1399:1:2"))
+    }
+
+    @Test
+    fun parsesFloatingPointMillisecondValuesFromIntroDb() {
+        val raw = """{"intro":{"start_ms":314500.0,"end_ms":331000.5,"start_sec":314.5,"end_sec":331}}"""
+        val parsed = IntroDbClient.parseIntroDbSegments(raw)
+        assertNotNull(parsed)
+        assertEquals(314_500L, parsed!!.introStartMs)
+        assertEquals(331_001L, parsed.introEndMs)
     }
 
     @Test

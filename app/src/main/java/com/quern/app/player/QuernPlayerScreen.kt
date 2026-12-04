@@ -461,17 +461,36 @@ fun QuernPlayerScreen(
         autoSkipSegments = runCatching { onFetchAutoSkipSegments() }.getOrNull()
     }
 
-    // 100% automatic detection for Recap / Intro / Outro (MKV/MP4 chapters + IntroDB + smart outro fallback)
-    val effectiveRecapStartMs = detectedRecapStartMs ?: autoSkipSegments?.recapStartMs
-    val effectiveRecapEndMs = detectedRecapEndMs ?: autoSkipSegments?.recapEndMs
-    val hasRealRecapMarkers = effectiveRecapStartMs != null &&
-        effectiveRecapEndMs != null &&
-        effectiveRecapEndMs > effectiveRecapStartMs
-    val showSkipRecap = settings.skipIntroEnabled &&
-        hasRealRecapMarkers &&
-        !recapDismissed &&
-        currentPosMs in effectiveRecapStartMs!!..effectiveRecapEndMs!! &&
-        !showSubtitleSyncBar
+    // 100% automatic detection for Recap / Intro / Outro (MKV/MP4 chapters + IntroDB)
+    val chapterSegments = DetectedSkipSegments(
+        recapStartMs = detectedRecapStartMs,
+        recapEndMs = detectedRecapEndMs,
+        introStartMs = detectedIntroStartMs,
+        introEndMs = detectedIntroEndMs,
+        outroStartMs = detectedOutroStartMs,
+        outroEndMs = detectedOutroEndMs
+    ).takeUnless { it.isEmpty }
+    val effectiveSegments = SkipSegmentPolicy.resolveEffectiveSegments(
+        requestIntroStartMs = request.introStartMs,
+        requestIntroEndMs = request.introEndMs,
+        requestOutroStartMs = request.outroStartMs,
+        requestOutroEndMs = request.outroEndMs,
+        chapterSegments = chapterSegments,
+        introDbSegments = autoSkipSegments,
+        mediaType = request.mediaType,
+        durationMs = durationMs
+    )
+    val skipBlockingModal = showSubtitleSyncBar || showWatchTogetherDialog || showStillWatchingDialog
+    val effectiveRecapStartMs = effectiveSegments.recapStartMs
+    val effectiveRecapEndMs = effectiveSegments.recapEndMs
+    val hasRealRecapMarkers = effectiveRecapStartMs != null && effectiveRecapEndMs != null
+    val showSkipRecap = SkipSegmentPolicy.shouldShowSkipRecap(
+        skipIntroEnabled = settings.skipIntroEnabled,
+        isPlaying = isPlaying,
+        recapDismissed = recapDismissed,
+        inRecapWindow = SkipSegmentPolicy.isInRange(currentPosMs, effectiveRecapStartMs, effectiveRecapEndMs),
+        hasBlockingModal = skipBlockingModal
+    )
     val skipRecapProgress = if (hasRealRecapMarkers) {
         ((currentPosMs - effectiveRecapStartMs!!).toFloat() /
             (effectiveRecapEndMs!! - effectiveRecapStartMs).coerceAtLeast(1L).toFloat())
@@ -480,21 +499,17 @@ fun QuernPlayerScreen(
         0f
     }
 
-    val effectiveIntroStartMs = request.introStartMs
-        ?: detectedIntroStartMs
-        ?: autoSkipSegments?.introStartMs
-    val effectiveIntroEndMs = request.introEndMs
-        ?: detectedIntroEndMs
-        ?: autoSkipSegments?.introEndMs
-    val hasRealIntroMarkers = effectiveIntroStartMs != null &&
-        effectiveIntroEndMs != null &&
-        effectiveIntroEndMs > effectiveIntroStartMs
-    val showSkipIntro = settings.skipIntroEnabled &&
-        hasRealIntroMarkers &&
-        !introDismissed &&
-        !showSkipRecap &&
-        currentPosMs in effectiveIntroStartMs!!..effectiveIntroEndMs!! &&
-        !showSubtitleSyncBar
+    val effectiveIntroStartMs = effectiveSegments.introStartMs
+    val effectiveIntroEndMs = effectiveSegments.introEndMs
+    val hasRealIntroMarkers = effectiveIntroStartMs != null && effectiveIntroEndMs != null
+    val showSkipIntro = SkipSegmentPolicy.shouldShowSkipIntro(
+        skipIntroEnabled = settings.skipIntroEnabled,
+        isPlaying = isPlaying,
+        introDismissed = introDismissed,
+        showingSkipRecap = showSkipRecap,
+        inIntroWindow = SkipSegmentPolicy.isInRange(currentPosMs, effectiveIntroStartMs, effectiveIntroEndMs),
+        hasBlockingModal = skipBlockingModal
+    )
     val skipIntroProgress = if (hasRealIntroMarkers) {
         ((currentPosMs - effectiveIntroStartMs!!).toFloat() /
             (effectiveIntroEndMs!! - effectiveIntroStartMs).coerceAtLeast(1L).toFloat())
@@ -503,38 +518,34 @@ fun QuernPlayerScreen(
         0f
     }
 
-    // Automatic outro detection: chapters -> IntroDB -> smart last-45s fallback for series episodes >= 10m
-    val autoFallbackOutroStartMs = if (request.mediaType == MediaType.SERIES && durationMs >= 600_000L) {
-        (durationMs - 45_000L).coerceAtLeast(0L)
-    } else null
-    val effectiveOutroStartMs = request.outroStartMs
-        ?: detectedOutroStartMs
-        ?: autoSkipSegments?.outroStartMs
-        ?: autoFallbackOutroStartMs
-    val effectiveOutroEndMs = when {
-        request.outroStartMs != null -> request.outroEndMs
-        detectedOutroStartMs != null -> detectedOutroEndMs
-        autoSkipSegments?.outroStartMs != null -> autoSkipSegments?.outroEndMs
-        else -> null
-    }
-    val hasRealOutroMarkers = effectiveOutroStartMs != null &&
-        (effectiveOutroEndMs == null || effectiveOutroEndMs > effectiveOutroStartMs)
-    val inOutroWindow = hasRealOutroMarkers &&
-        currentPosMs >= effectiveOutroStartMs!! &&
-        (effectiveOutroEndMs == null || currentPosMs <= effectiveOutroEndMs)
-    val showNextEpisodeCard = !request.nextEpisodeTitle.isNullOrBlank() &&
-        settings.skipOutroEnabled &&
-        !finishEpisodeAndStop &&
-        inOutroWindow && !nextEpisodeCancelled && !showSubtitleSyncBar && !showWatchTogetherDialog
+    val effectiveOutroStartMs = effectiveSegments.outroStartMs
+    val effectiveOutroEndMs = effectiveSegments.outroEndMs
+    val inOutroWindow = SkipSegmentPolicy.isInOutroWindow(currentPosMs, effectiveOutroStartMs, effectiveOutroEndMs)
+    val showNextEpisodeCard = SkipSegmentPolicy.shouldShowSkipOutroCard(
+        hasNextEpisode = !request.nextEpisodeTitle.isNullOrBlank(),
+        skipOutroEnabled = settings.skipOutroEnabled,
+        finishEpisodeAndStop = finishEpisodeAndStop,
+        inOutroWindow = inOutroWindow,
+        nextEpisodeCancelled = nextEpisodeCancelled,
+        hasBlockingModal = skipBlockingModal
+    )
 
-    LaunchedEffect(showNextEpisodeCard, settings.autoPlayNext) {
-        if (showNextEpisodeCard && settings.autoPlayNext && !nextEpisodeTriggered) {
+    LaunchedEffect(showNextEpisodeCard, settings.autoPlayNext, finishEpisodeAndStop) {
+        if (showNextEpisodeCard && settings.autoPlayNext && !finishEpisodeAndStop && !nextEpisodeTriggered) {
             countdownRemaining = settings.nextEpisodeCountdownSec.coerceAtLeast(3)
-            while (countdownRemaining > 0 && showNextEpisodeCard && !nextEpisodeCancelled) {
+            while (countdownRemaining > 0 && showNextEpisodeCard && !finishEpisodeAndStop && !nextEpisodeCancelled) {
                 delay(1000L)
                 countdownRemaining--
             }
-            if (countdownRemaining <= 0 && !nextEpisodeCancelled && !nextEpisodeTriggered) {
+            if (SkipSegmentPolicy.shouldAutoTriggerNextEpisode(
+                    showNextEpisodeCard = showNextEpisodeCard,
+                    autoPlayNext = settings.autoPlayNext,
+                    finishEpisodeAndStop = finishEpisodeAndStop,
+                    nextEpisodeCancelled = nextEpisodeCancelled,
+                    nextEpisodeTriggered = nextEpisodeTriggered,
+                    countdownRemaining = countdownRemaining
+                )
+            ) {
                 nextEpisodeTriggered = true
                 onPlayNextEpisode(true)
             }
@@ -545,6 +556,7 @@ fun QuernPlayerScreen(
     val playPauseFocusRequester = remember { FocusRequester() }
     val skipRecapFocusRequester = remember { FocusRequester() }
     val skipIntroFocusRequester = remember { FocusRequester() }
+    val nextEpisodePlayFocusRequester = remember { FocusRequester() }
     val syncBarFocusRequester = remember { FocusRequester() }
     val seekBarFocusRequester = remember { FocusRequester() }
     val speedFocusRequester = remember { FocusRequester() }
@@ -1203,8 +1215,8 @@ fun QuernPlayerScreen(
     // Smart TV Remote Focus Management:
     // - When Subtitle Sync Bar opens -> focus sync controls
     // - When Controls HUD opens -> focus Play/Pause so user can navigate ALL HUD buttons (Subtitles, Sync, Audio, Skip, etc.)
-    // - When Controls HUD hides -> focus Skip Intro if visible, else root box
-    LaunchedEffect(controlsVisible, showSubtitleSyncBar, showSkipRecap, showSkipIntro) {
+    // - When Controls HUD hides -> focus Skip Recap / Skip Intro / Next Episode card if visible, else root box
+    LaunchedEffect(controlsVisible, showSubtitleSyncBar, showSkipRecap, showSkipIntro, showNextEpisodeCard) {
         if (anyModalOpen || pendingDialogReturn) return@LaunchedEffect
         delay(60L)
         if (anyModalOpen || pendingDialogReturn) return@LaunchedEffect
@@ -1213,6 +1225,7 @@ fun QuernPlayerScreen(
             controlsVisible -> runCatching { playPauseFocusRequester.requestFocus() }
             showSkipRecap -> runCatching { skipRecapFocusRequester.requestFocus() }
             showSkipIntro -> runCatching { skipIntroFocusRequester.requestFocus() }
+            showNextEpisodeCard -> runCatching { nextEpisodePlayFocusRequester.requestFocus() }
             else -> runCatching { rootFocusRequester.requestFocus() }
         }
     }
@@ -1282,22 +1295,31 @@ fun QuernPlayerScreen(
                 // When HUD is hidden (pure watching mode):
                 when (code) {
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        exoPlayer.seekTo((exoPlayer.currentPosition + seekStepMs).coerceAtMost(durationMs.coerceAtLeast(0L)))
-                        seekToast = "+${seekStepMs / 1000}s"
-                        true
+                        // Let the user move between Play Now and Cancel on the Skip Outro card
+                        if (showNextEpisodeCard) {
+                            false
+                        } else {
+                            exoPlayer.seekTo((exoPlayer.currentPosition + seekStepMs).coerceAtMost(durationMs.coerceAtLeast(0L)))
+                            seekToast = "+${seekStepMs / 1000}s"
+                            true
+                        }
                     }
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        exoPlayer.seekTo((exoPlayer.currentPosition - seekStepMs).coerceAtLeast(0L))
-                        seekToast = "-${seekStepMs / 1000}s"
-                        true
+                        if (showNextEpisodeCard) {
+                            false
+                        } else {
+                            exoPlayer.seekTo((exoPlayer.currentPosition - seekStepMs).coerceAtLeast(0L))
+                            seekToast = "-${seekStepMs / 1000}s"
+                            true
+                        }
                     }
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
                         controlsVisible = true
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                        // If Skip Recap / Skip Intro pill is visible & focused, let its onClick handle OK!
-                        if (showSkipRecap || showSkipIntro) {
+                        // Let focused Skip Recap / Skip Intro / Skip Outro (Up Next) button handle OK!
+                        if (showSkipRecap || showSkipIntro || showNextEpisodeCard) {
                             false
                         } else {
                             controlsVisible = true
@@ -1456,8 +1478,9 @@ fun QuernPlayerScreen(
                         onClick = {
                             val markerEnd = effectiveRecapEndMs
                             if (markerEnd != null) {
-                                val target = markerEnd.coerceAtMost((durationMs - 2_000L).coerceAtLeast(markerEnd))
+                                val target = SkipSegmentPolicy.computeSkipSeekTarget(markerEnd, durationMs)
                                 exoPlayer.seekTo(target)
+                                currentPosMs = target
                                 recapDismissed = true
                                 seekToast = skippedRecapText
                             }
@@ -1522,8 +1545,9 @@ fun QuernPlayerScreen(
                         onClick = {
                             val markerEnd = effectiveIntroEndMs
                             if (markerEnd != null) {
-                                val target = markerEnd.coerceAtMost((durationMs - 2_000L).coerceAtLeast(markerEnd))
+                                val target = SkipSegmentPolicy.computeSkipSeekTarget(markerEnd, durationMs)
                                 exoPlayer.seekTo(target)
+                                currentPosMs = target
                                 introDismissed = true
                                 seekToast = if (isAr) "تم تخطي المقدمة" else "Skipped Intro"
                             }
@@ -1600,6 +1624,7 @@ fun QuernPlayerScreen(
                         PlayerPillButton(
                             label = if (isAr) "▶ تشغيل الآن" else "▶ Play Now",
                             isPrimary = true,
+                            modifier = Modifier.focusRequester(nextEpisodePlayFocusRequester),
                             onClick = {
                                 if (!nextEpisodeTriggered) {
                                     onUserInteraction()

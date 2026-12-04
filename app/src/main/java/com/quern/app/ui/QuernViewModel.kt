@@ -1450,7 +1450,12 @@ class QuernViewModel(
             title = detail.item.title,
             subtitle = epLabel ?: detail.item.year,
             mediaType = detail.item.type,
-            imdbId = detail.item.imdbId,
+            imdbId = com.quern.app.data.metadata.IntroDbClient.extractImdbId(
+                detail.item.imdbId,
+                detail.item.id,
+                ep?.id,
+                contentKey
+            ),
             posterUrl = detail.item.posterUrl,
             backdropUrl = detail.item.backdropUrl,
             episodeId = ep?.id,

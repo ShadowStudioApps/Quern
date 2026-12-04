@@ -542,10 +542,18 @@ fun QuernApp(
                 onFetchAutoSkipSegments = {
                     val (season, episode) = IntroDbClient.parseSeasonEpisode(
                         episodeId = playback.episodeId,
-                        contentId = playback.contentId
+                        contentId = playback.contentId,
+                        subtitle = playback.subtitle
                     ) ?: (null to null)
+                    val resolvedImdb = IntroDbClient.extractImdbId(
+                        playback.imdbId,
+                        playback.sourceMemoryTitle?.imdbId,
+                        playback.sourceMemoryTitle?.id,
+                        playback.episodeId,
+                        playback.contentId
+                    )
                     introDbClient.fetchSegments(
-                        imdbId = playback.imdbId ?: playback.sourceMemoryTitle?.imdbId,
+                        imdbId = resolvedImdb,
                         mediaType = playback.mediaType,
                         season = season,
                         episode = episode
