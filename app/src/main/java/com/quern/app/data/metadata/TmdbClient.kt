@@ -1,5 +1,6 @@
 package com.quern.app.data.metadata
 
+import com.quern.app.data.PosterArtworkResolver
 import com.quern.app.data.arrOrNull
 import com.quern.app.data.asJsonObjectOrNull
 import com.quern.app.data.doubleOrNull
@@ -373,8 +374,10 @@ class TmdbClient(
         val title = obj.strOrNull("title")
             ?: obj.strOrNull("name")
             ?: return null
-        val poster = obj.strOrNull("poster_path")?.let { "$IMG_POSTER$it" }
-        val backdrop = obj.strOrNull("backdrop_path")?.let { "$IMG_BACKDROP$it" }
+        val poster = obj.strOrNull("poster_path")?.trim()?.takeIf { it.startsWith("/") }
+            ?.let { PosterArtworkResolver.normalizeImageUrl("$IMG_POSTER$it") }
+        val backdrop = obj.strOrNull("backdrop_path")?.trim()?.takeIf { it.startsWith("/") }
+            ?.let { PosterArtworkResolver.normalizeImageUrl("$IMG_BACKDROP$it") }
         val date = obj.strOrNull("release_date")
             ?: obj.strOrNull("first_air_date")
         val vote = obj.doubleOrNull("vote_average")?.takeIf { it > 0 }

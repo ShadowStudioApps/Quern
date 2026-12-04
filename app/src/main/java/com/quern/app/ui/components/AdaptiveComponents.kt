@@ -1,6 +1,7 @@
 package com.quern.app.ui.components
 
 import com.quern.app.R
+import com.quern.app.data.PosterArtworkResolver
 import com.quern.app.data.ReleaseAlertHelper
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.ui.geometry.CornerRadius
@@ -1342,6 +1343,7 @@ fun LumaMediaCarouselRow(
     cardCorner: CardCornerPreset = CardCornerPreset.ROUNDED,
     showPosterLabels: Boolean = true,
     readyTitleKeys: Set<String> = emptySet(),
+    fallbackPosterLookup: ((MediaItem) -> String?)? = null,
     onItemClick: (MediaItem) -> Unit,
     onItemFocused: ((MediaItem, Int) -> Unit)? = null,
     onPreloadNextItems: ((List<MediaItem>) -> Unit)? = null,
@@ -1449,6 +1451,7 @@ fun LumaMediaCarouselRow(
                     val readyBadgeLabel = if (readyTitleKeys.isNotEmpty() && ReleaseAlertHelper.isItemReady(item, readyTitleKeys)) {
                         qString(R.string.badge_ready)
                     } else null
+                    val fallbackPosterUrl = fallbackPosterLookup?.invoke(item)
                     LumaPosterCard(
                         item = item,
                         cardSize = cardSize,
@@ -1456,6 +1459,7 @@ fun LumaMediaCarouselRow(
                         cardCorner = cardCorner,
                         showPosterLabels = showPosterLabels || row.id.startsWith("collection_"),
                         readyBadgeLabel = readyBadgeLabel,
+                        fallbackPosterUrl = fallbackPosterUrl,
                         onClick = {
                             onSaveScroll?.invoke(rowListState.firstVisibleItemIndex, rowListState.firstVisibleItemScrollOffset)
                             onItemSelectedKey?.invoke(itemKey, index)
@@ -1502,6 +1506,7 @@ fun LumaPosterCard(
     showPosterLabels: Boolean = true,
     fillGridWidth: Boolean = false,
     readyBadgeLabel: String? = null,
+    fallbackPosterUrl: String? = null,
     onClick: () -> Unit,
     onFocused: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -1532,11 +1537,21 @@ fun LumaPosterCard(
         (decodeWidthPx / cardShape.aspectRatio).toInt().coerceIn(140, 640)
     }
 
-    val imageModel = remember(item.posterUrl, item.backdropUrl, cardShape, decodeWidthPx, decodeHeightPx) {
-        val url = if (cardShape == CardShapePreset.LANDSCAPE) (item.backdropUrl ?: item.posterUrl) else item.posterUrl
-        if (url.isNullOrBlank()) null else {
+    val imageCandidates = remember(item.posterUrl, item.backdropUrl, item.sourceId, cardShape, fallbackPosterUrl) {
+        PosterArtworkResolver.resolveCardImageCandidates(
+            posterUrl = item.posterUrl,
+            backdropUrl = item.backdropUrl,
+            cardShape = cardShape,
+            fallbackPosterUrl = fallbackPosterUrl,
+            baseUrl = item.sourceId
+        )
+    }
+    var candidateIndex by remember(item.id, imageCandidates) { mutableIntStateOf(0) }
+    val activeImageUrl = imageCandidates.getOrNull(candidateIndex)
+    val imageModel = remember(activeImageUrl, decodeWidthPx, decodeHeightPx) {
+        if (activeImageUrl == null) null else {
             ImageRequest.Builder(context)
-                .data(url)
+                .data(activeImageUrl)
                 .size(decodeWidthPx, decodeHeightPx)
                 .crossfade(false)
                 // No allowRgb565 here: Coil only applies it to ARGB_8888 decodes, which means turning off
@@ -1612,6 +1627,7 @@ fun LumaPosterCard(
                     model = imageModel,
                     contentDescription = item.title,
                     contentScale = if (item.id.startsWith("folder_")) ContentScale.Fit else ContentScale.Crop,
+                    onError = { candidateIndex++ },
                     modifier = Modifier.fillMaxSize()
                 )
             } else {

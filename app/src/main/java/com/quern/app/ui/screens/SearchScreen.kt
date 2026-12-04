@@ -78,6 +78,7 @@ import com.quern.app.ui.components.LocalQuernLayout
 import com.quern.app.ui.components.QuernHomeSpacing
 import com.quern.app.ui.components.QuernLayoutClass
 import com.quern.app.R
+import com.quern.app.data.PosterArtworkResolver
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.ui.components.LumaPosterCard
 import com.quern.app.ui.components.isTvHardware
@@ -348,6 +349,9 @@ fun SearchScreen(
                     val gridMinSize = if (cardShape == CardShapePreset.LANDSCAPE) {
                         (baseWidth * 1.45f).toInt().dp
                     } else baseWidth.dp
+                    val fallbackPosterIndex = remember(results) {
+                        PosterArtworkResolver.buildTrustworthyPosterIndex(results)
+                    }
                     LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Adaptive(minSize = gridMinSize),
@@ -357,6 +361,11 @@ fun SearchScreen(
                     ) {
                         itemsIndexed(results, key = { _, it -> "${it.origin}_${it.type}_${it.id}" }) { index, item ->
                             val itemKey = "${item.origin}_${item.type}_${item.id}"
+                            val fallbackPosterUrl = PosterArtworkResolver.findFallbackPosterUrl(
+                                item = item,
+                                posterIndex = fallbackPosterIndex,
+                                excludeUrl = item.posterUrl
+                            )
                             LumaPosterCard(
                                 item = item,
                                 cardSize = cardSize,
@@ -364,6 +373,7 @@ fun SearchScreen(
                                 cardCorner = cardCorner,
                                 showPosterLabels = showPosterLabels,
                                 fillGridWidth = false,
+                                fallbackPosterUrl = fallbackPosterUrl,
                                 onClick = {
                                     screenMemory?.recordSearchTarget(itemKey, index)
                                     onItemClick(item)

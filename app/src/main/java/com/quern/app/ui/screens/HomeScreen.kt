@@ -102,6 +102,7 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import com.quern.app.R
 import com.quern.app.data.DiscoveryAndLanguageHelper
+import com.quern.app.data.PosterArtworkResolver
 import com.quern.app.data.update.AvailableUpdate
 import com.quern.app.domain.model.CardCornerPreset
 import com.quern.app.domain.model.CardShapePreset
@@ -239,6 +240,18 @@ fun HomeScreen(
                     item.imdbId?.let { putIfAbsent(it, item) }
                 }
             }
+        }
+    }
+    val fallbackPosterIndex = remember(rows) {
+        PosterArtworkResolver.buildTrustworthyPosterIndex(rows.asSequence().flatMap { it.items.asSequence() }.asIterable())
+    }
+    val fallbackPosterLookup = remember(fallbackPosterIndex) {
+        { item: MediaItem ->
+            PosterArtworkResolver.findFallbackPosterUrl(
+                item = item,
+                posterIndex = fallbackPosterIndex,
+                excludeUrl = item.posterUrl
+            )
         }
     }
 
@@ -644,6 +657,7 @@ fun HomeScreen(
                             val cwRestore = pendingRestore?.takeIf { it.rowKey == HOME_ROW_CONTINUE }
                             ContinueWatchingRow(
                                 items = sortedContinueWatching,
+                                catalogItemsById = catalogItemsById,
                                 isTv = true,
                                 onClick = onContinueClick,
                                 onItemFocused = onContinueItemFocused,
@@ -673,6 +687,7 @@ fun HomeScreen(
                             cardCorner = cardCorner,
                             showPosterLabels = showPosterLabels,
                             readyTitleKeys = readyTitleKeys,
+                            fallbackPosterLookup = fallbackPosterLookup,
                             onItemClick = onItemClick,
                             onItemFocused = onPosterFocused.takeUnless { row.id.startsWith("collection_") },
                             onPreloadNextItems = onPreloadNextItems.takeUnless { row.id.startsWith("collection_") },
@@ -809,6 +824,7 @@ fun HomeScreen(
                             val cwRestore = pendingRestore?.takeIf { it.rowKey == HOME_ROW_CONTINUE }
                             ContinueWatchingRow(
                                 items = sortedContinueWatching,
+                                catalogItemsById = catalogItemsById,
                                 isTv = isTv,
                                 cardSize = cardSize,
                                 onClick = onContinueClick,
@@ -835,6 +851,7 @@ fun HomeScreen(
                             cardCorner = cardCorner,
                             showPosterLabels = showPosterLabels,
                             readyTitleKeys = readyTitleKeys,
+                            fallbackPosterLookup = fallbackPosterLookup,
                             onItemClick = onItemClick,
                             onItemFocused = if (isTv && !row.id.startsWith("collection_")) onPosterFocused else null,
                             initialScrollIndex = saved.first,
@@ -1318,6 +1335,7 @@ private val ContinueOverlayScrim = Brush.verticalGradient(
 @Composable
 private fun ContinueWatchingRow(
     items: List<WatchProgress>,
+    catalogItemsById: Map<String, MediaItem> = emptyMap(),
     isTv: Boolean,
     cardSize: CardSizePreset = CardSizePreset.STANDARD,
     onClick: (WatchProgress) -> Unit,
@@ -1425,10 +1443,25 @@ private fun ContinueWatchingRow(
                     } else {
                         progress.episodeLabel?.trim()?.takeIf { it.length == 4 && it.all(Char::isDigit) }
                     }
-                    val imgReq = remember(progress.backdropUrl, progress.posterUrl, cwDecodeW, cwDecodeH) {
-                        val url = progress.backdropUrl ?: progress.posterUrl
-                        if (url.isNullOrBlank()) null else {
-                            ImageRequest.Builder(context).data(url).size(cwDecodeW, cwDecodeH).crossfade(false).build()
+                    val catalogMatch = catalogItemsById[SeriesPlaybackPolicy.titleProgressKey(progress.contentId)]
+                    val cwCandidates = remember(
+                        progress.backdropUrl,
+                        progress.posterUrl,
+                        catalogMatch?.backdropUrl,
+                        catalogMatch?.posterUrl
+                    ) {
+                        PosterArtworkResolver.resolveContinueWatchingImageCandidates(
+                            backdropUrl = progress.backdropUrl,
+                            posterUrl = progress.posterUrl,
+                            catalogFallbackBackdropUrl = catalogMatch?.backdropUrl,
+                            catalogFallbackPosterUrl = catalogMatch?.posterUrl
+                        )
+                    }
+                    var cwCandidateIndex by remember(progress.contentId, cwCandidates) { mutableIntStateOf(0) }
+                    val activeCwUrl = cwCandidates.getOrNull(cwCandidateIndex)
+                    val imgReq = remember(activeCwUrl, cwDecodeW, cwDecodeH) {
+                        if (activeCwUrl == null) null else {
+                            ImageRequest.Builder(context).data(activeCwUrl).size(cwDecodeW, cwDecodeH).crossfade(false).build()
                         }
                     }
 
@@ -1496,6 +1529,7 @@ private fun ContinueWatchingRow(
                                 model = imgReq,
                                 contentDescription = progress.title,
                                 contentScale = ContentScale.Crop,
+                                onError = { cwCandidateIndex++ },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }

@@ -1,5 +1,6 @@
 package com.quern.app.data.addons
 
+import com.quern.app.data.PosterArtworkResolver
 import com.quern.app.data.runSuspendCatching
 import com.quern.app.domain.model.AddonManifest
 import com.quern.app.domain.model.Episode
@@ -97,13 +98,16 @@ class StremioAddonClient(
                 if (!resp.isSuccessful) return@withContext emptyList()
                 val parsed = json.decodeFromString<StremioCatalogResponse>(resp.body?.string().orEmpty())
                 parsed.metas.distinctBy { "${it.type}_${it.id}" }.map { dto ->
+                    val normalizedPoster = PosterArtworkResolver.normalizeImageUrl(dto.poster, addon.baseUrl)
+                    val normalizedBackdrop = PosterArtworkResolver.normalizeImageUrl(dto.background, addon.baseUrl)
+                    val normalizedLogo = PosterArtworkResolver.normalizeImageUrl(dto.logo, addon.baseUrl)
                     MediaItem(
                         id = dto.id,
                         title = dto.name,
                         type = MediaType.fromStremio(dto.type),
-                        posterUrl = dto.poster,
-                        backdropUrl = dto.background ?: dto.poster,
-                        logoUrl = dto.logo?.takeIf { it.isNotBlank() },
+                        posterUrl = normalizedPoster,
+                        backdropUrl = normalizedBackdrop ?: normalizedPoster,
+                        logoUrl = normalizedLogo,
                         overview = dto.description,
                         year = dto.releaseInfo,
                         releaseDate = Regex("""\d{4}-\d{2}-\d{2}""").find(dto.released ?: dto.releaseInfo.orEmpty())?.value,
@@ -129,13 +133,16 @@ class StremioAddonClient(
                     if (!resp.isSuccessful) return@withContext null
                     val parsed = json.decodeFromString<StremioMetaResponse>(resp.body?.string().orEmpty())
                     val meta = parsed.meta ?: return@withContext null
+                    val normalizedPoster = PosterArtworkResolver.normalizeImageUrl(meta.poster, addon.baseUrl)
+                    val normalizedBackdrop = PosterArtworkResolver.normalizeImageUrl(meta.background, addon.baseUrl)
+                    val normalizedLogo = PosterArtworkResolver.normalizeImageUrl(meta.logo, addon.baseUrl)
                     val item = MediaItem(
                         id = meta.id,
                         title = meta.name,
                         type = MediaType.fromStremio(meta.type),
-                        posterUrl = meta.poster,
-                        backdropUrl = meta.background ?: meta.poster,
-                        logoUrl = meta.logo?.takeIf { it.isNotBlank() },
+                        posterUrl = normalizedPoster,
+                        backdropUrl = normalizedBackdrop ?: normalizedPoster,
+                        logoUrl = normalizedLogo,
                         overview = meta.description,
                         year = meta.releaseInfo,
                         runtime = meta.runtime?.takeIf { it.isNotBlank() },

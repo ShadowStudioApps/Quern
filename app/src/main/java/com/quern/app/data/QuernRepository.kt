@@ -387,14 +387,14 @@ class QuernRepository(
         coroutineScope {
             val allRows = fetchHomeRowBatch(firstTasks).toMutableList()
             Log.i("QuernCatalogs", "First Home batch in ${SystemClock.elapsedRealtime() - started} ms (n=${allRows.size})")
-            onRowsUpdated(allRows.toList(), remainingChunks.isEmpty())
+            onRowsUpdated(PosterArtworkResolver.enrichCatalogRows(allRows), remainingChunks.isEmpty())
 
             remainingChunks.forEachIndexed { index, chunk ->
                 val batch = fetchHomeRowBatch(chunk)
                 val isComplete = index == remainingChunks.lastIndex
                 if (batch.isNotEmpty() || isComplete) {
                     allRows.addAll(batch)
-                    onRowsUpdated(allRows.toList(), isComplete)
+                    onRowsUpdated(PosterArtworkResolver.enrichCatalogRows(allRows), isComplete)
                 }
             }
 
@@ -410,8 +410,10 @@ class QuernRepository(
         val tmdbTask = async { tmdbClient.search(query) }
         val addonTask = async { addonRepository.searchCatalogs(query) }
 
-        (serverTask.await() + tmdbTask.await() + addonTask.await())
-            .distinctBy { "${it.origin}_${it.type}_${it.id}" }
+        PosterArtworkResolver.enrichMediaItems(
+            (serverTask.await() + tmdbTask.await() + addonTask.await())
+                .distinctBy { "${it.origin}_${it.type}_${it.id}" }
+        )
     }
 
     private val heroMetaCache = ConcurrentHashMap<String, MediaItem>()
