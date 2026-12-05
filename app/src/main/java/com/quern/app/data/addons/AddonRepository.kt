@@ -3,6 +3,7 @@ package com.quern.app.data.addons
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import com.quern.app.data.DiscoveryAndLanguageHelper
 import com.quern.app.data.debrid.DebridManager
 import com.quern.app.data.runSuspendCatching
 import com.quern.app.data.local.AddonDao
@@ -337,23 +338,13 @@ class AddonRepository(
         return "$withOption • $addonName"
     }
 
-    suspend fun searchCatalogs(query: String): List<MediaItem> = coroutineScope {
-        if (query.isBlank()) return@coroutineScope emptyList()
-        val enabled = getEnabledAddons()
-        val tasks = enabled.flatMap { addon ->
-            addon.manifest.catalogs
-                .filter { it.supportsSearch }
-                .take(6)
-                .map { catalog ->
-                    async {
-                        withTimeoutOrNull(CATALOG_FETCH_TIMEOUT_MS) {
-                            client.fetchCatalog(addon, catalog.type, catalog.id, search = query)
-                        }.orEmpty()
-                    }
-                }
-        }
-        tasks.awaitAll().flatten().distinctBy { "${it.type}_${it.id}" }
-    }
+    suspend fun searchCatalogs(query: String): List<MediaItem> =
+        searchAddonCatalogs(
+            enabledAddons = getEnabledAddons(),
+            query = query,
+            client = client,
+            timeoutMs = CATALOG_FETCH_TIMEOUT_MS
+        )
 
     suspend fun fetchMeta(type: MediaType, id: String): MediaDetail? = coroutineScope {
         val enabled = getEnabledAddons()
@@ -434,5 +425,45 @@ class AddonRepository(
         private const val CATALOG_FETCH_TIMEOUT_MS = 10_000L
         const val INITIAL_HOME_BATCH_SIZE = 8
         const val BACKGROUND_HOME_BATCH_SIZE = 6
+
+        /**
+         * Searches enabled addon catalogs using the original query first, then runs a normalized
+         * Arabic fallback per catalog when Arabic normalization produces a distinct query.
+         * Exact-match results always keep their original ordering ahead of deduplicated fallback items.
+         */
+        internal suspend fun searchAddonCatalogs(
+            enabledAddons: List<InstalledAddon>,
+            query: String,
+            client: StremioAddonClient,
+            timeoutMs: Long = CATALOG_FETCH_TIMEOUT_MS
+        ): List<MediaItem> = coroutineScope {
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) return@coroutineScope emptyList()
+            val fallbackQuery = DiscoveryAndLanguageHelper.normalizedArabicFallbackQuery(trimmed)
+            val tasks = enabledAddons.flatMap { addon ->
+                addon.manifest.catalogs
+                    .filter { it.supportsSearch }
+                    .take(6)
+                    .map { catalog ->
+                        async {
+                            val primary = withTimeoutOrNull(timeoutMs) {
+                                client.fetchCatalog(addon, catalog.type, catalog.id, search = trimmed)
+                            }.orEmpty()
+                            val fallback = if (fallbackQuery != null) {
+                                withTimeoutOrNull(timeoutMs) {
+                                    client.fetchCatalog(addon, catalog.type, catalog.id, search = fallbackQuery)
+                                }.orEmpty()
+                            } else {
+                                emptyList()
+                            }
+                            primary to fallback
+                        }
+                    }
+            }
+            val pairs = tasks.awaitAll()
+            val primaryResults = pairs.flatMap { it.first }
+            val fallbackResults = pairs.flatMap { it.second }
+            (primaryResults + fallbackResults).distinctBy { "${it.type}_${it.id}" }
+        }
     }
 }

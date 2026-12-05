@@ -119,6 +119,19 @@ object DiscoveryAndLanguageHelper {
         return normCandidate.contains(normQuery)
     }
 
+    /**
+     * Returns a normalized Arabic fallback query when [query] contains Arabic text and
+     * normalization produces a distinct non-blank query; returns null for English,
+     * non-Arabic, or already-normalized Arabic queries so no extra requests are made.
+     */
+    fun normalizedArabicFallbackQuery(query: String): String? {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty() || !containsArabic(trimmed)) return null
+        val normalized = normalizeArabic(trimmed)
+        if (normalized.isEmpty() || normalized == trimmed) return null
+        return normalized
+    }
+
     fun isKidsSafe(item: MediaItem): Boolean {
         val lowerGenres = item.genres.map { it.trim().lowercase(Locale.US) }
         return when (classifyAgeRating(item.ageRating)) {
