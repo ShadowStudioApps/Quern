@@ -1,6 +1,6 @@
 # Quern TV
 
-Native Android phone + Android TV client compatible with Stremio addons (protocol v3), Debrid services and personal media servers. Package `com.quern.app`, version 1.13.0 (code 22).
+Native Android phone + Android TV client compatible with Stremio addons (protocol v3), Debrid services and personal media servers. Package `com.quern.app`, version 1.13.1 (code 23).
 
 ## Repository
 
@@ -95,7 +95,7 @@ Latest baseline (19 Home rows, Glossy Black, after the first-launch speed-profil
 - **Honest sources** (`data/SourceStreamGuard.kt`): placeholder streams ("sign in", "configure", "expired"... or missing size/resolution/file name while others have them) rank last with a "May not play" badge and are never auto-played; a stream under 25% of a known runtime of 20+ min counts as failed and fails over. SourceMemory records success only after real playback (60 s or 10% of runtime). Progress at 92%+ restarts at 0 (`effectiveStartPositionMs`); Back always leaves the player, and an ended movie returns to Details. Room v8 (`MIGRATION_7_8` adds `source_memory.lastTitle`).
 - **Hero image:** decoded at 1024×576 (`HERO_DECODE_*`), fetching at least the TMDB w1280 bucket. 1280×720 was sharper but +19 MB PSS.
 - **Profile PIN at launch** (`ProfilePickerScreen.kt` `ProfileLaunchGatePolicy` / `SingleProfileLaunchPinGate`, `QuernApp.kt`): a locked profile needs its PIN on every cold start, also when it is already the active profile, and with a single profile. `unlockedProfileId` lives in `rememberSaveable` so background -> foreground doesn't ask again. BACK from the launch picker never reveals Home while the active profile is locked. Test with Cancel/Back only.
-- **Kids profiles were removed** (after 1.13.0): age-rating filtering was not reliable enough. Old synced profiles may still carry `isKids` / `kidsMaturityLevel` and the `addons` section `trustedKidsCatalogKeys`; parsers ignore them. `AppContainer` deletes the old `kids_rating_cache_v1.json` once. Don't reintroduce Kids filtering without the owner's request.
+- **Kids profiles were removed** (in 1.13.1): age-rating filtering was not reliable enough. Old synced profiles may still carry `isKids` / `kidsMaturityLevel` and the `addons` section `trustedKidsCatalogKeys`; parsers ignore them. `AppContainer` deletes the old `kids_rating_cache_v1.json` once. Don't reintroduce Kids filtering without the owner's request.
 - **Create profile dialog** (`SettingsScreen.kt`, `CreateProfileDialog`): focus is trapped in the dialog; text fields (name, PIN, avatar URL) stay read-only on TV until OK so the IME can't capture DPAD. Test it with Cancel only: created profiles sync to the account.
 - **Automatic skip segments** (`data/metadata/MkvChapterReader.kt`, `IntroDbClient.kt`, `player/SkipSegmentPolicy.kt`): no manual marking UI. Priority: saved per-series timings > file chapters (ID3 + Matroska) > IntroDB for the episode > IntroDB intro borrowed from siblings > fallback outro. The MKV reader parses chapters with at most two Range requests (512 KB + 256 KB, 5 s), never logs URLs and caches by URL hash; Media3 ignores MKV chapters, so don't remove it. IntroDB `no_recap/no_intro/no_outro` suppress segments and the fallback; borrowing queries at most 3 sibling episodes and needs 2 within ±3 s (intro only). Chapter titles classify in English and Arabic (bare «شارة»/«تتر» = intro). Named chapters draw ticks and a label above the seek bar. IntroDB data is ODbL, credited in Settings > About; never bulk-crawl it.
 - **Sync code** (`QUERN1:`): holds only enabled addon URLs and a few settings. It doesn't include Debrid keys, servers, profiles or watch history.
@@ -105,7 +105,7 @@ Latest baseline (19 Home rows, Glossy Black, after the first-launch speed-profil
 - Full JSON backup export (history, favorites, servers, profiles, optional keys) so users can move devices without losing data.
 - French, Spanish, German, Turkish, Russian and Portuguese lack the new settings strings (only `values` and `values-ar` exist).
 - All theme presets now have a transparent `borderTint` (design choice from the settings redesign).
-- v1.7.0 was the first public release. The current version code is 22. Version rule: patch for fixes only, minor for a real new feature, never skip numbers.
+- v1.7.0 was the first public release. The current version code is 23. Version rule: patch for fixes only, minor for a real new feature, never skip numbers.
 - Fixed in PART 1: "QUERN" logo wrap (`maxLines = 1, softWrap = false`), race-free `firstRowFocusRequester` targeting Continue Watching (or first catalog row) on DOWN from "View Details", rail focus syncing back to Home on BACK from another tab, LEFT from lower rows entering the rail on the selected tab instead of the profile button, and removal of the legacy BYO Supabase sign-in/push/pull path from `CloudSyncManager` (keeping Stremio import, JSON/backup import, and `QUERN1:` portable sync code).
 
 ## Step reports
