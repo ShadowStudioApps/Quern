@@ -118,12 +118,12 @@ class ArabicAddonSearchRegressionTest {
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
-            val coordinator = SearchSessionCoordinator(initialProfileId = "adult", initialIsKids = false)
+            val coordinator = SearchSessionCoordinator(initialProfileId = "main")
             coordinator.updateQuery("ألف")
             coordinator.performRegularSearch(
                 scope = scope,
                 isResetPending = false,
-                fetchRemote = { q, _ ->
+                fetchRemote = { q ->
                     val tmdbResults = listOf(
                         MediaItem(
                             id = "tmdb_100",
@@ -197,52 +197,5 @@ class ArabicAddonSearchRegressionTest {
         receivedQueries.clear()
         AddonRepository.searchAddonCatalogs(listOf(addon), "الف", client)
         assertEquals(listOf("الف"), receivedQueries)
-    }
-
-    @Test
-    fun kidsFilteringStillAppliesToNormalizedFallbackResults() = runBlocking {
-        val client = buildClient { q ->
-            when (q) {
-                "ألف" -> """{"metas":[]}"""
-                "الف" -> """
-                    {"metas":[
-                      {"id":"kids_safe_fb","type":"movie","name":"الف مغامرة","certification":"G","genres":["Family"]},
-                      {"id":"adult_fb","type":"movie","name":"الف جريمة","certification":"R","genres":["Crime"]},
-                      {"id":"unrated_fb","type":"movie","name":"الف سر","genres":["Drama"]}
-                    ]}
-                """.trimIndent()
-                else -> """{"metas":[]}"""
-            }
-        }
-
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        try {
-            val kidsCoordinator = SearchSessionCoordinator(initialProfileId = "kids", initialIsKids = true)
-            kidsCoordinator.updateQuery("ألف")
-            kidsCoordinator.performRegularSearch(
-                scope = scope,
-                isResetPending = false,
-                fetchRemote = { q, _ -> AddonRepository.searchAddonCatalogs(listOf(addon), q, client) },
-                fetchLocalArabicMatches = { emptyList() }
-            )
-            kidsCoordinator.isSearching.first { !it }
-            assertEquals(listOf("kids_safe_fb"), kidsCoordinator.searchResults.value.map { it.id })
-
-            val standardCoordinator = SearchSessionCoordinator(initialProfileId = "standard", initialIsKids = false)
-            standardCoordinator.updateQuery("ألف")
-            standardCoordinator.performRegularSearch(
-                scope = scope,
-                isResetPending = false,
-                fetchRemote = { q, _ -> AddonRepository.searchAddonCatalogs(listOf(addon), q, client) },
-                fetchLocalArabicMatches = { emptyList() }
-            )
-            standardCoordinator.isSearching.first { !it }
-            assertEquals(
-                listOf("kids_safe_fb", "adult_fb", "unrated_fb"),
-                standardCoordinator.searchResults.value.map { it.id }
-            )
-        } finally {
-            scope.cancel()
-        }
     }
 }

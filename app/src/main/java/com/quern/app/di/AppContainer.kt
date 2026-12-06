@@ -28,6 +28,7 @@ import com.quern.app.data.sync.QuernAccount
 import com.quern.app.data.sync.QuernSyncEngine
 import com.quern.app.data.update.AppUpdateManager
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -95,11 +96,20 @@ class AppContainer(
         context = context.applicationContext
     )
 
-    val kidsRatingCacheStore = com.quern.app.data.local.KidsRatingCacheStore(context.applicationContext)
-    val tmdbClient = TmdbClient(httpClient, json, vault, ratingCache = kidsRatingCacheStore)
+    val tmdbClient = TmdbClient(httpClient, json, vault)
     val traktClient = TraktClient(httpClient, json, vault)
     val pluginRepositoryManager = PluginRepositoryManager(database, settingsStore)
     val pluginStreamRunner = PluginStreamRunner(context.applicationContext, database.pluginDao())
+
+    init {
+        // Silent off-main-thread cleanup of retired rating cache files.
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            runCatching {
+                java.io.File(context.applicationContext.noBackupFilesDir, "kids_rating_cache_v1.json").delete()
+                java.io.File(context.applicationContext.noBackupFilesDir, "kids_rating_cache_v1.json.tmp").delete()
+            }
+        }
+    }
 
     val codecMemoryStore = com.quern.app.data.local.CodecMemoryStore(context.applicationContext)
 

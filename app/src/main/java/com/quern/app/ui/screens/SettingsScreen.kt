@@ -4470,10 +4470,10 @@ private fun ProfilesManagerSection(
     if (showCreateDialog) {
         CreateProfileDialog(
             onDismiss = { showCreateDialog = false },
-            onCreate = { name, colorHex, pin, avatarKey, avatarUrl, isKids ->
+            onCreate = { name, colorHex, pin, avatarKey, avatarUrl ->
                 showCreateDialog = false
                 profileScope.launch {
-                    val newProfile = buildNewProfile(name, colorHex, pin, avatarKey, avatarUrl, isKids)
+                    val newProfile = buildNewProfile(name, colorHex, pin, avatarKey, avatarUrl)
                     onUpdateSettings { st ->
                         st.addAndActivateProfile(newProfile)
                     }
@@ -4878,8 +4878,7 @@ internal suspend fun buildNewProfile(
     colorHex: Long,
     pin: String,
     avatarKey: String?,
-    avatarUrl: String? = null,
-    isKids: Boolean = false
+    avatarUrl: String? = null
 ): UserProfile {
     val hashedPin = pin.takeIf { it.length == 4 }?.let { PinHasher.hashPinAsync(it) }
     return UserProfile(
@@ -4888,8 +4887,7 @@ internal suspend fun buildNewProfile(
         avatarColorHex = colorHex,
         pinCode = hashedPin,
         avatarKey = avatarKey,
-        avatarUrl = avatarUrl,
-        isKids = isKids
+        avatarUrl = avatarUrl
     )
 }
 
@@ -4897,7 +4895,7 @@ internal suspend fun buildNewProfile(
 @Composable
 internal fun CreateProfileDialog(
     onDismiss: () -> Unit,
-    onCreate: (String, Long, String, String?, String?, Boolean) -> Unit
+    onCreate: (String, Long, String, String?, String?) -> Unit
 ) {
     val palette = LocalQuernPalette.current
     val focusManager = LocalFocusManager.current
@@ -4907,13 +4905,11 @@ internal fun CreateProfileDialog(
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
     val nameFieldRequester = remember { FocusRequester() }
-    val kidsToggleRequester = remember { FocusRequester() }
     val firstColorRequester = remember { FocusRequester() }
     val pinFieldRequester = remember { FocusRequester() }
     val createButtonRequester = remember { FocusRequester() }
     val cancelButtonRequester = remember { FocusRequester() }
     var name by remember { mutableStateOf("") }
-    var isKids by remember { mutableStateOf(false) }
     var pin by remember { mutableStateOf("") }
     var editingName by remember { mutableStateOf(false) }
     var editingPin by remember { mutableStateOf(false) }
@@ -5005,7 +5001,7 @@ internal fun CreateProfileDialog(
                                 editingName = false
                                 keyboard?.hide()
                             }
-                            kidsToggleRequester.requestFocus()
+                            firstColorRequester.requestFocus()
                         }
                     ),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -5025,7 +5021,7 @@ internal fun CreateProfileDialog(
                             up = FocusRequester.Cancel
                             left = FocusRequester.Cancel
                             right = FocusRequester.Cancel
-                            down = kidsToggleRequester
+                            down = firstColorRequester
                         }
                         .onPreviewKeyEvent { event ->
                             when {
@@ -5046,28 +5042,13 @@ internal fun CreateProfileDialog(
                                 event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown -> {
                                     editingName = false
                                     keyboard?.hide()
-                                    kidsToggleRequester.requestFocus()
+                                    firstColorRequester.requestFocus()
                                     true
                                 }
                                 else -> false
                             }
                         }
                 )
-
-                SettingToggleRow(
-                    label = qString(R.string.profile_kids_mode_label),
-                    checked = isKids,
-                    modifier = Modifier
-                        .focusRequester(kidsToggleRequester)
-                        .focusProperties {
-                            up = nameFieldRequester
-                            down = firstColorRequester
-                            left = FocusRequester.Cancel
-                            right = FocusRequester.Cancel
-                        },
-                    onCheckedChange = { isKids = it }
-                )
-                HelpTextLine(qString(R.string.profile_create_kids_help))
 
                 Text(
                     text = qString(R.string.profile_avatar_color),
@@ -5087,18 +5068,20 @@ internal fun CreateProfileDialog(
                                         Modifier
                                             .focusRequester(firstColorRequester)
                                             .focusProperties {
-                                                up = kidsToggleRequester
+                                                up = nameFieldRequester
                                                 left = if (isRtl) FocusRequester.Default else FocusRequester.Cancel
                                                 right = if (isRtl) FocusRequester.Cancel else FocusRequester.Default
                                             }
                                     } else if (idx == avatarColors.lastIndex) {
                                         Modifier.focusProperties {
-                                            up = kidsToggleRequester
+                                            up = nameFieldRequester
                                             left = if (isRtl) FocusRequester.Cancel else FocusRequester.Default
                                             right = if (isRtl) FocusRequester.Default else FocusRequester.Cancel
                                         }
                                     } else {
-                                        Modifier.focusProperties { up = kidsToggleRequester }
+                                        Modifier.focusProperties {
+                                            up = nameFieldRequester
+                                        }
                                     }
                                 )
                                 .clip(CircleShape)
@@ -5243,7 +5226,9 @@ internal fun CreateProfileDialog(
                         end = FocusRequester.Cancel
                     },
                 onClick = {
-                    if (name.isNotBlank()) onCreate(name, selectedColor, pin, avatarKey, avatarUrl, isKids)
+                    if (name.isNotBlank()) {
+                        onCreate(name, selectedColor, pin, avatarKey, avatarUrl)
+                    }
                 }
             )
         },

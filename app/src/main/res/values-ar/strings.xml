@@ -301,9 +301,6 @@
     <string name="debrid_queue_caching_hint">جاري التحميل على Debrid — حدّث لمتابعة التقدّم</string>
     <string name="badge_ready">⚡ جاهز</string>
     <string name="home_released_today_title">نزل اليوم</string>
-    <string name="home_kids_checking_ratings">جاري التحقق من التصنيف العمري...</string>
-    <string name="home_kids_empty_no_titles">ماكو عناوين مصنفة للأطفال حالياً.</string>
-    <string name="home_kids_empty_tmdb_required">التحقق من التصنيف العمري يحتاج مفتاح TMDB. أضفه من الإعدادات ← التكاملات.</string>
     <string name="home_release_alerts_label">إشعارات «نزل اليوم»</string>
     <string name="home_release_alerts_help">يتحقق من الأعمال الصادرة اليوم عند تحميل الشاشة الرئيسية فقط ويرسل إشعاراً واحداً كحد أقصى يومياً (لا يعمل في الخلفية).</string>
     <string name="home_release_alerts_permission_denied">إذن الإشعارات متوقف. يستمر التصفح والتشغيل بشكل طبيعي ويمكنك تفعيله لاحقاً من إعدادات النظام.</string>
@@ -332,9 +329,6 @@
     <string name="player_season_complete_desc">شاهدت آخر حلقة متوفرة في هذا الموسم.</string>
     <string name="player_season_complete_back">رجوع للتفاصيل</string>
     <string name="player_season_complete_replay">إعادة الحلقة</string>
-    <string name="profile_kids_mode_label">بروفايل أطفال</string>
-    <string name="profile_create_kids_help">يعرض فقط العناوين المصنفة للأطفال (لحد PG / 12).</string>
-    <string name="profile_kids_badge">أطفال</string>
     <string name="search_voice_cd">بحث صوتي</string>
     <string name="search_voice_prompt">قل اسم الفيلم أو المسلسل…</string>
     <string name="search_voice_unavailable">البحث الصوتي غير متوفر على هذا الجهاز.</string>

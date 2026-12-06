@@ -22,24 +22,24 @@ import org.junit.Test
 
 class SearchSessionCoordinatorTest {
 
-    private val adultRMovie = MediaItem(
-        id = "adult_r_1",
+    private val movieA = MediaItem(
+        id = "movie_a_1",
         title = "Crimson Midnight",
         type = MediaType.MOVIE,
         ageRating = "R",
         genres = listOf("Thriller", "Crime")
     )
 
-    private val adultTvMa = MediaItem(
-        id = "adult_tvma_2",
+    private val seriesB = MediaItem(
+        id = "series_b_2",
         title = "After Hours Club",
         type = MediaType.SERIES,
         ageRating = "TV-MA",
         genres = listOf("Comedy")
     )
 
-    private val kidsPgMovie = MediaItem(
-        id = "kids_pg_1",
+    private val movieC = MediaItem(
+        id = "movie_c_3",
         title = "Cloud Kingdom",
         type = MediaType.MOVIE,
         ageRating = "PG",
@@ -47,35 +47,30 @@ class SearchSessionCoordinatorTest {
     )
 
     @Test
-    fun switchStandardToKids_clearsDisplayedAdultResultsAndRejectsInFlightRegularSearch(): Unit = runBlocking {
+    fun switchProfile_clearsDisplayedResultsAndRejectsInFlightRegularSearch(): Unit = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val coordinator = SearchSessionCoordinator(
-                initialProfileId = "standard_profile",
-                initialIsKids = false
-            )
+            val coordinator = SearchSessionCoordinator(initialProfileId = "profile_a")
 
-            // 1. Standard profile runs a search and displays adult R/TV-MA results.
             coordinator.updateQuery("crimson")
             coordinator.performRegularSearch(
                 scope = scope,
                 isResetPending = false,
-                fetchRemote = { _, _ -> listOf(adultRMovie) },
+                fetchRemote = { listOf(movieA) },
                 fetchLocalArabicMatches = { emptyList() }
             )
             awaitCondition { !coordinator.isSearching.value && coordinator.searchResults.value.isNotEmpty() }
-            assertEquals(listOf("adult_r_1"), coordinator.searchResults.value.map { it.id })
+            assertEquals(listOf("movie_a_1"), coordinator.searchResults.value.map { it.id })
 
-            // Switch directly to Kids profile while adult results are displayed -> cleared immediately.
-            assertTrue(coordinator.onProfileOrModeChanged(profileId = "kids_profile", isKids = true))
-            assertTrue("Displayed adult results must be cleared on Kids profile switch", coordinator.searchResults.value.isEmpty())
+            // Switch profile while results are displayed -> cleared immediately.
+            assertTrue(coordinator.onProfileChanged(profileId = "profile_b"))
+            assertTrue("Displayed results must be cleared on profile switch", coordinator.searchResults.value.isEmpty())
             assertEquals("", coordinator.searchQuery.value)
             assertNull(coordinator.personSearchTitle.value)
             assertFalse(coordinator.isSearching.value)
 
-            // 2. Switch back to Standard profile, start an in-flight search that returns adult results,
-            //    and switch to Kids profile BEFORE it finishes (both cooperative cancellation AND late non-cancellable return).
-            assertTrue(coordinator.onProfileOrModeChanged(profileId = "standard_profile", isKids = false))
+            // Switch back, start an in-flight search, and switch profile BEFORE it finishes.
+            assertTrue(coordinator.onProfileChanged(profileId = "profile_a"))
             val started = CountDownLatch(1)
             val cancelledObserved = AtomicBoolean(false)
             val allowLateFinish = CompletableDeferred<Unit>()
@@ -84,18 +79,17 @@ class SearchSessionCoordinatorTest {
             coordinator.performRegularSearch(
                 scope = scope,
                 isResetPending = false,
-                fetchRemote = { _, _ ->
+                fetchRemote = {
                     started.countDown()
                     try {
                         delay(5_000L)
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         cancelledObserved.set(true)
-                        // Simulate a late result completing right across the cancellation boundary
                         withContext(NonCancellable) {
                             allowLateFinish.await()
                         }
                     }
-                    listOf(adultTvMa)
+                    listOf(seriesB)
                 },
                 fetchLocalArabicMatches = { emptyList() }
             )
@@ -103,16 +97,14 @@ class SearchSessionCoordinatorTest {
             assertTrue("In-flight search should start", started.await(2, TimeUnit.SECONDS))
             assertTrue(coordinator.isSearching.value)
 
-            // Switch to Kids profile while search is still in flight
-            assertTrue(coordinator.onProfileOrModeChanged(profileId = "kids_profile", isKids = true))
+            assertTrue(coordinator.onProfileChanged(profileId = "profile_b"))
             assertTrue(coordinator.searchResults.value.isEmpty())
             assertFalse(coordinator.isSearching.value)
 
-            // Let the late response finish and verify it is rejected
             allowLateFinish.complete(Unit)
             delay(100L)
             assertTrue("In-flight search coroutine must be cancelled on profile switch", cancelledObserved.get())
-            assertTrue("Late adult results from standard profile must never appear in Kids Search", coordinator.searchResults.value.isEmpty())
+            assertTrue("Late results from previous profile must never appear", coordinator.searchResults.value.isEmpty())
             assertNull(coordinator.personSearchTitle.value)
             assertFalse(coordinator.isSearching.value)
         } finally {
@@ -121,36 +113,30 @@ class SearchSessionCoordinatorTest {
     }
 
     @Test
-    fun switchStandardToKidsAndToggleKidsMode_clearsDisplayedActorResultsHeadingAndRejectsInFlightActorSearch(): Unit = runBlocking {
+    fun switchProfile_clearsDisplayedActorResultsHeadingAndRejectsInFlightActorSearch(): Unit = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val coordinator = SearchSessionCoordinator(
-                initialProfileId = "main",
-                initialIsKids = false
-            )
+            val coordinator = SearchSessionCoordinator(initialProfileId = "main")
 
-            // 1. Standard profile displays adult actor-search results and actor heading.
             coordinator.openActorSearch(
                 scope = scope,
                 name = "Jordan Blake",
                 personId = 42,
                 isResetPending = false,
-                fetchPerson = { _, _, _ -> "Jordan Blake" to listOf(adultRMovie, adultTvMa, kidsPgMovie) },
+                fetchPerson = { _, _ -> "Jordan Blake" to listOf(movieA, seriesB, movieC) },
                 fetchAddonFallback = { emptyList() }
             )
             awaitCondition { !coordinator.isSearching.value && coordinator.searchResults.value.isNotEmpty() }
             assertEquals("Jordan Blake", coordinator.personSearchTitle.value)
-            assertEquals(listOf("adult_r_1", "adult_tvma_2", "kids_pg_1"), coordinator.searchResults.value.map { it.id })
+            assertEquals(listOf("movie_a_1", "series_b_2", "movie_c_3"), coordinator.searchResults.value.map { it.id })
 
-            // Toggle Kids Mode ON on the SAME profile -> clears adult results AND actor heading immediately.
-            assertTrue(coordinator.onProfileOrModeChanged(profileId = "main", isKids = true))
-            assertNull("Actor heading must be cleared on Kids Mode toggle", coordinator.personSearchTitle.value)
+            assertTrue(coordinator.onProfileChanged(profileId = "other"))
+            assertNull("Actor heading must be cleared on profile switch", coordinator.personSearchTitle.value)
             assertEquals("", coordinator.searchQuery.value)
-            assertTrue("Adult actor results must be cleared on Kids Mode toggle", coordinator.searchResults.value.isEmpty())
+            assertTrue("Actor results must be cleared on profile switch", coordinator.searchResults.value.isEmpty())
             assertFalse(coordinator.isSearching.value)
 
-            // 2. Toggle Kids Mode OFF, launch an in-flight actor search, then switch to a Kids profile mid-flight.
-            assertTrue(coordinator.onProfileOrModeChanged(profileId = "main", isKids = false))
+            assertTrue(coordinator.onProfileChanged(profileId = "main"))
             val actorStarted = CountDownLatch(1)
             val actorCancelled = AtomicBoolean(false)
             val releaseLateActor = CompletableDeferred<Unit>()
@@ -160,7 +146,7 @@ class SearchSessionCoordinatorTest {
                 name = "Jordan Blake",
                 personId = 42,
                 isResetPending = false,
-                fetchPerson = { _, _, _ ->
+                fetchPerson = { _, _ ->
                     actorStarted.countDown()
                     try {
                         delay(5_000L)
@@ -170,7 +156,7 @@ class SearchSessionCoordinatorTest {
                             releaseLateActor.await()
                         }
                     }
-                    "Jordan Blake (Resolved)" to listOf(adultRMovie, adultTvMa)
+                    "Jordan Blake (Resolved)" to listOf(movieA, seriesB)
                 },
                 fetchAddonFallback = { emptyList() }
             )
@@ -178,18 +164,16 @@ class SearchSessionCoordinatorTest {
             assertTrue("In-flight actor search should start", actorStarted.await(2, TimeUnit.SECONDS))
             assertEquals("Jordan Blake", coordinator.personSearchTitle.value)
 
-            // Switch to Kids profile while actor search is in flight
-            assertTrue(coordinator.onProfileOrModeChanged(profileId = "kids", isKids = true))
+            assertTrue(coordinator.onProfileChanged(profileId = "other"))
             assertNull("Actor heading must be cleared immediately on profile switch", coordinator.personSearchTitle.value)
             assertTrue(coordinator.searchResults.value.isEmpty())
             assertFalse(coordinator.isSearching.value)
 
-            // Allow late actor search result to return -> must be rejected (neither heading nor results appear)
             releaseLateActor.complete(Unit)
             delay(100L)
             assertTrue("In-flight actor search must be cancelled", actorCancelled.get())
             assertNull("Late actor heading must be rejected", coordinator.personSearchTitle.value)
-            assertTrue("Late adult actor results must never appear in Kids Search", coordinator.searchResults.value.isEmpty())
+            assertTrue("Late actor results must never appear after profile switch", coordinator.searchResults.value.isEmpty())
         } finally {
             scope.cancel()
         }

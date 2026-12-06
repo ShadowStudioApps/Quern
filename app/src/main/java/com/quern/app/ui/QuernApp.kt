@@ -146,7 +146,9 @@ import com.quern.app.ui.screens.TvDeviceLinkQrPanel
 import com.quern.app.ui.screens.HomeEmptyTvQr
 import com.quern.app.ui.components.QuernCompanionSignInCard
 import com.quern.app.ui.screens.SettingsScreen
+import com.quern.app.ui.screens.ProfileLaunchGatePolicy
 import com.quern.app.ui.screens.ProfilePickerScreen
+import com.quern.app.ui.screens.SingleProfileLaunchPinGate
 import com.quern.app.ui.components.ProfileAvatarCircle
 import com.quern.app.ui.components.ProfileBackgroundLayer
 import com.quern.app.ui.components.hasCustomBackground
@@ -233,13 +235,13 @@ fun QuernApp(
         var openDetailId by rememberSaveable { mutableStateOf<String?>(null) }
         var openDetailType by rememberSaveable { mutableStateOf<String?>(null) }
         var showDiagnosticReportDialog by remember { mutableStateOf(false) }
-        var openFolder by remember(settings.activeProfileId, settings.activeProfile.isKids) {
+        var openFolder by remember(settings.activeProfileId) {
             mutableStateOf<CollectionFolder?>(null)
         }
-        var folderTitles by remember(settings.activeProfileId, settings.activeProfile.isKids) {
+        var folderTitles by remember(settings.activeProfileId) {
             mutableStateOf<List<MediaItem>>(emptyList())
         }
-        LaunchedEffect(settings.activeProfileId, settings.activeProfile.isKids) {
+        LaunchedEffect(settings.activeProfileId) {
             screenMemory.clearSearchRestore()
         }
         var folderLoading by remember { mutableStateOf(false) }
@@ -265,9 +267,18 @@ fun QuernApp(
         var wasPlaying by remember { mutableStateOf(false) }
         // "Who's watching?" at launch when there is more than one profile; also opened from the rail
         // or after the first account sync pulls multiple profiles onto a new device.
+        // unlockedProfileId survives background->foreground (rememberSaveable) and resets on cold start.
+        var unlockedProfileId by rememberSaveable { mutableStateOf<String?>(null) }
         var profilePickerOpen by rememberSaveable { mutableStateOf(settings.profiles.size > 1) }
+        var profilePickerIsLaunchGate by rememberSaveable { mutableStateOf(settings.profiles.size > 1) }
         var profilePickerShownThisLaunch by rememberSaveable { mutableStateOf(profilePickerOpen) }
         val profilesAppliedCount by viewModel.profilesAppliedCount.collectAsState()
+        val singleProfilePinRequired = !profilePickerOpen && activePlayback == null &&
+            ProfileLaunchGatePolicy.requiresSingleProfileLaunchPin(
+                profiles = settings.profiles,
+                activeProfile = settings.activeProfile,
+                unlockedProfileId = unlockedProfileId
+            )
 
         // Crash recovery & SavedState restoration (reopen same tab; reopen Details only if crash wasn't inside Details).
         LaunchedEffect(Unit) {
@@ -304,7 +315,7 @@ fun QuernApp(
             }
         }
 
-        val isHomeVisibleNow = !profilePickerOpen && activePlayback == null &&
+        val isHomeVisibleNow = !profilePickerOpen && !singleProfilePinRequired && activePlayback == null &&
             !showingDetail && currentTab == QuernTab.HOME && openFolder == null
         LaunchedEffect(isHomeVisibleNow) {
             if (isHomeVisibleNow) {
@@ -326,6 +337,7 @@ fun QuernApp(
 
         LaunchedEffect(profilesAppliedCount, settings.profiles.size, activePlayback) {
             if (profilesAppliedCount > 0 && settings.profiles.size > 1 && !profilePickerShownThisLaunch && activePlayback == null) {
+                profilePickerIsLaunchGate = unlockedProfileId == null
                 profilePickerOpen = true
                 profilePickerShownThisLaunch = true
             }
@@ -508,6 +520,8 @@ fun QuernApp(
                 profiles = settings.profiles,
                 activeProfileId = settings.activeProfileId,
                 isAr = settings.effectiveLanguage == AppLanguage.ARABIC,
+                isLaunchGate = profilePickerIsLaunchGate,
+                unlockedProfileId = unlockedProfileId,
                 onProfileChosen = { id ->
                     // Keeping the same profile keeps the current tab and Details, so crash
                     // recovery (restored while the launch picker is open) is not undone here.
@@ -518,16 +532,36 @@ fun QuernApp(
                         if (showingDetail) viewModel.closeDetail()
                         showingDetail = false
                     }
+                    unlockedProfileId = id
                     profilePickerOpen = false
+                    profilePickerIsLaunchGate = false
                 },
-                onDismiss = { profilePickerOpen = false },
+                onDismiss = {
+                    profilePickerOpen = false
+                    profilePickerIsLaunchGate = false
+                },
                 onCreateProfile = { profile ->
                     viewModel.updateSettings { it.addAndActivateProfile(profile) }
                     screenMemory.resetOnProfileSwitch()
+                    unlockedProfileId = profile.id
+                    profilePickerOpen = false
+                    profilePickerIsLaunchGate = false
                 },
                 pinMigrationState = pinMigrationState,
                 onRetryPinMigration = viewModel::retryPinMigrationIfNeeded,
                 onClearProfilePin = { id -> viewModel.updateSettings { it.clearProfilePin(id) } }
+            )
+            return@QuernTheme
+        }
+
+        if (singleProfilePinRequired) {
+            SingleProfileLaunchPinGate(
+                profile = settings.activeProfile,
+                isAr = settings.effectiveLanguage == AppLanguage.ARABIC,
+                pinMigrationState = pinMigrationState,
+                onRetryPinMigration = viewModel::retryPinMigrationIfNeeded,
+                onClearProfilePin = { id -> viewModel.updateSettings { it.clearProfilePin(id) } },
+                onUnlocked = { id -> unlockedProfileId = id }
             )
             return@QuernTheme
         }
@@ -696,14 +730,6 @@ fun QuernApp(
                             if (folder == null) {
                                 val homeRows by viewModel.homeRows.collectAsState()
                                 val isLoadingHome by viewModel.isLoadingHome.collectAsState()
-                                val isCheckingKidsRatings by viewModel.isCheckingKidsRatings.collectAsState()
-                                val tmdbConfig by viewModel.tmdbConfig.collectAsState()
-                                LaunchedEffect(Unit) {
-                                    viewModel.resumeKidsRatingResolution()
-                                }
-                                DisposableEffect(Unit) {
-                                    onDispose { viewModel.pauseKidsRatingResolution() }
-                                }
                                 val continueWatching by viewModel.continueWatching.collectAsState()
                                 val companionSession by viewModel.companionSession.collectAsState()
                                 val debridStatuses by viewModel.debridStatuses.collectAsState()
@@ -725,9 +751,6 @@ fun QuernApp(
                                     isLoading = isLoadingHome || waitingForFirstPull,
                                     isTv = isTv,
                                     readyTitleKeys = readyTitleKeys,
-                                    isKidsProfile = settings.activeProfile.isKids,
-                                    isCheckingKidsRatings = isCheckingKidsRatings,
-                                    isTmdbConfigured = tmdbConfig.isConfigured,
                                     onItemClick = { item ->
                                         if (item.id.startsWith("folder_") && item.origin == com.quern.app.domain.model.SourceOrigin.DIRECT) {
                                             collectionSet.asSequence().flatMap { it.folders.asSequence() }
@@ -1086,6 +1109,7 @@ fun QuernApp(
                                 autoHide = settings.sidebarAutoHide,
                                 activeProfile = settings.activeProfile,
                                 onOpenProfiles = {
+                                    profilePickerIsLaunchGate = false
                                     profilePickerOpen = true
                                     profilePickerShownThisLaunch = true
                                 },
@@ -1149,7 +1173,7 @@ fun QuernApp(
         }
         }
 
-        val isHomeVisible = !profilePickerOpen &&
+        val isHomeVisible = !profilePickerOpen && !singleProfilePinRequired &&
             activePlayback == null &&
             !showingDetail &&
             currentTab == QuernTab.HOME &&
@@ -1684,33 +1708,13 @@ fun QuernTvNavigationRail(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (activeProfile.isKids) {
-                            Spacer(Modifier.height(2.dp))
-                            Surface(
-                                color = if (profileFocused) palette.onAccent.copy(alpha = 0.16f) else palette.accent.copy(alpha = 0.24f),
-                                shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (profileFocused) palette.onAccent.copy(alpha = 0.45f) else palette.accent.copy(alpha = 0.65f)
-                                )
-                            ) {
-                                Text(
-                                    text = qString(R.string.profile_kids_badge),
-                                    color = profileTint,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                )
-                            }
-                        } else {
-                            Text(
-                                text = qString(R.string.profile_picker_title),
-                                color = if (profileFocused) palette.onAccent.copy(alpha = 0.78f) else palette.accent.copy(alpha = 0.85f),
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = qString(R.string.profile_picker_title),
+                            color = if (profileFocused) palette.onAccent.copy(alpha = 0.78f) else palette.accent.copy(alpha = 0.85f),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

@@ -944,8 +944,7 @@ class QuernSyncEngine(
                     avatarKey = p.strOrNull("avatarKey"),
                     avatarUrl = sanitizeHttpsImageUrl(p.strOrNull("avatarUrl")),
                     backgroundKey = p.strOrNull("backgroundKey")?.take(32),
-                    backgroundUrl = sanitizeHttpsImageUrl(p.strOrNull("backgroundUrl")),
-                    isKids = (p["isKids"] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull() ?: false
+                    backgroundUrl = sanitizeHttpsImageUrl(p.strOrNull("backgroundUrl"))
                 )
             }
             .distinctBy { it.id }
@@ -960,8 +959,7 @@ class QuernSyncEngine(
                     avatarKey = r.avatarKey,
                     avatarUrl = r.avatarUrl,
                     backgroundKey = r.backgroundKey,
-                    backgroundUrl = r.backgroundUrl,
-                    isKids = r.isKids
+                    backgroundUrl = r.backgroundUrl
                 ) ?: r
             }
             val remoteIds = merged.map { it.id }.toSet()
@@ -1117,7 +1115,6 @@ class QuernSyncEngine(
                         put("avatarUrl", cleanAvatarUrl?.let { JsonPrimitive(it) } ?: JsonNull)
                         put("backgroundKey", p.backgroundKey?.let { JsonPrimitive(it) } ?: JsonNull)
                         put("backgroundUrl", cleanBackgroundUrl?.let { JsonPrimitive(it) } ?: JsonNull)
-                        put("isKids", p.isKids)
                     })
                 }
             })

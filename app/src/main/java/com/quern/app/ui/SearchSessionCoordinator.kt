@@ -13,25 +13,22 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Coordinates regular and actor search state across profile switches and Kids Mode toggles.
+ * Coordinates regular and actor search state across profile switches.
  * Guarantees:
- * - Switching active profile or toggling Kids Mode immediately cancels any in-flight regular or
- *   actor search, clears previous results, query, and actor heading, and advances the epoch.
- * - Any late result from a superseded profile, Kids Mode state, or search ticket is rejected.
+ * - Switching active profile immediately cancels any in-flight regular or actor search,
+ *   clears previous results, query, and actor heading, and advances the epoch.
+ * - Any late result from a superseded profile or search ticket is rejected.
  */
 class SearchSessionCoordinator(
-    initialProfileId: String,
-    initialIsKids: Boolean
+    initialProfileId: String
 ) {
     data class SearchProfileContext(
-        val profileId: String,
-        val isKids: Boolean
+        val profileId: String
     )
 
     @Volatile
     private var currentContext = SearchProfileContext(
-        profileId = initialProfileId.ifBlank { "default" },
-        isKids = initialIsKids
+        profileId = initialProfileId.ifBlank { "default" }
     )
     private val generation = AtomicLong(0L)
     private var searchJob: Job? = null
@@ -49,15 +46,14 @@ class SearchSessionCoordinator(
     val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
 
     /**
-     * Called when the active profile or its Kids Mode flag may have changed.
-     * Returns `true` if either `profileId` or `isKids` actually changed (cancelling any active
-     * search and clearing stale results and actor heading), or `false` when unchanged.
+     * Called when the active profile may have changed.
+     * Returns `true` if `profileId` actually changed (cancelling any active search and clearing
+     * stale results and actor heading), or `false` when unchanged.
      */
     @Synchronized
-    fun onProfileOrModeChanged(profileId: String, isKids: Boolean): Boolean {
+    fun onProfileChanged(profileId: String): Boolean {
         val next = SearchProfileContext(
-            profileId = profileId.ifBlank { "default" },
-            isKids = isKids
+            profileId = profileId.ifBlank { "default" }
         )
         if (next == currentContext) return false
         currentContext = next
@@ -84,7 +80,8 @@ class SearchSessionCoordinator(
 
     @Synchronized
     fun updateQuery(query: String) {
-        if (_personSearchTitle.value != null) {
+        _searchQuery.value = query
+        if (query.isBlank()) {
             generation.incrementAndGet()
             searchJob?.cancel()
             searchJob = null
@@ -92,26 +89,27 @@ class SearchSessionCoordinator(
             _searchResults.value = emptyList()
             _isSearching.value = false
         }
-        _searchQuery.value = query
     }
 
     fun performRegularSearch(
         scope: CoroutineScope,
         isResetPending: Boolean,
-        fetchRemote: suspend (query: String, isKids: Boolean) -> List<MediaItem>,
+        fetchRemote: suspend (query: String) -> List<MediaItem>,
         fetchLocalArabicMatches: (query: String) -> List<MediaItem>
     ) {
+        if (isResetPending) return
+        val trimmed = _searchQuery.value.trim()
+        if (trimmed.isEmpty()) {
+            updateQuery("")
+            return
+        }
+
         val (q, ticket, snapshot) = synchronized(this) {
-            _personSearchTitle.value = null
-            val trimmed = _searchQuery.value.trim()
             searchJob?.cancel()
             searchJob = null
             val nextTicket = generation.incrementAndGet()
-            if (trimmed.isBlank() || isResetPending) {
-                _searchResults.value = emptyList()
-                _isSearching.value = false
-                return
-            }
+            _personSearchTitle.value = null
+            _searchQuery.value = trimmed
             _searchResults.value = emptyList()
             _isSearching.value = true
             Triple(trimmed, nextTicket, currentContext)
@@ -119,7 +117,7 @@ class SearchSessionCoordinator(
 
         val launched = scope.launch {
             try {
-                val remote = runSuspendCatching { fetchRemote(q, snapshot.isKids) }
+                val remote = runSuspendCatching { fetchRemote(q) }
                     .getOrDefault(emptyList())
                 if (!isTicketValid(ticket, snapshot) || !isActive) return@launch
                 val localMatches = if (DiscoveryAndLanguageHelper.containsArabic(q)) {
@@ -129,8 +127,7 @@ class SearchSessionCoordinator(
                 }
                 val resolved = DiscoveryAndLanguageHelper.resolveRegularSearchResults(
                     remoteResults = remote,
-                    localMatches = localMatches,
-                    isKidsProfile = snapshot.isKids
+                    localMatches = localMatches
                 )
                 synchronized(this@SearchSessionCoordinator) {
                     if (isTicketValid(ticket, snapshot) && isActive) {
@@ -160,7 +157,7 @@ class SearchSessionCoordinator(
         name: String,
         personId: Int?,
         isResetPending: Boolean,
-        fetchPerson: suspend (name: String, personId: Int?, isKids: Boolean) -> Pair<String, List<MediaItem>>?,
+        fetchPerson: suspend (name: String, personId: Int?) -> Pair<String, List<MediaItem>>?,
         fetchAddonFallback: suspend (name: String) -> List<MediaItem>
     ) {
         if (isResetPending) return
@@ -177,7 +174,7 @@ class SearchSessionCoordinator(
 
         val launched = scope.launch {
             try {
-                val person = runSuspendCatching { fetchPerson(name, personId, snapshot.isKids) }.getOrNull()
+                val person = runSuspendCatching { fetchPerson(name, personId) }.getOrNull()
                 if (!isTicketValid(ticket, snapshot) || !isActive) return@launch
                 val fallback = if (person == null) {
                     runSuspendCatching { fetchAddonFallback(name) }.getOrDefault(emptyList())
@@ -187,8 +184,7 @@ class SearchSessionCoordinator(
                 if (!isTicketValid(ticket, snapshot) || !isActive) return@launch
                 val resolved = DiscoveryAndLanguageHelper.resolveActorSearchResults(
                     personTitles = person?.second,
-                    addonFallbackTitles = fallback,
-                    isKidsProfile = snapshot.isKids
+                    addonFallbackTitles = fallback
                 )
                 synchronized(this@SearchSessionCoordinator) {
                     if (isTicketValid(ticket, snapshot) && isActive) {

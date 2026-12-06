@@ -174,9 +174,6 @@ fun HomeScreen(
     onOpenDiagnosticReport: () -> Unit = {},
     hasCustomProfileBackground: Boolean = false,
     readyTitleKeys: Set<String> = emptySet(),
-    isKidsProfile: Boolean = false,
-    isCheckingKidsRatings: Boolean = false,
-    isTmdbConfigured: Boolean = true,
     screenMemory: ScreenMemory? = null
 ) {
     val palette = LocalQuernPalette.current
@@ -274,21 +271,25 @@ fun HomeScreen(
         }
     }
 
-    val filteredRows = remember(rows, selectedCategory, hideUnreleasedContent, currentYear, isKidsProfile) {
-        val kidsFiltered = DiscoveryAndLanguageHelper.filterRowsForKids(rows, isKidsProfile)
+    val filteredRows = remember(
+        rows,
+        selectedCategory,
+        hideUnreleasedContent,
+        currentYear
+    ) {
         val base = when (selectedCategory) {
-            "Movies" -> kidsFiltered.filterNot { it.id.startsWith("collection_") }.mapNotNull { r ->
+            "Movies" -> rows.filterNot { it.id.startsWith("collection_") }.mapNotNull { r ->
                 val items = r.items.filter { it.type == MediaType.MOVIE }
                 if (items.isEmpty()) null else r.copy(items = items)
             }
-            "Series" -> kidsFiltered.filterNot { it.id.startsWith("collection_") }.mapNotNull { r ->
+            "Series" -> rows.filterNot { it.id.startsWith("collection_") }.mapNotNull { r ->
                 val items = r.items.filter { it.type == MediaType.SERIES }
                 if (items.isEmpty()) null else r.copy(items = items)
             }
-            "Servers" -> kidsFiltered.filter {
+            "Servers" -> rows.filter {
                 it.origin in setOf(SourceOrigin.JELLYFIN, SourceOrigin.EMBY, SourceOrigin.PLEX, SourceOrigin.WEBDAV)
             }
-            else -> kidsFiltered
+            else -> rows
         }
 
         if (!hideUnreleasedContent) base else base.mapNotNull { r ->
@@ -313,9 +314,9 @@ fun HomeScreen(
 
     val firstFilteredRow = filteredRows.firstOrNull { !it.id.startsWith("collection_") }
     val firstRawRow = rows.firstOrNull { !it.id.startsWith("collection_") }
-    val featuredSlides = remember(firstFilteredRow, firstRawRow, isKidsProfile) {
+    val featuredSlides = remember(firstFilteredRow, firstRawRow) {
         val primary = firstFilteredRow?.items.orEmpty()
-        val fallback = if (isKidsProfile) emptyList() else firstRawRow?.items.orEmpty()
+        val fallback = firstRawRow?.items.orEmpty()
         (if (primary.isNotEmpty()) primary else fallback).take(8)
     }
 
@@ -672,15 +673,6 @@ fun HomeScreen(
                         }
                     }
 
-                    if (isKidsProfile && filteredRows.isEmpty() && !isLoading) {
-                        item(key = "kids_empty_state") {
-                            KidsHomeEmptyState(
-                                isCheckingRatings = isCheckingKidsRatings,
-                                isTmdbConfigured = isTmdbConfigured
-                            )
-                        }
-                    }
-
                     items(filteredRows, key = { it.id }, contentType = { "carousel" }) { row ->
                         val attachFirstRow = !hasContinueWatching && row.id == filteredRows.firstOrNull()?.id
                         val saved = screenMemory?.getHomeRowScroll(row.id) ?: (0 to 0)
@@ -842,15 +834,6 @@ fun HomeScreen(
                                 restoreItemIndex = cwRestore?.itemIndex ?: 0,
                                 restoreNonce = restoreNonce,
                                 onRestoreConsumed = { screenMemory?.clearHomeRestore() }
-                            )
-                        }
-                    }
-
-                    if (isKidsProfile && filteredRows.isEmpty() && !isLoading && rows.isNotEmpty()) {
-                        item(key = "kids_empty_state") {
-                            KidsHomeEmptyState(
-                                isCheckingRatings = isCheckingKidsRatings,
-                                isTmdbConfigured = isTmdbConfigured
                             )
                         }
                     }
@@ -1731,41 +1714,6 @@ private fun continueCardWidth(cardSize: CardSizePreset = CardSizePreset.STANDARD
             (base + sizeDelta * 1.4f).dp.coerceIn(144.dp, 280.dp)
         }
         QuernLayoutClass.COMPACT -> (screenWidthDp * 0.73f + sizeDelta).dp.coerceIn(210.dp, 340.dp)
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun KidsHomeEmptyState(
-    isCheckingRatings: Boolean,
-    isTmdbConfigured: Boolean
-) {
-    val palette = LocalQuernPalette.current
-    val message = when {
-        !isTmdbConfigured -> qString(R.string.home_kids_empty_tmdb_required)
-        isCheckingRatings -> qString(R.string.home_kids_checking_ratings)
-        else -> qString(R.string.home_kids_empty_no_titles)
-    }
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 32.dp, vertical = 48.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Surface(
-            color = palette.glassSurface,
-            shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
-        ) {
-            Text(
-                text = message,
-                color = Color.White.copy(alpha = 0.88f),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 18.dp)
-            )
-        }
     }
 }
 

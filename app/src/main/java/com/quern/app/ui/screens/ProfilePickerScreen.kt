@@ -150,6 +150,118 @@ private fun ProfilePickerBackdrop(
 }
 
 /**
+ * Pure launch/rail PIN gate policy for profile selection and single-profile cold starts.
+ */
+object ProfileLaunchGatePolicy {
+    /**
+     * Returns true when selecting [profile] in the picker must prompt for its PIN.
+     * - Launch gate ([isLaunchGate] == true): EVERY locked profile (including the active one)
+     *   must pass the PIN keypad.
+     * - Rail picker inside an already-unlocked session ([isLaunchGate] == false):
+     *   only the profile already unlocked ([unlockedProfileId]) skips the PIN.
+     */
+    fun requiresPinForSelection(
+        profile: UserProfile,
+        isLaunchGate: Boolean,
+        unlockedProfileId: String?
+    ): Boolean {
+        if (!profile.isLocked) return false
+        if (isLaunchGate) return true
+        return profile.id != unlockedProfileId
+    }
+
+    /**
+     * Returns true when a cold start with a single locked profile (picker not shown) must
+     * gate Home behind the PIN keypad before revealing content.
+     */
+    fun requiresSingleProfileLaunchPin(
+        profiles: List<UserProfile>,
+        activeProfile: UserProfile,
+        unlockedProfileId: String?
+    ): Boolean = profiles.size <= 1 && activeProfile.isLocked && unlockedProfileId != activeProfile.id
+
+    /**
+     * Returns true when BACK on the picker is allowed to dismiss straight to Home.
+     * Disallowed on the launch gate when the active profile is locked.
+     */
+    fun canDismissPickerWithBack(
+        isLaunchGate: Boolean,
+        activeProfile: UserProfile?,
+        unlockedProfileId: String?
+    ): Boolean {
+        if (!isLaunchGate) return true
+        if (activeProfile == null || !activeProfile.isLocked) return true
+        return unlockedProfileId == activeProfile.id
+    }
+}
+
+/**
+ * Full-screen PIN gate shown on cold start when there is a single locked profile (no picker).
+ * BACK never reveals Home; only a valid PIN (or Forgot PIN reset) unlocks the session.
+ */
+@Composable
+fun SingleProfileLaunchPinGate(
+    profile: UserProfile,
+    isAr: Boolean,
+    pinMigrationState: PinMigrationState = PinMigrationState.DONE,
+    onRetryPinMigration: () -> Unit = {},
+    onClearProfilePin: (String) -> Unit = {},
+    onUnlocked: (String) -> Unit
+) {
+    val palette = LocalQuernPalette.current
+    var forgotPin by remember(profile.id) { mutableStateOf(false) }
+
+    // Never reveal Home on BACK while locked at launch.
+    BackHandler(enabled = true) {
+        if (forgotPin) forgotPin = false
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        ProfileBackgroundLayer(
+            profile = profile,
+            palette = palette
+        )
+        when {
+            forgotPin -> ForgotProfilePinDialog(
+                target = profile,
+                isAr = isAr,
+                onDismiss = { forgotPin = false },
+                onConfirm = {
+                    onClearProfilePin(profile.id)
+                    forgotPin = false
+                    onUnlocked(profile.id)
+                }
+            )
+            pinMigrationState == PinMigrationState.MIGRATING || !PinHasher.isHashed(profile.pinCode) -> {
+                val migrating = pinMigrationState == PinMigrationState.MIGRATING
+                QuernAlertDialog(
+                    onDismissRequest = { /* stay locked */ },
+                    title = { Text(qString(R.string.profile_picker_pin_subtitle)) },
+                    text = { Text(qString(if (migrating) R.string.profile_pin_migration_pending else R.string.profile_pin_migration_retry)) },
+                    confirmButton = {
+                        if (!migrating) {
+                            QuernFocusTextButton(onClick = onRetryPinMigration) {
+                                Text(qString(R.string.profile_pin_retry_button))
+                            }
+                        }
+                    }
+                )
+            }
+            else -> PinKeypadDialog(
+                profileId = profile.id,
+                title = profile.name,
+                subtitle = qString(R.string.profile_picker_pin_subtitle),
+                expectedPinHash = profile.pinCode,
+                isAr = isAr,
+                onForgotPin = { forgotPin = true },
+                onDismiss = { /* BACK must not reveal Home on a locked single-profile launch */ },
+                onPinAccepted = { onUnlocked(profile.id) }
+            )
+        }
+    }
+}
+
+/**
  * Full-screen "Who's watching?" picker shown at launch and from the rail's profile button.
  * Locked profiles go through the existing PIN keypad (with its attempt lockout) before switching.
  */
@@ -158,6 +270,8 @@ fun ProfilePickerScreen(
     profiles: List<UserProfile>,
     activeProfileId: String,
     isAr: Boolean,
+    isLaunchGate: Boolean = true,
+    unlockedProfileId: String? = null,
     onProfileChosen: (String) -> Unit,
     onDismiss: () -> Unit,
     onCreateProfile: (UserProfile) -> Unit,
@@ -178,8 +292,13 @@ fun ProfilePickerScreen(
     val scope = rememberCoroutineScope()
     var dialogOpener by remember { mutableStateOf<FocusRequester?>(null) }
 
-    // BACK keeps the current profile and closes the picker.
-    BackHandler(enabled = pinTarget == null && !showCreate) { onDismiss() }
+    val activeProfile = profiles.firstOrNull { it.id == activeProfileId }
+    // BACK closes the picker only when allowed (never reveals Home when active profile is locked on launch gate).
+    BackHandler(enabled = pinTarget == null && !showCreate) {
+        if (ProfileLaunchGatePolicy.canDismissPickerWithBack(isLaunchGate, activeProfile, unlockedProfileId)) {
+            onDismiss()
+        }
+    }
 
     LaunchedEffect(windowFocused, pinTargetId, showCreate) {
         if (windowFocused && pinTargetId == null && !showCreate) {
@@ -262,10 +381,17 @@ fun ProfilePickerScreen(
                                     if (isF) focusedProfileIdFlow.value = profile.id
                                 },
                                 onClick = {
-                                    if (profile.isLocked && profile.id != activeProfileId) {
-                                        dialogOpener = profileFocus
+                                    if (ProfileLaunchGatePolicy.requiresPinForSelection(
+                                            profile = profile,
+                                            isLaunchGate = isLaunchGate,
+                                            unlockedProfileId = unlockedProfileId
+                                        )
+                                    ) {
+                                        dialogOpener = if (profile.id == activeProfileId) activeFocus else profileFocus
                                         pinTargetId = profile.id
-                                    } else onProfileChosen(profile.id)
+                                    } else {
+                                        onProfileChosen(profile.id)
+                                    }
                                 }
                             ),
                         contentAlignment = Alignment.Center
@@ -320,22 +446,6 @@ fun ProfilePickerScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            if (profile.isKids) {
-                                Spacer(Modifier.height(4.dp))
-                                Surface(
-                                    color = palette.accent.copy(alpha = 0.24f),
-                                    shape = RoundedCornerShape(999.dp),
-                                    border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.65f))
-                                ) {
-                                    Text(
-                                        text = qString(R.string.profile_kids_badge),
-                                        color = Color.White,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -353,9 +463,13 @@ fun ProfilePickerScreen(
     if (showCreate) {
         CreateProfileDialog(
             onDismiss = { showCreate = false },
-            onCreate = { name, colorHex, pin, avatarKey, avatarUrl, isKids ->
+            onCreate = { name, colorHex, pin, avatarKey, avatarUrl ->
                 showCreate = false
-                scope.launch { onCreateProfile(buildNewProfile(name, colorHex, pin, avatarKey, avatarUrl, isKids)) }
+                scope.launch {
+                    onCreateProfile(
+                        buildNewProfile(name, colorHex, pin, avatarKey, avatarUrl)
+                    )
+                }
             }
         )
     }

@@ -301,9 +301,6 @@
     <string name="debrid_queue_caching_hint">Caching on Debrid — refresh to check progress</string>
     <string name="badge_ready">⚡ Ready</string>
     <string name="home_released_today_title">Released Today</string>
-    <string name="home_kids_checking_ratings">Checking age ratings...</string>
-    <string name="home_kids_empty_no_titles">No titles with a kids rating yet.</string>
-    <string name="home_kids_empty_tmdb_required">Age ratings require a TMDB API key. Add one in Settings → Integrations.</string>
     <string name="home_release_alerts_label">Released Today Notifications</string>
     <string name="home_release_alerts_help">Checks for titles released today when Home loads and sends at most one notification per day. Does not run in the background.</string>
     <string name="home_release_alerts_permission_denied">Notification permission is off. Browsing and playback continue normally; you can allow notifications later in system settings.</string>
@@ -332,9 +329,6 @@
     <string name="player_season_complete_desc">You finished the last available episode.</string>
     <string name="player_season_complete_back">Back to Details</string>
     <string name="player_season_complete_replay">Replay Episode</string>
-    <string name="profile_kids_mode_label">Kids profile</string>
-    <string name="profile_create_kids_help">Shows only titles rated for kids (up to PG / 12).</string>
-    <string name="profile_kids_badge">Kids</string>
     <string name="search_voice_cd">Voice search</string>
     <string name="search_voice_prompt">Say a movie or show name…</string>
     <string name="search_voice_unavailable">Voice search is not available on this device.</string>

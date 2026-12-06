@@ -414,7 +414,7 @@ fun TvDarkerProfilePickerThreePreview() {
             profiles = listOf(
                 UserProfile("p1", "Owner", 0xFF345372, avatarKey = "bolt"),
                 UserProfile("p2", "Family", 0xFFEC4899, avatarKey = "flower"),
-                UserProfile("p3", "Kids", 0xFFF59E0B, avatarKey = "smile")
+                UserProfile("p3", "Family", 0xFFF59E0B, avatarKey = "smile")
             ),
             activeProfileId = "p1",
             isAr = false,

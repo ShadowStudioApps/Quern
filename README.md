@@ -57,7 +57,7 @@ A native media client for **Android TV / Google TV** and **Android phones**, bui
 - Optional external player: VLC, MX Player, Just Player, mpv and other installed players.
 
 ### Profiles, sync and backup
-- Multiple profiles with an optional PIN lock, Kids profiles (chosen when the profile is created; only kid-rated titles on Home, Search, Continue Watching and actor credits), and Spoiler Shield (hides unwatched episode titles, thumbnails and Previously On recaps). PINs are stored hashed, with lockout after repeated wrong attempts.
+- Multiple profiles with an optional PIN lock (asked on every app launch, not only when switching), and Spoiler Shield (hides unwatched episode titles, thumbnails and Previously On recaps). PINs are stored hashed, with lockout after repeated wrong attempts.
 - Choose from 45 original crystal avatars or a custom avatar URL, and a background for each profile.
 - A Quern account syncs addons, plugin repositories, collections, supported service settings, profiles, favorites and watch progress. TV and phone settings sync separately.
 - Move a subset of your settings and enabled addon URLs with a portable sync code (`QUERN1:…`).
