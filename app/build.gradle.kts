@@ -17,6 +17,16 @@ val keystoreProps = Properties().apply {
 val hasReleaseKeystore = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
     .all { !keystoreProps.getProperty(it).isNullOrBlank() }
 
+// Optional built-in TMDB key: read from <repo root>/secrets.properties (git-ignored, kept by the owner).
+// When missing (CI, contributors), BuildConfig.TMDB_DEFAULT_API_KEY is empty and the build still passes.
+val secretsPropsFile = rootProject.file("secrets.properties")
+val secretsProps = Properties().apply {
+    if (secretsPropsFile.isFile) secretsPropsFile.inputStream().use { load(it) }
+}
+val tmdbDefaultApiKey = secretsProps.getProperty("tmdbApiKey")?.trim().orEmpty()
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+
 android {
     namespace = "com.quern.app"
     compileSdk = 35
@@ -39,6 +49,7 @@ android {
         versionCode = 23
         versionName = "1.13.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "TMDB_DEFAULT_API_KEY", "\"$tmdbDefaultApiKey\"")
 
         vectorDrawables {
             useSupportLibrary = true

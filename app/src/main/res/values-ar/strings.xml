@@ -194,7 +194,10 @@
     <string name="servers_tmdb_title">بيانات TMDB</string>
     <string name="servers_tmdb_desc">بوسترات عربية وإنجليزية، طاقم العمل وربط IMDb</string>
     <string name="servers_tmdb_connected">متصل</string>
+    <string name="servers_tmdb_builtin">مدمج</string>
+    <string name="servers_tmdb_own_key">مفتاحك الخاص</string>
     <string name="servers_tmdb_key_label">مفتاح TMDB API أو Read Access Token</string>
+    <string name="servers_tmdb_key_optional_help">اختياري — اتركه فارغاً لاستخدام مفتاح TMDB المدمج.</string>
     <string name="servers_tmdb_save">حفظ TMDB</string>
     <string name="servers_tmdb_configure">إعداد TMDB (%1$s)</string>
     <string name="servers_tmdb_connect">ربط TMDB</string>
@@ -612,6 +615,7 @@
     <string name="toast_addon_installed">تم تثبيت الإضافة: %1$s</string>
     <string name="toast_addon_install_failed">تعذّر تثبيت الإضافة</string>
     <string name="toast_tmdb_disconnected">تم قطع اتصال TMDB</string>
+    <string name="toast_tmdb_using_builtin">تم الرجوع إلى مفتاح TMDB المدمج</string>
     <string name="toast_tmdb_auth_failed">تعذّر تسجيل الدخول إلى TMDB</string>
     <string name="toast_trakt_device_code">افتح %1$s وأدخل الرمز: %2$s</string>
     <string name="toast_trakt_auth_failed">تعذّر ربط الجهاز بـ Trakt</string>

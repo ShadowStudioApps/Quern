@@ -107,6 +107,8 @@ Needs JDK 17 and the Android SDK (compileSdk 35).
 
 The APK is written to `app/build/outputs/apk/release/app-release.apk`. Without your own `keystore.properties` it's signed with your local debug key.
 
+To bundle a default TMDB API key in your build, copy `secrets.properties.example` to `secrets.properties` (git-ignored) and set `tmdbApiKey=`.
+
 GitHub Actions builds every push to `main` as a short-lived, debug-signed **test build**. Use the Releases page for real installs.
 
 ## Quern account sync (optional)

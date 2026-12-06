@@ -905,9 +905,14 @@ fun DetailScreen(
                             }
                         }
 
-                        // CAST SECTION (Circular Monogram Avatars — Exact Match to Image #3!)
+                        // CAST SECTION (Circular Avatars with TMDB photo + initials fallback)
                         if (detail.cast.isNotEmpty()) {
                             item(key = "cast_section") {
+                                val castContext = LocalContext.current
+                                val castDensity = LocalDensity.current
+                                val castAvatarSizePx = remember(castDensity) {
+                                    with(castDensity) { 68.dp.roundToPx().coerceAtLeast(68) }
+                                }
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text(
                                         text = qString(R.string.detail_cast),
@@ -923,6 +928,16 @@ fun DetailScreen(
                                                 .take(2)
                                                 .joinToString("") { it.take(1).uppercase() }
                                                 .ifBlank { "?" }
+                                            val photoUrl = detail.castPhotoUrls[actor]
+                                            val castPhotoReq = remember(photoUrl, castAvatarSizePx) {
+                                                photoUrl?.let { url ->
+                                                    ImageRequest.Builder(castContext)
+                                                        .data(url)
+                                                        .size(castAvatarSizePx, castAvatarSizePx)
+                                                        .crossfade(false)
+                                                        .build()
+                                                }
+                                            }
                                             var castFocused by remember { mutableStateOf(false) }
                                             Column(
                                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -952,6 +967,14 @@ fun DetailScreen(
                                                         fontSize = 16.sp,
                                                         fontWeight = FontWeight.Bold
                                                     )
+                                                    if (castPhotoReq != null) {
+                                                        AsyncImage(
+                                                            model = castPhotoReq,
+                                                            contentDescription = actor,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
+                                                    }
                                                 }
                                                 Spacer(Modifier.height(7.dp))
                                                 Text(

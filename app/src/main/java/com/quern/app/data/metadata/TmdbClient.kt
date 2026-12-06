@@ -1,5 +1,6 @@
 package com.quern.app.data.metadata
 
+import com.quern.app.BuildConfig
 import com.quern.app.data.PosterArtworkResolver
 import com.quern.app.data.arrOrNull
 import com.quern.app.data.asJsonObjectOrNull
@@ -58,14 +59,39 @@ class TmdbClient(
     private val httpClient: OkHttpClient,
     private val json: Json,
     private val vault: SecureVault?,
-    private val configOverride: (() -> TmdbConfig)? = null
+    private val configOverride: (() -> TmdbConfig)? = null,
+    private val defaultApiKeyProvider: () -> String = { BuildConfig.TMDB_DEFAULT_API_KEY }
 ) {
-    private val logoCache = ConcurrentHashMap<String, String>()
-
-    fun getConfig(): TmdbConfig = configOverride?.invoke() ?: TmdbConfig(
-        apiKey = vault?.getString(KEY_API).orEmpty(),
-        language = vault?.getString(KEY_LANG, "en-US") ?: "en-US"
+    internal data class TmdbCastCredits(
+        val names: List<String>,
+        val personIds: Map<String, Int>,
+        val photoUrls: Map<String, String>
     )
+    private val logoCache = ConcurrentHashMap<String, String>()
+    private val imdbToTmdbCache = ConcurrentHashMap<String, Int>()
+    private val castCreditsCache = ConcurrentHashMap<String, TmdbCastCredits>()
+    private val homeRowCache = ConcurrentHashMap<String, Pair<Long, CatalogRow>>()
+
+    /**
+     * Returns only the user's personal TMDB config stored in [SecureVault] — never the built-in key.
+     * Used by sync and backup paths so the build-time key can never leave the device.
+     */
+    fun getUserConfig(): TmdbConfig = TmdbConfig(
+        apiKey = vault?.getString(KEY_API)?.trim().orEmpty(),
+        language = vault?.getString(KEY_LANG, "en-US") ?: "en-US",
+        isUsingBuiltInKey = false
+    )
+
+    fun getConfig(): TmdbConfig {
+        configOverride?.invoke()?.let { return it }
+        val userKey = vault?.getString(KEY_API)?.trim().orEmpty()
+        val lang = vault?.getString(KEY_LANG, "en-US") ?: "en-US"
+        if (userKey.isNotBlank()) {
+            return TmdbConfig(apiKey = userKey, language = lang, isUsingBuiltInKey = false)
+        }
+        val builtIn = defaultApiKeyProvider().trim()
+        return TmdbConfig(apiKey = builtIn, language = lang, isUsingBuiltInKey = builtIn.isNotBlank())
+    }
 
     /**
      * Fetches the transparent title logo PNG from TMDB `/images` when a user TMDB API key is
@@ -81,15 +107,7 @@ class TmdbClient(
         val pathType = if (type == MediaType.SERIES) "tv" else "movie"
         val resolvedTmdbId = tmdbId ?: run {
             val id = imdbId?.takeIf { it.startsWith("tt") } ?: return@run null
-            runSuspendCatching {
-                val req = buildRequest("/find/$id?external_source=imdb_id", cfg.apiKey, cfg.language)
-                httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use null
-                    val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).asJsonObjectOrNull() ?: return@use null
-                    val key = if (type == MediaType.SERIES) "tv_results" else "movie_results"
-                    obj.arrOrNull(key)?.firstOrNull()?.asJsonObjectOrNull()?.intOrNull("id")
-                }
-            }.getOrNull()
+            resolveTmdbIdFromImdb(id, type, cfg)
         } ?: run {
             logoCache[cacheKey] = ""
             return@withContext null
@@ -122,8 +140,13 @@ class TmdbClient(
     }
 
     fun saveConfig(config: TmdbConfig) {
+        val prevLang = vault?.getString(KEY_LANG, "en-US") ?: "en-US"
+        val nextLang = config.language.ifBlank { "en-US" }
         vault?.putString(KEY_API, config.apiKey.trim())
-        vault?.putString(KEY_LANG, config.language.ifBlank { "en-US" })
+        vault?.putString(KEY_LANG, nextLang)
+        if (prevLang != nextLang) {
+            homeRowCache.clear()
+        }
     }
 
     suspend fun testConnection(apiKey: String): Result<String> = withContext(Dispatchers.IO) {
@@ -138,22 +161,30 @@ class TmdbClient(
         }
     }
 
+    // Home rows only with the user's own key; the built-in key is for images and Details only.
     fun plannedHomeRowSpecs(): List<TmdbHomeRowSpec> =
-        if (getConfig().isConfigured) TMDB_HOME_ROW_SPECS else emptyList()
+        getConfig().let { if (it.isConfigured && !it.isUsingBuiltInKey) TMDB_HOME_ROW_SPECS else emptyList() }
 
     suspend fun fetchHomeCatalogRow(
         spec: TmdbHomeRowSpec
     ): CatalogRow? = withContext(Dispatchers.IO) {
         val cfg = getConfig()
-        if (!cfg.isConfigured) return@withContext null
+        if (!cfg.isConfigured || cfg.isUsingBuiltInKey) return@withContext null
+        val cacheKey = "${cfg.language}_${spec.key}"
+        val now = System.currentTimeMillis()
+        homeRowCache[cacheKey]?.let { (cachedAt, row) ->
+            if (now - cachedAt < HOME_ROW_CACHE_TTL_MS) return@withContext row
+        }
         fetchList(spec.path, spec.mediaType, cfg).takeIf { it.isNotEmpty() }?.let { items ->
-            CatalogRow(spec.key, spec.fullRowTitle, SourceOrigin.TMDB, items)
+            val row = CatalogRow(spec.key, spec.fullRowTitle, SourceOrigin.TMDB, items)
+            homeRowCache[cacheKey] = now to row
+            row
         }
     }
 
     suspend fun getHomeCatalogRows(): List<CatalogRow> = withContext(Dispatchers.IO) {
         val cfg = getConfig()
-        if (!cfg.isConfigured) return@withContext emptyList()
+        if (!cfg.isConfigured || cfg.isUsingBuiltInKey) return@withContext emptyList()
         TMDB_HOME_ROW_SPECS.mapNotNull { spec ->
             fetchList(spec.path, spec.mediaType, cfg).takeIf { it.isNotEmpty() }?.let { items ->
                 CatalogRow(spec.key, spec.fullRowTitle, SourceOrigin.TMDB, items)
@@ -244,8 +275,11 @@ class TmdbClient(
             val baseItem = parseTmdbItem(obj, type)?.copy(imdbId = imdbId) ?: return@withContext null
 
             val runtime = obj.intOrNull("runtime")?.let { "${it} min" }
-            val cast = obj.objOrNull("credits")?.arrOrNull("cast").orEmpty()
-                .take(10).mapNotNull { it.asJsonObjectOrNull() }
+            val parsedCast = parseCastCredits(obj.objOrNull("credits")?.arrOrNull("cast"), limit = 12)
+            cacheCastCredits("${type.stremioValue}_$tmdbId", parsedCast)
+            if (!imdbId.isNullOrBlank()) {
+                cacheCastCredits("${type.stremioValue}_$imdbId", parsedCast)
+            }
 
             val episodes = if (type == MediaType.SERIES) {
                 val seasonsCount = obj.intOrNull("number_of_seasons") ?: 0
@@ -261,15 +295,88 @@ class TmdbClient(
             MediaDetail(
                 item = baseItem,
                 runtime = runtime,
-                cast = cast.mapNotNull { it.strOrNull("name") },
-                castPersonIds = cast.mapNotNull {
-                    val name = it.strOrNull("name") ?: return@mapNotNull null
-                    val id = it.intOrNull("id") ?: return@mapNotNull null
-                    name to id
-                }.toMap(),
+                cast = parsedCast.names,
+                castPersonIds = parsedCast.personIds,
+                castPhotoUrls = parsedCast.photoUrls,
                 episodes = episodes
             )
         }.getOrNull()
+    }
+
+    /**
+     * Fetches TMDB credits for a non-TMDB item (e.g. Stremio addon or personal media server)
+     * so cast photos and person IDs can be enriched off the main thread. Cached per title.
+     */
+    internal suspend fun fetchCastCredits(item: MediaItem): TmdbCastCredits? = withContext(Dispatchers.IO) {
+        val cfg = getConfig()
+        if (!cfg.isConfigured) return@withContext null
+
+        val directTmdbId = extractTmdbId(item)
+        val imdbId = item.imdbId?.takeIf { it.startsWith("tt") }
+            ?: item.id.takeIf { it.startsWith("tt") }
+        val primaryKey = "${item.type.stremioValue}_${directTmdbId ?: imdbId.orEmpty()}"
+        if (primaryKey.endsWith("_")) return@withContext null
+
+        castCreditsCache[primaryKey]?.let { cached ->
+            return@withContext cached.takeIf { it.names.isNotEmpty() }
+        }
+
+        val resolvedTmdbId = directTmdbId
+            ?: imdbId?.let { resolveTmdbIdFromImdb(it, item.type, cfg) }
+            ?: run {
+                cacheCastCredits(primaryKey, EMPTY_CAST_CREDITS)
+                return@withContext null
+            }
+
+        val tmdbKey = "${item.type.stremioValue}_$resolvedTmdbId"
+        castCreditsCache[tmdbKey]?.let { cached ->
+            cacheCastCredits(primaryKey, cached)
+            return@withContext cached.takeIf { it.names.isNotEmpty() }
+        }
+
+        val pathType = if (item.type == MediaType.SERIES) "tv" else "movie"
+        val fetched = runSuspendCatching {
+            val req = buildRequest("/$pathType/$resolvedTmdbId/credits", cfg.apiKey, cfg.language)
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).asJsonObjectOrNull()
+                    ?: return@use null
+                parseCastCredits(obj.arrOrNull("cast"), limit = 30)
+            }
+        }.getOrNull() ?: EMPTY_CAST_CREDITS
+
+        cacheCastCredits(tmdbKey, fetched)
+        cacheCastCredits(primaryKey, fetched)
+        fetched.takeIf { it.names.isNotEmpty() }
+    }
+
+    private suspend fun resolveTmdbIdFromImdb(
+        imdbId: String,
+        type: MediaType,
+        cfg: TmdbConfig
+    ): Int? {
+        val cacheKey = "${type.stremioValue}_$imdbId"
+        imdbToTmdbCache[cacheKey]?.let { cached ->
+            return cached.takeIf { it > 0 }
+        }
+        val found = runSuspendCatching {
+            val req = buildRequest("/find/$imdbId?external_source=imdb_id", cfg.apiKey, cfg.language)
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).asJsonObjectOrNull()
+                    ?: return@use null
+                val key = if (type == MediaType.SERIES) "tv_results" else "movie_results"
+                obj.arrOrNull(key)?.firstOrNull()?.asJsonObjectOrNull()?.intOrNull("id")
+            }
+        }.getOrNull()
+        if (imdbToTmdbCache.size > 200) imdbToTmdbCache.clear()
+        imdbToTmdbCache[cacheKey] = found ?: -1
+        return found
+    }
+
+    private fun cacheCastCredits(key: String, credits: TmdbCastCredits) {
+        if (castCreditsCache.size > 200) castCreditsCache.clear()
+        castCreditsCache[key] = credits
     }
 
     private fun fetchSeasonEpisodes(
@@ -471,10 +578,91 @@ class TmdbClient(
     companion object {
         private const val BASE_URL = "https://api.themoviedb.org/3"
         private const val IMG_POSTER = "https://image.tmdb.org/t/p/w500"
+        internal const val IMG_PROFILE = "https://image.tmdb.org/t/p/w185"
         private const val IMG_LOGO = "https://image.tmdb.org/t/p/w500"
         private const val IMG_BACKDROP = "https://image.tmdb.org/t/p/w1280"
         private const val KEY_API = "tmdb_api_key"
         private const val KEY_LANG = "tmdb_lang"
+        private const val HOME_ROW_CACHE_TTL_MS = 15L * 60L * 1000L
+
+        private val EMPTY_CAST_CREDITS = TmdbCastCredits(emptyList(), emptyMap(), emptyMap())
+
+        internal fun extractTmdbId(item: MediaItem): Int? {
+            item.tmdbId?.let { return it }
+            if (item.id.startsWith("tmdb:", ignoreCase = true)) {
+                return item.id.substringAfterLast(':').toIntOrNull()
+            }
+            return null
+        }
+
+        internal fun parseCastCredits(castArray: JsonArray?, limit: Int = 12): TmdbCastCredits {
+            if (castArray == null || castArray.isEmpty()) return EMPTY_CAST_CREDITS
+            val entries = castArray.take(limit).mapNotNull { it.asJsonObjectOrNull() }
+            val names = ArrayList<String>(entries.size)
+            val personIds = LinkedHashMap<String, Int>(entries.size)
+            val photoUrls = LinkedHashMap<String, String>(entries.size)
+            for (entry in entries) {
+                val name = entry.strOrNull("name")?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+                names.add(name)
+                entry.intOrNull("id")?.let { id -> personIds.putIfAbsent(name, id) }
+                val profilePath = entry.strOrNull("profile_path")?.trim()?.takeIf { it.isNotEmpty() }
+                if (profilePath != null) {
+                    val url = if (profilePath.startsWith("http://") || profilePath.startsWith("https://")) {
+                        profilePath
+                    } else {
+                        val normalizedPath = if (profilePath.startsWith("/")) profilePath else "/$profilePath"
+                        "$IMG_PROFILE$normalizedPath"
+                    }
+                    photoUrls.putIfAbsent(name, url)
+                }
+            }
+            return TmdbCastCredits(names = names, personIds = personIds, photoUrls = photoUrls)
+        }
+
+        internal fun mergeCastCredits(detail: MediaDetail, credits: TmdbCastCredits): MediaDetail {
+            if (credits.names.isEmpty()) return detail
+            if (detail.cast.isEmpty()) {
+                val topNames = credits.names.take(12)
+                val nameSet = topNames.toSet()
+                return detail.copy(
+                    cast = topNames,
+                    castPersonIds = credits.personIds.filterKeys { it in nameSet },
+                    castPhotoUrls = credits.photoUrls.filterKeys { it in nameSet }
+                )
+            }
+            val photoByNorm = LinkedHashMap<String, String>(credits.photoUrls.size)
+            for ((name, url) in credits.photoUrls) {
+                photoByNorm.putIfAbsent(name.trim().lowercase(Locale.ROOT), url)
+            }
+            val idByNorm = LinkedHashMap<String, Int>(credits.personIds.size)
+            for ((name, id) in credits.personIds) {
+                idByNorm.putIfAbsent(name.trim().lowercase(Locale.ROOT), id)
+            }
+            val mergedPhotos = LinkedHashMap(detail.castPhotoUrls)
+            val mergedIds = LinkedHashMap(detail.castPersonIds)
+            var changed = false
+            for (actor in detail.cast) {
+                val norm = actor.trim().lowercase(Locale.ROOT)
+                if (norm.isEmpty()) continue
+                if (actor !in mergedPhotos) {
+                    photoByNorm[norm]?.let { url ->
+                        mergedPhotos[actor] = url
+                        changed = true
+                    }
+                }
+                if (actor !in mergedIds) {
+                    idByNorm[norm]?.let { id ->
+                        mergedIds[actor] = id
+                        changed = true
+                    }
+                }
+            }
+            return if (changed) {
+                detail.copy(castPersonIds = mergedIds, castPhotoUrls = mergedPhotos)
+            } else {
+                detail
+            }
+        }
 
         private val TMDB_GENRE_NAMES = mapOf(
             12 to "Adventure",

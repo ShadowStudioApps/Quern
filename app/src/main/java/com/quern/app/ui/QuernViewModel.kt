@@ -211,6 +211,8 @@ class QuernViewModel(
             DebridServiceType.entries.forEach { type ->
                 repository.debridManager.getApiKey(type)?.takeIf { it.length >= 4 }?.let(::add)
             }
+            repository.tmdbClient.getConfig().apiKey.takeIf { it.length >= 4 }?.let(::add)
+            BuildConfig.TMDB_DEFAULT_API_KEY.takeIf { it.length >= 4 }?.let(::add)
             acc.email?.takeIf { it.length >= 4 }?.let(::add)
         }
         val isTvHw = appContext?.let { isTvHardware(it) } ?: false
@@ -730,6 +732,7 @@ class QuernViewModel(
 
     private var homeJob: Job? = null
     private var detailJob: Job? = null
+    private var castEnrichJob: Job? = null
     private var streamsJob: Job? = null
     private var pluginStreamsJob: Job? = null
     private var bestSourceJob: Job? = null
@@ -1195,6 +1198,7 @@ class QuernViewModel(
 
     fun openDetail(item: MediaItem) {
         detailJob?.cancel()
+        castEnrichJob?.cancel()
         streamsJob?.cancel()
         pluginStreamsJob?.cancel()
         pluginStreamsJob = null
@@ -1269,6 +1273,20 @@ class QuernViewModel(
                 savedPositionMs = saved?.positionMs ?: 0L,
                 savedDurationMs = saved?.durationMs ?: 0L
             )
+
+            if (detail.castPhotoUrls.isEmpty() && detail.castPersonIds.isEmpty()) {
+                castEnrichJob = viewModelScope.launch {
+                    val enriched = runSuspendCatching {
+                        repository.enrichCastCredits(detail)
+                    }.getOrNull()
+                    if (enriched != null &&
+                        enriched != detail &&
+                        _detailState.value.detail?.item?.id == detail.item.id
+                    ) {
+                        _detailState.value = _detailState.value.copy(detail = enriched)
+                    }
+                }
+            }
 
             val needStreamReload = !canPreloadMovieStreams ||
                 selectedEpisode != null ||
@@ -2376,8 +2394,12 @@ class QuernViewModel(
         viewModelScope.launch {
             if (apiKey.isBlank()) {
                 repository.tmdbClient.saveConfig(TmdbConfig("", language))
-                _tmdbConfig.value = repository.tmdbClient.getConfig()
-                _toastMessage.value = localizedMessage(R.string.toast_tmdb_disconnected)
+                val updated = repository.tmdbClient.getConfig()
+                _tmdbConfig.value = updated
+                _toastMessage.value = localizedMessage(
+                    if (updated.isUsingBuiltInKey) R.string.toast_tmdb_using_builtin
+                    else R.string.toast_tmdb_disconnected
+                )
                 refreshHome()
                 return@launch
             }

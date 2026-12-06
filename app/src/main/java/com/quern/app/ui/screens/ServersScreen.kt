@@ -668,7 +668,10 @@ private fun TmdbConfigCard(
     config: TmdbConfig,
     onSave: (String, String) -> Unit
 ) {
-    var apiKey by remember(config.apiKey) { mutableStateOf(config.apiKey) }
+    // Never pre-fill or display the built-in key — only show a user-entered personal key.
+    var apiKey by remember(config.apiKey, config.isUsingBuiltInKey) {
+        mutableStateOf(if (config.isUsingBuiltInKey) "" else config.apiKey)
+    }
     var language by remember(config.language) { mutableStateOf(config.language) }
     var editing by remember { mutableStateOf(false) }
 
@@ -699,7 +702,10 @@ private fun TmdbConfigCard(
                         Text(qString(R.string.servers_tmdb_desc), color = LumaTextSecondary, fontSize = 12.sp)
                     }
                 }
-                if (config.isConfigured) LumaBadgeChip(qString(R.string.servers_tmdb_connected), LumaGreen)
+                when {
+                    config.hasUserKey -> LumaBadgeChip(qString(R.string.servers_tmdb_own_key), LumaGreen)
+                    config.isUsingBuiltInKey -> LumaBadgeChip(qString(R.string.servers_tmdb_builtin), LumaCyan)
+                }
             }
 
             if (editing) {
@@ -721,6 +727,13 @@ private fun TmdbConfigCard(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().tvTextFieldFocusEscape()
                 )
+                if (config.isUsingBuiltInKey || config.hasUserKey) {
+                    Text(
+                        text = qString(R.string.servers_tmdb_key_optional_help),
+                        color = LumaTextSecondary,
+                        fontSize = 11.5.sp
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("en-US" to "English", "ar-SA" to "العربية").forEach { (code, label) ->
                         FilterChip(selected = language == code, onClick = { language = code }, label = { Text(label) })

@@ -75,9 +75,11 @@ data class MediaServerConfig(
 
 data class TmdbConfig(
     val apiKey: String = "",
-    val language: String = "en-US"
+    val language: String = "en-US",
+    val isUsingBuiltInKey: Boolean = false
 ) {
     val isConfigured: Boolean get() = apiKey.isNotBlank()
+    val hasUserKey: Boolean get() = apiKey.isNotBlank() && !isUsingBuiltInKey
 }
 
 data class TraktDeviceCode(

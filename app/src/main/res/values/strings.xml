@@ -194,7 +194,10 @@
     <string name="servers_tmdb_title">TMDB Metadata</string>
     <string name="servers_tmdb_desc">Arabic &amp; English posters, cast &amp; IMDb bridging</string>
     <string name="servers_tmdb_connected">Connected</string>
+    <string name="servers_tmdb_builtin">Built in</string>
+    <string name="servers_tmdb_own_key">Using your own key</string>
     <string name="servers_tmdb_key_label">TMDB API Key or Read Access Token</string>
+    <string name="servers_tmdb_key_optional_help">Optional — leave blank to use the built-in TMDB key.</string>
     <string name="servers_tmdb_save">Save TMDB</string>
     <string name="servers_tmdb_configure">Configure TMDB (%1$s)</string>
     <string name="servers_tmdb_connect">Connect TMDB</string>
@@ -612,6 +615,7 @@
     <string name="toast_addon_installed">Installed addon: %1$s</string>
     <string name="toast_addon_install_failed">Failed to install addon</string>
     <string name="toast_tmdb_disconnected">TMDB disconnected</string>
+    <string name="toast_tmdb_using_builtin">Using built-in TMDB key</string>
     <string name="toast_tmdb_auth_failed">TMDB authentication failed</string>
     <string name="toast_trakt_device_code">Go to %1$s and enter code: %2$s</string>
     <string name="toast_trakt_auth_failed">Trakt device auth failed</string>

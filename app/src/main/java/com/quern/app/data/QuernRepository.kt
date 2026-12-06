@@ -509,6 +509,11 @@ class QuernRepository(
         return MediaDetail(item = item)
     }
 
+    suspend fun enrichCastCredits(detail: MediaDetail): MediaDetail {
+        val credits = tmdbClient.fetchCastCredits(detail.item) ?: return detail
+        return TmdbClient.mergeCastCredits(detail, credits)
+    }
+
     suspend fun loadStreamsAndSubtitles(
         detail: MediaDetail,
         episodeId: String? = null

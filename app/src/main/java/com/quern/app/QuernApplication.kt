@@ -97,6 +97,8 @@ class QuernApplication : Application(), ImageLoaderFactory {
                 DebridServiceType.entries.forEach { type ->
                     container.debridManager.getApiKey(type)?.takeIf { it.length >= 4 }?.let(::add)
                 }
+                container.tmdbClient.getConfig().apiKey.takeIf { it.length >= 4 }?.let(::add)
+                BuildConfig.TMDB_DEFAULT_API_KEY.takeIf { it.length >= 4 }?.let(::add)
                 container.quernAccount.state.value.email?.takeIf { it.length >= 4 }?.let(::add)
             }
         }.getOrDefault(emptyList())

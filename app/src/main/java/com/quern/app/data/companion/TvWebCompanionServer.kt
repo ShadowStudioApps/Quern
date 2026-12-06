@@ -1782,13 +1782,17 @@ class TvWebCompanionServer(
               <div class="card">
                 <div class="card-head">
                   <h3>TMDB Metadata</h3>
-                  ${if (tmdb.isConfigured) "<span class='badge badge-green'>Configured (${escapeHtml(tmdb.language)})</span>" else "<span class='badge'>Optional</span>"}
+                  ${when {
+                    tmdb.hasUserKey -> "<span class='badge badge-green'>Using your own key (${escapeHtml(tmdb.language)})</span>"
+                    tmdb.isUsingBuiltInKey -> "<span class='badge badge-green'>Built in (${escapeHtml(tmdb.language)})</span>"
+                    else -> "<span class='badge'>Optional</span>"
+                  }}
                 </div>
                 <form method="POST" action="/tmdb">
                   $pairField
                   <input type="hidden" name="tab" value="debrid"/>
                   <div class="grid-2">
-                    <input name="apikey" type="password" placeholder="Paste TMDB API Key or Read Access Token..." required/>
+                    <input name="apikey" type="password" placeholder="Optional personal TMDB API Key (leave blank for built-in)..."/>
                     <select name="lang">
                       <option value="en-US" ${if (tmdb.language == "en-US") "selected" else ""}>English (en-US)</option>
                       <option value="ar-SA" ${if (tmdb.language == "ar-SA") "selected" else ""}>Arabic (ar-SA)</option>

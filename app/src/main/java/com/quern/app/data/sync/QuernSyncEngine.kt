@@ -1189,7 +1189,6 @@ class QuernSyncEngine(
 
     private suspend fun buildSecrets(): JsonObject {
         val servers = serverManager.getAllServers().sortedBy { it.id }
-        val tmdb = tmdbClient.getConfig()
         val trakt = traktClient.getState()
         return buildJsonObject {
             put("formatVersion", 1)
@@ -1214,10 +1213,7 @@ class QuernSyncEngine(
                     })
                 }
             })
-            put("tmdb", buildJsonObject {
-                put("apiKey", tmdb.apiKey)
-                put("language", tmdb.language)
-            })
+            put("tmdb", buildTmdbSecretsJson(tmdbClient))
             put("trakt", buildJsonObject {
                 put("clientId", trakt.clientId)
                 put("clientSecret", trakt.clientSecret)
@@ -1348,6 +1344,14 @@ class QuernSyncEngine(
     private fun isTv(): Boolean = isTvHardware(context)
 
     companion object {
+        internal fun buildTmdbSecretsJson(tmdbClient: TmdbClient): JsonObject {
+            val tmdb = tmdbClient.getUserConfig()
+            return buildJsonObject {
+                put("apiKey", tmdb.apiKey)
+                put("language", tmdb.language)
+            }
+        }
+
         private const val TAG = "QuernSync"
         private const val TABLE = "quern_sync_sections"
         private val JSON_MEDIA = "application/json".toMediaType()
