@@ -124,12 +124,6 @@
     <string name="playback_introdb_lookup_help">Sends the title\'s IMDb ID and episode number to introdb.app to find intro and credits times.</string>
     <string name="playback_skip_outro_label">Skip Outro / Up Next</string>
     <string name="playback_skip_outro_help">Shows Up Next near the end of an episode, using credits markers when available.</string>
-    <string name="player_mark_intro">Mark intro</string>
-    <string name="player_mark_intro_end">Mark intro end</string>
-    <string name="player_clear_intro_mark">Clear intro mark</string>
-    <string name="player_mark_intro_start_toast">Intro start marked — press again at end</string>
-    <string name="player_mark_intro_saved_toast">Intro mark saved for this series</string>
-    <string name="player_mark_intro_cleared_toast">Intro mark cleared</string>
     <string name="playback_autoplay_label">Auto-Play Next Episode</string>
     <string name="playback_countdown_label">Auto-Play Countdown</string>
     <string name="playback_external_app_title">Installed External Player</string>
@@ -159,6 +153,7 @@
     <string name="system_diagnostics_help">Device, OS, Media3/FFmpeg decoder, and local companion server details.</string>
     <string name="system_diagnostics_help_phone">Device, OS, and Media3/FFmpeg decoder details.</string>
     <string name="system_about_title">About &amp; Open-Source Licenses</string>
+    <string name="system_about_introdb_credit">Skip timings: IntroDB (introdb.app), ODbL</string>
     <string name="system_licenses_btn">View Open-Source Licenses</string>
     <string name="system_debug_title">Developer Debug (Debug Build Only)</string>
 
@@ -539,12 +534,6 @@
     <string name="player_still_watching_body">Playback will stop in %1$d s if there is no response.</string>
     <string name="player_still_watching_keep">Keep watching</string>
     <string name="player_still_watching_stop">Stop</string>
-    <string name="player_manual_intro_title">Set intro for this episode</string>
-    <string name="player_manual_intro_position">Current position: %1$s</string>
-    <string name="player_manual_intro_range">Saved start: %1$s  •  End: %2$s</string>
-    <string name="player_manual_intro_mark_start">Mark intro start here</string>
-    <string name="player_manual_intro_mark_end">Mark intro end here</string>
-    <string name="player_manual_intro_help">Mark the start, seek to the end of the intro, then reopen this menu to mark the end.</string>
     <string name="player_skip_timings_title">Skip Timings (Whole Series)</string>
     <string name="player_skip_timings_subtitle">Set once for this series. Applied to all episodes. Current time: %1$s</string>
     <string name="player_skip_recap_label">Recap</string>
@@ -553,7 +542,6 @@
     <string name="player_skip_set_start">Set Start</string>
     <string name="player_skip_set_end">Set End</string>
     <string name="player_skip_outro_here">Starts Here</string>
-    <string name="player_skip_clear">Clear</string>
     <string name="player_skip_not_set">Not set</string>
     <string name="player_skip_outro_last">Last %1$s</string>
     <string name="player_skip_recap_button">Skip Recap</string>

@@ -124,12 +124,6 @@
     <string name="playback_introdb_lookup_help">يرسل معرف IMDb ورقم الحلقة إلى introdb.app للعثور على أوقات المقدمة والشارة.</string>
     <string name="playback_skip_outro_label">تخطي الخاتمة / الحلقة التالية</string>
     <string name="playback_skip_outro_help">يعرض بطاقة الحلقة التالية قرب نهاية الحلقة، باستخدام علامات الشارة عند توفرها.</string>
-    <string name="player_mark_intro">تحديد المقدمة</string>
-    <string name="player_mark_intro_end">نهاية المقدمة</string>
-    <string name="player_clear_intro_mark">مسح علامة المقدمة</string>
-    <string name="player_mark_intro_start_toast">تم تحديد بداية المقدمة — اضغط مجدداً عند نهايتها</string>
-    <string name="player_mark_intro_saved_toast">تم حفظ علامة المقدمة لهذا المسلسل</string>
-    <string name="player_mark_intro_cleared_toast">تم مسح علامة المقدمة</string>
     <string name="playback_autoplay_label">تشغيل الحلقة التالية تلقائياً</string>
     <string name="playback_countdown_label">عداد التشغيل التلقائي</string>
     <string name="playback_external_app_title">المشغل الخارجي المثبت</string>
@@ -159,6 +153,7 @@
     <string name="system_diagnostics_help">معلومات الجهاز والنظام ومفكك FFmpeg وعنوان خادم الويب المحلي.</string>
     <string name="system_diagnostics_help_phone">معلومات الجهاز والنظام ومفكك Media3/FFmpeg.</string>
     <string name="system_about_title">حول التطبيق والتراخيص مفتوحة المصدر</string>
+    <string name="system_about_introdb_credit">توقيتات التخطي: IntroDB (introdb.app)، رخصة ODbL</string>
     <string name="system_licenses_btn">عرض التراخيص مفتوحة المصدر</string>
     <string name="system_debug_title">أدوات المطور (نسخة Debug فقط)</string>
 
@@ -539,12 +534,6 @@
     <string name="player_still_watching_body">سيتوقف التشغيل خلال %1$d ثانية في حال عدم الاستجابة.</string>
     <string name="player_still_watching_keep">متابعة المشاهدة</string>
     <string name="player_still_watching_stop">إيقاف</string>
-    <string name="player_manual_intro_title">تحديد مقدمة هذه الحلقة</string>
-    <string name="player_manual_intro_position">الموضع الحالي: %1$s</string>
-    <string name="player_manual_intro_range">البداية المحفوظة: %1$s  •  النهاية: %2$s</string>
-    <string name="player_manual_intro_mark_start">حدّد بداية المقدمة هنا</string>
-    <string name="player_manual_intro_mark_end">حدّد نهاية المقدمة هنا</string>
-    <string name="player_manual_intro_help">حدّد البداية، ثم قدّم التشغيل إلى نهاية المقدمة وافتح هذه القائمة مجدداً لتحديد النهاية.</string>
     <string name="player_skip_timings_title">توقيت التخطي (لكل المسلسل)</string>
     <string name="player_skip_timings_subtitle">حدده مرة واحدة لهذا المسلسل ليُطبّق على جميع الحلقات. الوقت الحالي: %1$s</string>
     <string name="player_skip_recap_label">الملخص</string>
@@ -553,7 +542,6 @@
     <string name="player_skip_set_start">تحديد البداية</string>
     <string name="player_skip_set_end">تحديد النهاية</string>
     <string name="player_skip_outro_here">تبدأ من هنا</string>
-    <string name="player_skip_clear">مسح</string>
     <string name="player_skip_not_set">غير محدد</string>
     <string name="player_skip_outro_last">آخر %1$s</string>
     <string name="player_skip_recap_button">تخطي الملخص</string>

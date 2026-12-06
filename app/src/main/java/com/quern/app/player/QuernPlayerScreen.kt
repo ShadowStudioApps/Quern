@@ -160,6 +160,8 @@ import com.quern.app.data.local.SeriesSkipTimings
 import com.quern.app.data.metadata.ChapterSegmentKind
 import com.quern.app.data.metadata.DetectedSkipSegments
 import com.quern.app.data.metadata.IntroDbClient
+import com.quern.app.data.metadata.MediaChapter
+import com.quern.app.data.metadata.MkvChapterReader
 import com.quern.app.domain.model.AppLanguage
 import com.quern.app.domain.model.AppSettings
 import com.quern.app.domain.model.DefaultAspectMode
@@ -280,6 +282,7 @@ fun QuernPlayerScreen(
     request: PlaybackRequest,
     settings: AppSettings,
     okHttpClient: OkHttpClient,
+    mkvChapterReader: MkvChapterReader? = null,
     watchTogetherProfileIds: Set<String> = emptySet(),
     onToggleWatchTogetherProfile: (String) -> Unit = {},
     onProgressUpdate: (positionMs: Long, durationMs: Long, isPlaying: Boolean) -> Unit,
@@ -287,7 +290,6 @@ fun QuernPlayerScreen(
     onPlayNextEpisode: (isAutoPlay: Boolean) -> Unit = {},
     onPreloadNextEpisode: () -> Unit = {},
     onUserInteraction: () -> Unit = {},
-    onSaveEpisodeIntroTimings: (Long, SeriesSkipTimings) -> Unit = { _, _ -> },
     onSaveSeriesAudio: (language: String?, label: String?) -> Unit = { _, _ -> },
     onSaveSeriesSubtitle: (disabled: Boolean, language: String?, label: String?) -> Unit = { _, _, _ -> },
     onFetchAutoSkipSegments: suspend () -> DetectedSkipSegments? = { null },
@@ -420,12 +422,6 @@ fun QuernPlayerScreen(
     var finishEpisodeAndStop by remember(request.sessionId) { mutableStateOf(false) }
     var showEndOfSeasonCard by remember(request.sessionId) { mutableStateOf(false) }
     var showEngineDialog by remember { mutableStateOf(false) }
-    var manualIntroPositionMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
-    var pendingIntroStartMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
-    val canSetManualIntro = settings.skipIntroEnabled && request.mediaType == MediaType.SERIES &&
-        !request.episodeId.isNullOrBlank()
-    val hasManualIntroMark = request.episodeIntroTimings?.hasValidIntro == true ||
-        request.seriesIntroTimings?.hasValidIntro == true
     var showSwitchSourceDialog by remember(request.sessionId) { mutableStateOf(false) }
     var switchDialogNotice by remember(request.sessionId) { mutableStateOf<String?>(null) }
     var resolvingManualSourceId by remember(request.sessionId) { mutableStateOf<String?>(null) }
@@ -461,8 +457,7 @@ fun QuernPlayerScreen(
 
     val anyModalOpen = showAudioDialog || showSubtitleDialog || showSpeedDialog ||
         showEngineDialog || showSwitchSourceDialog || showSubtitleSyncBar ||
-        showStillWatchingDialog || showWatchTogetherDialog || showEndOfSeasonCard ||
-        manualIntroPositionMs != null
+        showStillWatchingDialog || showWatchTogetherDialog || showEndOfSeasonCard
 
     var detectedRecapStartMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
     var detectedRecapEndMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
@@ -470,7 +465,21 @@ fun QuernPlayerScreen(
     var detectedIntroEndMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
     var detectedOutroStartMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
     var detectedOutroEndMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
+    var id3Chapters by remember(request.sessionId) { mutableStateOf<List<MediaChapter>>(emptyList()) }
+    var mkvChapters by remember(request.sessionId, activeStream.url) { mutableStateOf<List<MediaChapter>>(emptyList()) }
+    var mkvChapterSegments by remember(request.sessionId, activeStream.url) { mutableStateOf<DetectedSkipSegments?>(null) }
     var autoSkipSegments by remember(request.sessionId) { mutableStateOf<DetectedSkipSegments?>(null) }
+    val effectiveMkvReader = remember(okHttpClient, mkvChapterReader) {
+        mkvChapterReader ?: MkvChapterReader(okHttpClient)
+    }
+
+    LaunchedEffect(request.sessionId, activeStream.url) {
+        val parsed = runCatching {
+            effectiveMkvReader.readChapters(activeStream.url, activeStream.headers)
+        }.getOrNull()
+        mkvChapters = parsed?.chapters.orEmpty()
+        mkvChapterSegments = parsed?.segments
+    }
 
     LaunchedEffect(request.sessionId, settings.introDbLookupEnabled, request.imdbId, request.episodeId) {
         autoSkipSegments = SkipSegmentPolicy.fetchIntroDbSegmentsIfEnabled(settings.introDbLookupEnabled) {
@@ -478,14 +487,16 @@ fun QuernPlayerScreen(
         }
     }
 
-    // Use saved episode timing when the automatic intro markers are unavailable.
+    val effectiveChapters = remember(id3Chapters, mkvChapters) {
+        if (mkvChapters.isNotEmpty()) mkvChapters else id3Chapters
+    }
     val chapterSegments = DetectedSkipSegments(
-        recapStartMs = detectedRecapStartMs,
-        recapEndMs = detectedRecapEndMs,
-        introStartMs = detectedIntroStartMs,
-        introEndMs = detectedIntroEndMs,
-        outroStartMs = detectedOutroStartMs,
-        outroEndMs = detectedOutroEndMs
+        recapStartMs = detectedRecapStartMs ?: mkvChapterSegments?.recapStartMs,
+        recapEndMs = detectedRecapEndMs ?: mkvChapterSegments?.recapEndMs,
+        introStartMs = detectedIntroStartMs ?: mkvChapterSegments?.introStartMs,
+        introEndMs = detectedIntroEndMs ?: mkvChapterSegments?.introEndMs,
+        outroStartMs = detectedOutroStartMs ?: mkvChapterSegments?.outroStartMs,
+        outroEndMs = detectedOutroEndMs ?: mkvChapterSegments?.outroEndMs
     ).takeUnless { it.isEmpty }
     val effectiveSegments = SkipSegmentPolicy.resolveEffectiveSegments(
         requestIntroStartMs = request.introStartMs,
@@ -500,8 +511,7 @@ fun QuernPlayerScreen(
         seriesIntroTimings = request.seriesIntroTimings,
         hasNextEpisode = !request.nextEpisodeTitle.isNullOrBlank()
     )
-    val skipBlockingModal = showSubtitleSyncBar || showWatchTogetherDialog || showStillWatchingDialog ||
-        manualIntroPositionMs != null
+    val skipBlockingModal = showSubtitleSyncBar || showWatchTogetherDialog || showStillWatchingDialog
     val effectiveRecapStartMs = effectiveSegments.recapStartMs
     val effectiveRecapEndMs = effectiveSegments.recapEndMs
     val hasRealRecapMarkers = effectiveRecapStartMs != null && effectiveRecapEndMs != null
@@ -735,7 +745,6 @@ fun QuernPlayerScreen(
             showSubtitleSyncBar -> showSubtitleSyncBar = false
             showWatchTogetherDialog -> showWatchTogetherDialog = false
             showSwitchSourceDialog -> showSwitchSourceDialog = false
-            manualIntroPositionMs != null -> manualIntroPositionMs = null
             showEngineDialog -> showEngineDialog = false
             showAudioDialog -> showAudioDialog = false
             showSubtitleDialog -> showSubtitleDialog = false
@@ -1144,6 +1153,12 @@ fun QuernPlayerScreen(
                             }
                         }
                         if (entry.endTimeMs > entry.startTimeMs && entry.startTimeMs >= 0) {
+                            val chStart = entry.startTimeMs.toLong()
+                            val chEnd = entry.endTimeMs.toLong()
+                            val newChapter = MediaChapter(startMs = chStart, endMs = chEnd, title = title)
+                            if (id3Chapters.none { it.startMs == chStart && it.title == title }) {
+                                id3Chapters = (id3Chapters + newChapter).sortedBy { it.startMs }
+                            }
                             when (IntroDbClient.classifyChapterTitle(title)) {
                                 ChapterSegmentKind.RECAP -> {
                                     detectedRecapStartMs = entry.startTimeMs.toLong()
@@ -2095,29 +2110,32 @@ fun QuernPlayerScreen(
                         )
                     }
 
-                    // Segment label above seek bar (only when the title has real segments; follows scrub position).
-                    val segmentMarkerFractions = remember(durationMs, effectiveSegments) {
-                        SkipSegmentPolicy.computeSegmentMarkerFractions(durationMs, effectiveSegments)
+                    // Segment / chapter label above seek bar (follows scrub position).
+                    val segmentMarkerFractions = remember(durationMs, effectiveSegments, effectiveChapters) {
+                        SkipSegmentPolicy.computeSegmentMarkerFractions(durationMs, effectiveSegments, effectiveChapters)
                     }
-                    val activeSegmentLabel = remember(currentPosMs, effectiveSegments) {
-                        SkipSegmentPolicy.resolveSegmentLabel(currentPosMs, effectiveSegments)
+                    val activeSegmentDisplay = remember(currentPosMs, effectiveSegments, effectiveChapters) {
+                        SkipSegmentPolicy.resolveChapterOrSegmentDisplay(currentPosMs, effectiveSegments, effectiveChapters)
                     }
-                    if (activeSegmentLabel != null) {
-                        val segmentLabelText = when (activeSegmentLabel) {
+                    if (activeSegmentDisplay != null) {
+                        val segmentLabelText = activeSegmentDisplay.customChapterName ?: when (activeSegmentDisplay.label) {
                             SkipSegmentPolicy.PlayerSegmentLabel.RECAP -> qString(R.string.player_segment_recap)
                             SkipSegmentPolicy.PlayerSegmentLabel.INTRO -> qString(R.string.player_segment_intro)
                             SkipSegmentPolicy.PlayerSegmentLabel.CREDITS -> qString(R.string.player_segment_credits)
                             SkipSegmentPolicy.PlayerSegmentLabel.MAIN -> qString(R.string.player_segment_main)
+                            null -> ""
                         }
-                        Text(
-                            text = segmentLabelText,
-                            color = PlayerEpisodeLabelTint,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        if (segmentLabelText.isNotEmpty()) {
+                            Text(
+                                text = segmentLabelText,
+                                color = PlayerEpisodeLabelTint,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
 
                     // Progress bar. Focusable on TV: UP from the buttons lands here, LEFT/RIGHT
@@ -2390,53 +2408,7 @@ fun QuernPlayerScreen(
                             }
                         )
 
-                        // 6c. Mark intro (series only: 1st press = start, 2nd press = end, clear when saved)
-                        if (canSetManualIntro && durationMs > 0L) {
-                            val introStartToast = qString(R.string.player_mark_intro_start_toast)
-                            val introSavedToast = qString(R.string.player_mark_intro_saved_toast)
-                            val introClearedToast = qString(R.string.player_mark_intro_cleared_toast)
-                            val markIntroLabel = when {
-                                pendingIntroStartMs != null -> qString(R.string.player_mark_intro_end)
-                                hasManualIntroMark -> qString(R.string.player_clear_intro_mark)
-                                else -> qString(R.string.player_mark_intro)
-                            }
-                            PlayerPillButton(
-                                label = markIntroLabel,
-                                isPrimary = pendingIntroStartMs != null,
-                                modifier = Modifier.heightIn(min = 48.dp),
-                                onClick = {
-                                    val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                                    val pendingStart = pendingIntroStartMs
-                                    when {
-                                        pendingStart != null -> {
-                                            if (SkipSegmentPolicy.canMarkManualIntroEnd(pendingStart, pos, durationMs)) {
-                                                onSaveEpisodeIntroTimings(
-                                                    request.sessionId,
-                                                    SeriesSkipTimings(introStartMs = pendingStart, introEndMs = pos)
-                                                )
-                                                pendingIntroStartMs = null
-                                                introDismissed = false
-                                                seekToast = introSavedToast
-                                            } else {
-                                                pendingIntroStartMs = pos
-                                                seekToast = introStartToast
-                                            }
-                                        }
-                                        hasManualIntroMark -> {
-                                            onSaveEpisodeIntroTimings(request.sessionId, SeriesSkipTimings())
-                                            pendingIntroStartMs = null
-                                            seekToast = introClearedToast
-                                        }
-                                        else -> {
-                                            pendingIntroStartMs = pos
-                                            seekToast = introStartToast
-                                        }
-                                    }
-                                }
-                            )
-                        }
-
-                        // 6d. Watch Together (multi-profile sync when household has > 1 profile)
+                        // 6c. Watch Together (multi-profile sync when household has > 1 profile)
                         if (settings.profiles.size > 1) {
                             PlayerMinimalIconButton(
                                 icon = Icons.Default.Group,
@@ -2553,20 +2525,6 @@ fun QuernPlayerScreen(
             confirmButton = {
                 PlayerPillButton(label = if (isAr) "إغلاق" else "Close", isPrimary = false, onClick = { showEngineDialog = false })
             }
-        )
-    }
-
-    manualIntroPositionMs?.let { positionMs ->
-        ManualIntroDialog(
-            positionMs = positionMs,
-            durationMs = durationMs,
-            timings = request.episodeIntroTimings ?: SeriesSkipTimings(),
-            onSave = { timings ->
-                onSaveEpisodeIntroTimings(request.sessionId, timings)
-                introDismissed = false
-                manualIntroPositionMs = null
-            },
-            onDismiss = { manualIntroPositionMs = null }
         )
     }
 
@@ -2978,77 +2936,6 @@ private fun PlayerMinimalIconButton(
                 modifier = Modifier.size(22.dp)
             )
         }
-    }
-}
-
-@Composable
-private fun ManualIntroDialog(
-    positionMs: Long,
-    durationMs: Long,
-    timings: SeriesSkipTimings,
-    onSave: (SeriesSkipTimings) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val canMarkStart = SkipSegmentPolicy.canMarkManualIntroPosition(positionMs, durationMs)
-    val canMarkEnd = SkipSegmentPolicy.canMarkManualIntroEnd(timings.introStartMs, positionMs, durationMs)
-    val closeFocus = remember { FocusRequester() }
-    val palette = LocalQuernPalette.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = palette.surfaceElevated,
-        title = { Text(qString(R.string.player_manual_intro_title), color = Color.White) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    qString(R.string.player_manual_intro_position, formatDuration(positionMs)),
-                    color = Color.White
-                )
-                Text(
-                    qString(
-                        R.string.player_manual_intro_range,
-                        timings.introStartMs?.let(::formatDuration) ?: "—",
-                        timings.introEndMs?.let(::formatDuration) ?: "—"
-                    ),
-                    color = Color.White
-                )
-                if (canMarkStart) {
-                    PlayerPillButton(
-                        label = qString(R.string.player_manual_intro_mark_start),
-                        isPrimary = false,
-                        onClick = { onSave(timings.copy(introStartMs = positionMs, introEndMs = null)) }
-                    )
-                }
-                if (canMarkEnd) {
-                    PlayerPillButton(
-                        label = qString(R.string.player_manual_intro_mark_end),
-                        isPrimary = false,
-                        onClick = { onSave(timings.copy(introEndMs = positionMs)) }
-                    )
-                }
-                if (timings.introStartMs != null) {
-                    PlayerPillButton(
-                        label = qString(R.string.player_skip_clear),
-                        isPrimary = false,
-                        onClick = { onSave(timings.clearIntro()) }
-                    )
-                }
-                if (!timings.hasValidIntro) {
-                    Text(qString(R.string.player_manual_intro_help), color = Color.White)
-                }
-            }
-        },
-        confirmButton = {
-            PlayerPillButton(
-                label = qString(R.string.common_cancel),
-                isPrimary = false,
-                modifier = Modifier.focusRequester(closeFocus),
-                onClick = onDismiss
-            )
-        }
-    )
-    LaunchedEffect(closeFocus) {
-        withFrameNanos { }
-        runCatching { closeFocus.requestFocus() }
     }
 }
 

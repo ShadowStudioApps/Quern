@@ -2,6 +2,7 @@ package com.quern.app.player
 
 import com.quern.app.data.local.SeriesSkipTimings
 import com.quern.app.data.metadata.DetectedSkipSegments
+import com.quern.app.data.metadata.MediaChapter
 import com.quern.app.domain.model.MediaType
 
 /**
@@ -17,6 +18,11 @@ object SkipSegmentPolicy {
     private const val FALLBACK_OUTRO_LEAD_MS = 45_000L
     private const val FALLBACK_OUTRO_RATIO = 0.95
     private const val SERIES_INTRO_MAX_END_RATIO = 0.20
+    private const val MAX_CHAPTER_LABEL_CHARS = 24
+    private val genericChapterNamePattern = Regex(
+        """^(?:chapter|ch\.?|part|scene|track|title|فصل|الفصل)?\s*\d+(?:\s*[:.\-]\s*\d+)*$""",
+        RegexOption.IGNORE_CASE
+    )
 
     /**
      * Opt-in privacy gate for IntroDB lookups. When [introDbLookupEnabled] is false,
@@ -58,6 +64,14 @@ object SkipSegmentPolicy {
         return endMs <= maxAllowedEndMs && canMarkManualIntroPosition(endMs, durationMs)
     }
 
+    /**
+     * Resolves effective skip segments in strict priority order:
+     * 1. Saved manual timings (existing data only)
+     * 2. File chapters (ID3 + MKV reader) / stream-provided ranges
+     * 3. IntroDB for this episode (respecting no_recap / no_intro / no_outro)
+     * 4. IntroDB borrowed from sibling episodes (already merged into [introDbSegments] when allowed)
+     * 5. Fallback outro (only when no_outro is false)
+     */
     fun resolveEffectiveSegments(
         requestIntroStartMs: Long?,
         requestIntroEndMs: Long?,
@@ -71,35 +85,43 @@ object SkipSegmentPolicy {
         seriesIntroTimings: SeriesSkipTimings? = null,
         hasNextEpisode: Boolean = false
     ): DetectedSkipSegments {
+        val suppressRecap = introDbSegments?.noRecap == true
+        val suppressIntro = introDbSegments?.noIntro == true
+        val suppressOutro = introDbSegments?.noOutro == true
+
         val recap = firstValidRange(
-            listOf(
+            listOfNotNull(
                 chapterSegments?.recapStartMs to chapterSegments?.recapEndMs,
-                introDbSegments?.recapStartMs to introDbSegments?.recapEndMs
+                if (!suppressRecap) introDbSegments?.recapStartMs to introDbSegments?.recapEndMs else null
             ),
             durationMs = durationMs
         )
-        val intro = firstValidRange(
-            listOf(
-                requestIntroStartMs to requestIntroEndMs,
-                chapterSegments?.introStartMs to chapterSegments?.introEndMs,
-                introDbSegments?.introStartMs to introDbSegments?.introEndMs
-            ),
-            durationMs = durationMs
-        ) ?: episodeIntroTimings?.takeIf {
+
+        val savedManualIntro = episodeIntroTimings?.takeIf {
             mediaType == MediaType.SERIES && canMarkManualIntroEnd(it.introStartMs, it.introEndMs, durationMs)
         }?.let { requireNotNull(it.introStartMs) to requireNotNull(it.introEndMs) }
             ?: seriesIntroTimings?.takeIf {
                 mediaType == MediaType.SERIES && isValidSeriesIntroMark(it.introStartMs, it.introEndMs, durationMs)
             }?.let { requireNotNull(it.introStartMs) to requireNotNull(it.introEndMs) }
-        val realOutro = firstValidOutro(
-            listOf(
-                requestOutroStartMs to requestOutroEndMs,
-                chapterSegments?.outroStartMs to chapterSegments?.outroEndMs,
-                introDbSegments?.outroStartMs to introDbSegments?.outroEndMs
+
+        val intro = savedManualIntro ?: firstValidRange(
+            listOfNotNull(
+                chapterSegments?.introStartMs to chapterSegments?.introEndMs,
+                requestIntroStartMs to requestIntroEndMs,
+                if (!suppressIntro) introDbSegments?.introStartMs to introDbSegments?.introEndMs else null
             ),
             durationMs = durationMs
         )
-        val fallbackOutro = if (realOutro == null) {
+
+        val realOutro = firstValidOutro(
+            listOfNotNull(
+                chapterSegments?.outroStartMs to chapterSegments?.outroEndMs,
+                requestOutroStartMs to requestOutroEndMs,
+                if (!suppressOutro) introDbSegments?.outroStartMs to introDbSegments?.outroEndMs else null
+            ),
+            durationMs = durationMs
+        )
+        val fallbackOutro = if (realOutro == null && !suppressOutro) {
             fallbackOutroWindow(
                 mediaType = mediaType,
                 durationMs = durationMs,
@@ -117,7 +139,10 @@ object SkipSegmentPolicy {
             introEndMs = intro?.second,
             outroStartMs = outro?.first,
             outroEndMs = outro?.second,
-            isFallbackOutro = realOutro == null && fallbackOutro != null
+            isFallbackOutro = realOutro == null && fallbackOutro != null,
+            noRecap = suppressRecap,
+            noIntro = suppressIntro,
+            noOutro = suppressOutro
         )
     }
 
@@ -126,6 +151,31 @@ object SkipSegmentPolicy {
         INTRO,
         CREDITS,
         MAIN
+    }
+
+    data class SegmentDisplay(
+        val customChapterName: String? = null,
+        val label: PlayerSegmentLabel? = null
+    ) {
+        val isVisible: Boolean get() = customChapterName != null || label != null
+    }
+
+    fun isGenericChapterName(rawTitle: String?): Boolean {
+        val trimmed = rawTitle?.trim()?.takeIf { it.isNotEmpty() } ?: return true
+        return genericChapterNamePattern.matches(trimmed)
+    }
+
+    /**
+     * Formats a chapter name for the seek bar label: trimmed, max 24 chars, or null if empty/generic.
+     */
+    fun formatChapterDisplayName(rawTitle: String?): String? {
+        val trimmed = rawTitle?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (isGenericChapterName(trimmed)) return null
+        return if (trimmed.length > MAX_CHAPTER_LABEL_CHARS) {
+            trimmed.take(MAX_CHAPTER_LABEL_CHARS).trimEnd()
+        } else {
+            trimmed
+        }
     }
 
     /**
@@ -142,16 +192,17 @@ object SkipSegmentPolicy {
     }
 
     /**
-     * Maps ([durationMs], [segments]) to sorted, deduplicated seek-bar marker fractions in (0f, 1f).
-     * Includes recap end, intro start, intro end, and real outro start.
-     * Skips boundaries at/outside 0 or [durationMs] and ignores fallback-estimated outro windows.
+     * Maps ([durationMs], [segments], [chapters]) to sorted, deduplicated seek-bar marker fractions in (0f, 1f).
+     * Includes recap end, intro start, intro end, real outro start, and (when the file has named chapters)
+     * every chapter start. Skips boundaries at/outside 0 or [durationMs] and ignores fallback-estimated outro.
      */
     fun computeSegmentMarkerFractions(
         durationMs: Long,
-        segments: DetectedSkipSegments
+        segments: DetectedSkipSegments,
+        chapters: List<MediaChapter> = emptyList()
     ): List<Float> {
         if (durationMs <= 0L) return emptyList()
-        val boundariesMs = ArrayList<Long>(4)
+        val boundariesMs = ArrayList<Long>(4 + chapters.size)
         if (segments.recapStartMs != null && segments.recapEndMs != null &&
             segments.recapEndMs > segments.recapStartMs
         ) {
@@ -167,6 +218,12 @@ object SkipSegmentPolicy {
             (segments.outroEndMs == null || segments.outroEndMs > segments.outroStartMs)
         ) {
             boundariesMs += segments.outroStartMs
+        }
+        val hasNamedChapters = chapters.any { formatChapterDisplayName(it.title) != null }
+        if (hasNamedChapters) {
+            for (ch in chapters) {
+                boundariesMs += ch.startMs
+            }
         }
         return boundariesMs
             .asSequence()
@@ -197,6 +254,40 @@ object SkipSegmentPolicy {
             return PlayerSegmentLabel.CREDITS
         }
         return PlayerSegmentLabel.MAIN
+    }
+
+    /**
+     * Resolves the seek-bar label for [positionMs]: prefers the current chapter's formatted name when
+     * non-empty and non-generic (e.g. not "Chapter 01"), falling back to Recap / Intro / Credits / Main.
+     */
+    fun resolveChapterOrSegmentDisplay(
+        positionMs: Long,
+        segments: DetectedSkipSegments,
+        chapters: List<MediaChapter> = emptyList()
+    ): SegmentDisplay? {
+        val currentChapter = findChapterAt(positionMs, chapters)
+        val formattedChapter = currentChapter?.let { formatChapterDisplayName(it.title) }
+        if (formattedChapter != null) {
+            return SegmentDisplay(customChapterName = formattedChapter)
+        }
+        val segLabel = resolveSegmentLabel(positionMs, segments)
+        if (segLabel != null) {
+            return SegmentDisplay(label = segLabel)
+        }
+        val hasAnyNamedChapter = chapters.any { formatChapterDisplayName(it.title) != null }
+        return if (hasAnyNamedChapter) SegmentDisplay(label = PlayerSegmentLabel.MAIN) else null
+    }
+
+    private fun findChapterAt(positionMs: Long, chapters: List<MediaChapter>): MediaChapter? {
+        if (chapters.isEmpty() || positionMs < 0L) return null
+        for (i in chapters.indices) {
+            val ch = chapters[i]
+            val end = ch.endMs ?: chapters.getOrNull(i + 1)?.startMs
+            if (positionMs >= ch.startMs && (end == null || positionMs < end)) {
+                return ch
+            }
+        }
+        return null
     }
 
     /**

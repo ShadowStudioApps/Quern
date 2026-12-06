@@ -102,11 +102,13 @@ class SkipSegmentPolicyTest {
     }
 
     @Test
-    fun manualEpisodeIntroPreservesAutomaticPriorityAndRejectsUnsafeMarkers() {
+    fun manualEpisodeIntroTakesPriorityOverAutomaticSourcesAndRejectsUnsafeMarkers() {
         val saved = SeriesSkipTimings(introStartMs = 6_000L, introEndMs = 85_000L)
         val automatic = DetectedSkipSegments(introStartMs = 12_000L, introEndMs = 70_000L)
 
-        assertEquals(70_000L, resolveWithManualIntro(saved, chapters = automatic).introEndMs)
+        // Saved manual timing takes priority over chapters/automatic
+        assertEquals(85_000L, resolveWithManualIntro(saved, chapters = automatic).introEndMs)
+        // Invalid manual timings are rejected
         assertNull(resolveWithManualIntro(saved.copy(introEndMs = null)).introEndMs)
         assertNull(resolveWithManualIntro(saved.copy(introEndMs = 4_000L)).introEndMs)
         assertNull(resolveWithManualIntro(saved, durationMs = 80_000L).introEndMs)
@@ -456,8 +458,8 @@ class SkipSegmentPolicyTest {
         val introDb = DetectedSkipSegments(introStartMs = 25_000L, introEndMs = 105_000L)
         val chapters = DetectedSkipSegments(introStartMs = 30_000L, introEndMs = 110_000L)
 
-        // 1. Stream/server range beats everything
-        val fromStream = SkipSegmentPolicy.resolveEffectiveSegments(
+        // 1. Saved manual episode mark beats chapters, stream, IntroDB, and series mark
+        val fromEpisodeMark = SkipSegmentPolicy.resolveEffectiveSegments(
             requestIntroStartMs = 5_000L,
             requestIntroEndMs = 65_000L,
             requestOutroStartMs = null,
@@ -469,26 +471,42 @@ class SkipSegmentPolicyTest {
             episodeIntroTimings = episodeMark,
             seriesIntroTimings = seriesMark
         )
-        assertEquals(5_000L, fromStream.introStartMs)
-        assertEquals(65_000L, fromStream.introEndMs)
+        assertEquals(20_000L, fromEpisodeMark.introStartMs)
+        assertEquals(100_000L, fromEpisodeMark.introEndMs)
 
-        // 2. Chapters beat IntroDB, episode mark, and series mark
-        val fromChapters = SkipSegmentPolicy.resolveEffectiveSegments(
-            requestIntroStartMs = null,
-            requestIntroEndMs = null,
+        // 2. Saved manual series mark beats chapters and IntroDB when episode mark is absent
+        val fromSeriesMarkOverAuto = SkipSegmentPolicy.resolveEffectiveSegments(
+            requestIntroStartMs = 5_000L,
+            requestIntroEndMs = 65_000L,
             requestOutroStartMs = null,
             requestOutroEndMs = null,
             chapterSegments = chapters,
             introDbSegments = introDb,
             mediaType = MediaType.SERIES,
             durationMs = dur,
-            episodeIntroTimings = episodeMark,
+            episodeIntroTimings = null,
             seriesIntroTimings = seriesMark
+        )
+        assertEquals(15_000L, fromSeriesMarkOverAuto.introStartMs)
+        assertEquals(95_000L, fromSeriesMarkOverAuto.introEndMs)
+
+        // 3. Chapters beat stream request and IntroDB when no saved manual mark exists
+        val fromChapters = SkipSegmentPolicy.resolveEffectiveSegments(
+            requestIntroStartMs = 5_000L,
+            requestIntroEndMs = 65_000L,
+            requestOutroStartMs = null,
+            requestOutroEndMs = null,
+            chapterSegments = chapters,
+            introDbSegments = introDb,
+            mediaType = MediaType.SERIES,
+            durationMs = dur,
+            episodeIntroTimings = null,
+            seriesIntroTimings = null
         )
         assertEquals(30_000L, fromChapters.introStartMs)
         assertEquals(110_000L, fromChapters.introEndMs)
 
-        // 3. IntroDB beats episode mark and series mark
+        // 4. IntroDB applies when no manual mark, chapters, or stream ranges exist
         val fromIntroDb = SkipSegmentPolicy.resolveEffectiveSegments(
             requestIntroStartMs = null,
             requestIntroEndMs = null,
@@ -498,27 +516,11 @@ class SkipSegmentPolicyTest {
             introDbSegments = introDb,
             mediaType = MediaType.SERIES,
             durationMs = dur,
-            episodeIntroTimings = episodeMark,
-            seriesIntroTimings = seriesMark
+            episodeIntroTimings = null,
+            seriesIntroTimings = null
         )
         assertEquals(25_000L, fromIntroDb.introStartMs)
         assertEquals(105_000L, fromIntroDb.introEndMs)
-
-        // 4. Episode mark beats series mark
-        val fromEpisodeMark = SkipSegmentPolicy.resolveEffectiveSegments(
-            requestIntroStartMs = null,
-            requestIntroEndMs = null,
-            requestOutroStartMs = null,
-            requestOutroEndMs = null,
-            chapterSegments = null,
-            introDbSegments = null,
-            mediaType = MediaType.SERIES,
-            durationMs = dur,
-            episodeIntroTimings = episodeMark,
-            seriesIntroTimings = seriesMark
-        )
-        assertEquals(20_000L, fromEpisodeMark.introStartMs)
-        assertEquals(100_000L, fromEpisodeMark.introEndMs)
 
         // 5. Series mark applies when no higher source exists and end <= 20% of duration
         val fromSeriesMark = SkipSegmentPolicy.resolveEffectiveSegments(

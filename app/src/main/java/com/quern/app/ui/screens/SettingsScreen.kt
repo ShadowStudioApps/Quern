@@ -2414,6 +2414,11 @@ private fun SystemSectionPane(
                                 color = LumaTextSecondary,
                                 fontSize = 11.5.sp
                             )
+                            Text(
+                                text = qString(R.string.system_about_introdb_credit),
+                                color = LumaTextSecondary,
+                                fontSize = 11.5.sp
+                            )
                         }
                     }
                     Spacer(Modifier.height(12.dp))

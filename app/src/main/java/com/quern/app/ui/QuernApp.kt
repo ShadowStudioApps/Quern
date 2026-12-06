@@ -107,6 +107,7 @@ import androidx.compose.ui.unit.sp
 import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import com.quern.app.data.metadata.IntroDbClient
+import com.quern.app.data.metadata.MkvChapterReader
 import com.quern.app.player.SkipSegmentPolicy
 import com.quern.app.data.stability.SafeModeController
 import com.quern.app.data.sync.PendingDeviceLink
@@ -532,6 +533,7 @@ fun QuernApp(
         }
 
         val introDbClient = remember(okHttpClient) { IntroDbClient(okHttpClient) }
+        val mkvChapterReader = remember(okHttpClient) { MkvChapterReader(okHttpClient) }
         val playback = activePlayback
         val watchTogetherProfileIds by viewModel.watchTogetherProfileIds.collectAsState()
         if (playback != null) {
@@ -539,6 +541,7 @@ fun QuernApp(
                 request = playback,
                 settings = settings,
                 okHttpClient = okHttpClient,
+                mkvChapterReader = mkvChapterReader,
                 watchTogetherProfileIds = watchTogetherProfileIds,
                 onToggleWatchTogetherProfile = { id -> viewModel.toggleWatchTogetherProfile(id) },
                 onProgressUpdate = { pos, dur, playing -> viewModel.onPlaybackProgress(pos, dur, playing) },
@@ -546,7 +549,6 @@ fun QuernApp(
                 onPlayNextEpisode = { isAuto -> viewModel.playNextEpisode(isAutoPlay = isAuto) },
                 onPreloadNextEpisode = { viewModel.preloadNextEpisodeForCurrentPlayback() },
                 onUserInteraction = { viewModel.onPlayerUserInteraction() },
-                onSaveEpisodeIntroTimings = viewModel::updateEpisodeIntroTimings,
                 onSaveSeriesAudio = { lang, label -> viewModel.saveSeriesAudioPreference(lang, label) },
                 onSaveSeriesSubtitle = { disabled, lang, label -> viewModel.saveSeriesSubtitlePreference(disabled, lang, label) },
                 onFetchAutoSkipSegments = {
