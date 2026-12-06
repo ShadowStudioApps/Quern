@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Quern navigation icon: settings, active. Tinted at runtime by the rail and dock. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M10.72,6.65L10.5,4L13.5,4L13.28,6.65L14.87,7.31L16.6,5.28L18.72,7.4L16.69,9.13L17.35,10.72L20,10.5L20,13.5L17.35,13.28L16.69,14.87L18.72,16.6L16.6,18.72L14.87,16.69L13.28,17.35L13.5,20L10.5,20L10.72,17.35L9.13,16.69L7.4,18.72L5.28,16.6L7.31,14.87L6.65,13.28L4,13.5L4,10.5L6.65,10.72L7.31,9.13L5.28,7.4L7.4,5.28L9.13,7.31Z"
+        android:fillColor="#00000000"
+        android:strokeColor="#D4DCFF"
+        android:strokeWidth="3"
+        android:strokeAlpha="0.28"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="miter"
+        android:strokeMiterLimit="2" />
+    <path
+        android:pathData="M10.72,6.65L10.5,4L13.5,4L13.28,6.65L14.87,7.31L16.6,5.28L18.72,7.4L16.69,9.13L17.35,10.72L20,10.5L20,13.5L17.35,13.28L16.69,14.87L18.72,16.6L16.6,18.72L14.87,16.69L13.28,17.35L13.5,20L10.5,20L10.72,17.35L9.13,16.69L7.4,18.72L5.28,16.6L7.31,14.87L6.65,13.28L4,13.5L4,10.5L6.65,10.72L7.31,9.13L5.28,7.4L7.4,5.28L9.13,7.31Z"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="miter"
+        android:strokeMiterLimit="2" />
+    <path
+        android:pathData="M12,10L14,12L12,14L10,12Z"
+        android:fillColor="#FFFFFF" />
+</vector>

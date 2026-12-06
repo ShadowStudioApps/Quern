@@ -47,10 +47,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -90,6 +86,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import androidx.annotation.DrawableRes
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -171,12 +169,17 @@ import okhttp3.OkHttpClient
 /**
  * Clean 4-tab primary navigation (Addons & Plugins live neatly inside Settings -> Media).
  */
-enum class QuernTab(val icon: ImageVector) {
-    HOME(Icons.Default.Home),
-    SEARCH(Icons.Default.Search),
-    LIBRARY(Icons.Default.VideoLibrary),
-    SETTINGS(Icons.Default.Settings)
+enum class QuernTab(@DrawableRes val iconRes: Int, @DrawableRes val activeIconRes: Int) {
+    HOME(R.drawable.ic_nav_home, R.drawable.ic_nav_home_active),
+    SEARCH(R.drawable.ic_nav_search, R.drawable.ic_nav_search_active),
+    LIBRARY(R.drawable.ic_nav_library, R.drawable.ic_nav_library_active),
+    SETTINGS(R.drawable.ic_nav_settings, R.drawable.ic_nav_settings_active)
 }
+
+/** Custom nav icon; the active variant adds a soft glow and is used when the tab is selected or focused. */
+@Composable
+fun QuernTab.navIcon(active: Boolean): ImageVector =
+    ImageVector.vectorResource(if (active) activeIconRes else iconRes)
 
 @OptIn(ExperimentalCoilApi::class)
 @Composable
@@ -1331,7 +1334,7 @@ fun QuernTvTopNavBar(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box {
-                            Icon(tab.icon, contentDescription = label, tint = fg, modifier = Modifier.size(18.dp))
+                            Icon(tab.navIcon(selected || focused), contentDescription = label, tint = fg, modifier = Modifier.size(18.dp))
                             if (tab == QuernTab.SETTINGS && hasSettingsUpdateDot) {
                                 Box(
                                     modifier = Modifier
@@ -1403,7 +1406,7 @@ fun QuernFloatingPhoneDock(
                     ) {
                         Box {
                             Icon(
-                                imageVector = tab.icon,
+                                imageVector = tab.navIcon(selected),
                                 contentDescription = label,
                                 tint = if (selected) palette.onAccent else LumaTextSecondary,
                                 modifier = Modifier.size(20.dp)
@@ -1637,7 +1640,7 @@ fun QuernTvNavigationRail(
                 ) {
                     Box {
                         Icon(
-                            imageVector = tab.icon,
+                            imageVector = tab.navIcon(selected || focused),
                             contentDescription = if (expanded) null else label,
                             tint = itemTint,
                             modifier = Modifier.size(22.dp)

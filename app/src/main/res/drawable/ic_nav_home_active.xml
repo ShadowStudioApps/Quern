@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Quern navigation icon: home, active. Tinted at runtime by the rail and dock. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M12,4L20,12L18,12L18,21L6,21L6,12L4,12Z"
+        android:fillColor="#00000000"
+        android:strokeColor="#D4DCFF"
+        android:strokeWidth="3"
+        android:strokeAlpha="0.28"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="miter"
+        android:strokeMiterLimit="2" />
+    <path
+        android:pathData="M12,4L20,12L18,12L18,21L6,21L6,12L4,12Z"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="miter"
+        android:strokeMiterLimit="2" />
+    <path
+        android:pathData="M12,14.5L14,16.5L12,18.5L10,16.5Z"
+        android:fillColor="#FFFFFF" />
+</vector>
