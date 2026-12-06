@@ -335,6 +335,7 @@ data class AppSettings(
     val subtitleColorHex: Long = 0xFFFFFFFF,
     val audioLanguage: AudioLanguage = AudioLanguage.ORIGINAL,
     val skipIntroEnabled: Boolean = true,
+    val introDbLookupEnabled: Boolean = true,
     val skipOutroEnabled: Boolean = true,
     val autoPlayNext: Boolean = true,
     val nextEpisodeCountdownSec: Int = 10,

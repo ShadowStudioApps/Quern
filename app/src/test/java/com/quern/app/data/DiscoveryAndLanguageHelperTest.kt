@@ -166,17 +166,6 @@ class DiscoveryAndLanguageHelperTest {
     }
 
     @Test
-    fun underOneHourFilterKeepsShortMoviesAndSeries() {
-        val shortDoc = MediaItem(id = "1", title = "Short Doc", type = MediaType.MOVIE, runtime = "48 min")
-        val longMovie = MediaItem(id = "2", title = "Epic Movie", type = MediaType.MOVIE, runtime = "165 min")
-        val series = MediaItem(id = "3", title = "Sitcom", type = MediaType.SERIES, runtime = "25 min")
-
-        val rows = listOf(CatalogRow("r1", "Trending", SourceOrigin.TMDB, listOf(shortDoc, longMovie, series)))
-        val filtered = DiscoveryAndLanguageHelper.filterRowsUnderMinutes(rows, maxMinutes = 60)
-        assertEquals(listOf("1", "3"), filtered.first().items.map { it.id })
-    }
-
-    @Test
     fun findPreviousEpisodeReturnsImmediatePredecessor() {
         val e1 = Episode("s1e1", 1, 1, "Pilot", overview = "The journey begins.")
         val e2 = Episode("s1e2", 1, 2, "Second", overview = "The stakes rise.")

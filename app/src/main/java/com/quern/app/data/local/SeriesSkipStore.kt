@@ -115,6 +115,16 @@ class SeriesSkipStore(context: Context) {
         }
     }
 
+    fun getEpisodeIntro(episodeId: String): SeriesSkipTimings? =
+        get(episodeIntroKey(episodeId))
+
+    fun saveEpisodeIntro(episodeId: String, timings: SeriesSkipTimings) {
+        save(episodeIntroKey(episodeId), timings)
+    }
+
+    // Keep exact episode IDs separate from the legacy whole-series records.
+    private fun episodeIntroKey(episodeId: String) = "intro-episode/${episodeId.trim()}"
+
     fun clear(seriesKey: String) {
         save(seriesKey, SeriesSkipTimings())
     }

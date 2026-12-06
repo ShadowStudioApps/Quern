@@ -716,6 +716,7 @@ class QuernViewModel(
     private var streamsJob: Job? = null
     private var pluginStreamsJob: Job? = null
     private var bestSourceJob: Job? = null
+    private var resumeMetaJob: Job? = null
 
     private var lastScrobbleContentId: String? = null
     private var lastScrobbleAction: String? = null
@@ -848,16 +849,25 @@ class QuernViewModel(
         return SeriesPlaybackPolicy.titleProgressKey(raw).takeIf { it.isNotEmpty() }
     }
 
-    fun updateSeriesSkipTimings(timings: SeriesSkipTimings) {
+    fun updateEpisodeIntroTimings(sessionId: Long, timings: SeriesSkipTimings) {
         val current = _activePlayback.value ?: return
-        val key = seriesSkipKeyFor(
+        if (current.sessionId != sessionId || current.mediaType != MediaType.SERIES) return
+        val episodeId = current.episodeId?.takeIf { it.isNotBlank() } ?: return
+        seriesSkipStore?.saveEpisodeIntro(episodeId, timings)
+        val seriesKey = seriesSkipKeyFor(
             mediaType = current.mediaType,
             imdbId = current.imdbId,
             titleId = current.sourceMemoryTitle?.id,
             contentId = current.contentId
-        ) ?: return
-        seriesSkipStore?.save(key, timings)
-        _activePlayback.value = current.copy(seriesSkipTimings = timings.takeUnless { it.isEmpty })
+        )
+        if (seriesKey != null) {
+            seriesSkipStore?.save(seriesKey, timings)
+        }
+        val clean = timings.takeUnless { it.isEmpty }
+        _activePlayback.value = current.copy(
+            episodeIntroTimings = clean,
+            seriesIntroTimings = clean
+        )
     }
 
     private fun cancelNextEpisodePreload() {
@@ -1447,7 +1457,8 @@ class QuernViewModel(
         val expectedRuntimeMinutes = ep?.runtimeMinutes?.takeIf { it > 0 }
             ?: SourceStreamGuard.parseRuntimeMinutes(detail.runtime)
             ?: SourceStreamGuard.parseRuntimeMinutes(detail.item.runtime)
-        val savedSkipTimings = seriesSkipKeyFor(
+        val savedIntroTimings = ep?.id?.let { seriesSkipStore?.getEpisodeIntro(it) }
+        val savedSeriesIntroTimings = seriesSkipKeyFor(
             mediaType = detail.item.type,
             imdbId = detail.item.imdbId,
             titleId = detail.item.id,
@@ -1472,6 +1483,7 @@ class QuernViewModel(
             ),
             posterUrl = detail.item.posterUrl,
             backdropUrl = detail.item.backdropUrl,
+            logoUrl = repository.cachedLogoUrl(detail.item),
             episodeId = ep?.id,
             nextEpisodeTitle = nextEpLabel,
             stream = stream,
@@ -1482,7 +1494,8 @@ class QuernViewModel(
             availableSources = availableSources,
             failoverQueue = failoverQueue,
             pauseForStillWatching = pauseForStillWatching,
-            seriesSkipTimings = savedSkipTimings,
+            episodeIntroTimings = savedIntroTimings,
+            seriesIntroTimings = savedSeriesIntroTimings,
             seriesPreference = savedSeriesPref
         )
     }
@@ -1830,11 +1843,11 @@ class QuernViewModel(
         }
     }
 
-    private fun findNextEpisode(detail: MediaDetail, current: Episode): Episode? {
-        val ordered = detail.episodes.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
-        val idx = ordered.indexOfFirst { it.id == current.id }
-        return if (idx in 0 until ordered.lastIndex) ordered[idx + 1] else null
-    }
+    private fun findNextEpisode(detail: MediaDetail, current: Episode): Episode? =
+        SeriesPlaybackPolicy.resolveEpisodeAndNext(
+            episodes = detail.episodes,
+            currentEpisodeId = current.id
+        ).second
 
     fun playCloudItem(item: DebridCloudItem) {
         viewModelScope.launch {
@@ -1936,6 +1949,8 @@ class QuernViewModel(
     }
 
     fun closePlayer() {
+        resumeMetaJob?.cancel()
+        resumeMetaJob = null
         cancelNextEpisodePreload()
         consecutiveAutoPlayedEpisodes = 0
         val finishedContentId = _activePlayback.value?.contentId
@@ -1975,7 +1990,8 @@ class QuernViewModel(
             emptyMap()
         }
         val resumeImdbId = progress.contentId.substringBefore(":").takeIf { it.startsWith("tt") }
-        val savedSkipTimings = seriesSkipKeyFor(
+        val savedIntroTimings = progress.episodeId?.let { seriesSkipStore?.getEpisodeIntro(it) }
+        val savedSeriesIntroTimings = seriesSkipKeyFor(
             mediaType = progress.type,
             imdbId = resumeImdbId,
             titleId = null,
@@ -1987,7 +2003,24 @@ class QuernViewModel(
             titleId = null,
             contentId = progress.contentId
         )
-        _activePlayback.value = PlaybackRequest(
+        val resumeProviderLabel = if (isWebDav) {
+            "WebDAV"
+        } else {
+            progress.episodeLabel?.trim()?.takeIf { it.isNotEmpty() }.orEmpty()
+        }
+        val resumeSeriesItem = SeriesPlaybackPolicy.continueWatchingDetailItem(progress)
+        val cachedResumeLogo = _homeRows.value.asSequence()
+            .flatMap { it.items.asSequence() }
+            .firstOrNull { item ->
+                item.type == progress.type && (
+                    item.id == resumeSeriesItem.id ||
+                        (resumeImdbId != null && item.imdbId == resumeImdbId)
+                    )
+            }
+            ?.logoUrl
+            ?.takeIf { it.isNotBlank() }
+            ?: repository.cachedLogoUrl(resumeSeriesItem)
+        val request = PlaybackRequest(
             contentId = progress.contentId,
             title = progress.title,
             subtitle = progress.episodeLabel,
@@ -1995,20 +2028,105 @@ class QuernViewModel(
             imdbId = resumeImdbId,
             posterUrl = progress.posterUrl,
             backdropUrl = progress.backdropUrl,
+            logoUrl = cachedResumeLogo,
             episodeId = progress.episodeId,
             stream = StreamSource(
                 id = "resume_${progress.contentId}",
                 title = progress.title,
                 url = streamUrl,
                 headers = webDavHeaders,
-                providerName = if (isWebDav) "WebDAV" else "Resume",
+                providerName = resumeProviderLabel,
                 origin = if (isWebDav) SourceOrigin.WEBDAV else SourceOrigin.ADDON,
                 isCached = true
             ),
             startPositionMs = SourceStreamGuard.effectiveStartPositionMs(progress.positionMs, progress.durationMs),
-            seriesSkipTimings = savedSkipTimings,
+            episodeIntroTimings = savedIntroTimings,
+            seriesIntroTimings = savedSeriesIntroTimings,
             seriesPreference = savedSeriesPref
         )
+        _activePlayback.value = request
+
+        // For direct-resume, hydrate series metadata (and missing title logo) in the background
+        // without delaying playback start.
+        resumeMetaJob?.cancel()
+        val targetSessionId = request.sessionId
+        if (progress.type == MediaType.SERIES) {
+            resumeMetaJob = viewModelScope.launch {
+                val detail = runSuspendCatching { repository.loadDetail(resumeSeriesItem) }.getOrNull()
+                    ?: return@launch
+                if (detail.episodes.isEmpty()) return@launch
+                val (currentEp, nextEp) = SeriesPlaybackPolicy.resolveEpisodeAndNext(
+                    episodes = detail.episodes,
+                    currentEpisodeId = progress.episodeId,
+                    contentId = progress.contentId,
+                    episodeLabel = progress.episodeLabel
+                )
+                val active = _activePlayback.value ?: return@launch
+                if (active.sessionId != targetSessionId) return@launch
+
+                val resolvedEpId = currentEp?.id ?: active.episodeId
+                val nextEpLabel = nextEp?.let { "S${it.seasonNumber} E${it.episodeNumber} • ${it.title}" }
+                val resolvedImdb = com.quern.app.data.metadata.IntroDbClient.extractImdbId(
+                    detail.item.imdbId,
+                    detail.item.id,
+                    resolvedEpId,
+                    active.contentId
+                ) ?: active.imdbId
+                val resolvedLogo = active.logoUrl
+                    ?: repository.cachedLogoUrl(detail.item)
+                    ?: runSuspendCatching { repository.resolveHeroMeta(detail.item).logoUrl }.getOrNull()
+                        ?.takeIf { it.isNotBlank() }
+                val expectedRuntimeMinutes = currentEp?.runtimeMinutes?.takeIf { it > 0 }
+                    ?: SourceStreamGuard.parseRuntimeMinutes(detail.runtime)
+                    ?: SourceStreamGuard.parseRuntimeMinutes(detail.item.runtime)
+                val hydratedEpIntro = active.episodeIntroTimings
+                    ?: resolvedEpId?.let { seriesSkipStore?.getEpisodeIntro(it) }
+                val hydratedSeriesIntro = active.seriesIntroTimings
+                    ?: seriesSkipKeyFor(
+                        mediaType = detail.item.type,
+                        imdbId = resolvedImdb,
+                        titleId = detail.item.id,
+                        contentId = active.contentId
+                    )?.let { seriesSkipStore?.get(it) }
+                val hydratedSeriesPref = active.seriesPreference
+                    ?: seriesPreferenceFor(
+                        mediaType = detail.item.type,
+                        imdbId = resolvedImdb,
+                        titleId = detail.item.id,
+                        contentId = active.contentId
+                    )
+
+                if (currentEp != null) {
+                    _detailState.value = _detailState.value.copy(
+                        isLoading = false,
+                        detail = detail,
+                        selectedSeason = currentEp.seasonNumber,
+                        selectedEpisode = currentEp
+                    )
+                }
+                _activePlayback.value = active.copy(
+                    imdbId = resolvedImdb,
+                    logoUrl = resolvedLogo,
+                    episodeId = resolvedEpId,
+                    nextEpisodeTitle = nextEpLabel,
+                    sourceMemoryTitle = active.sourceMemoryTitle ?: detail.item,
+                    expectedRuntimeMinutes = active.expectedRuntimeMinutes ?: expectedRuntimeMinutes,
+                    episodeIntroTimings = hydratedEpIntro,
+                    seriesIntroTimings = hydratedSeriesIntro,
+                    seriesPreference = hydratedSeriesPref
+                )
+            }
+        } else if (cachedResumeLogo == null) {
+            resumeMetaJob = viewModelScope.launch {
+                val resolvedLogo = runSuspendCatching { repository.resolveHeroMeta(resumeSeriesItem).logoUrl }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: return@launch
+                val active = _activePlayback.value ?: return@launch
+                if (active.sessionId != targetSessionId) return@launch
+                _activePlayback.value = active.copy(logoUrl = resolvedLogo)
+            }
+        }
         return true
     }
 

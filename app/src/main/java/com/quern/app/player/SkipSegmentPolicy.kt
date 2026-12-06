@@ -1,5 +1,6 @@
 package com.quern.app.player
 
+import com.quern.app.data.local.SeriesSkipTimings
 import com.quern.app.data.metadata.DetectedSkipSegments
 import com.quern.app.domain.model.MediaType
 
@@ -12,6 +13,50 @@ import com.quern.app.domain.model.MediaType
  */
 object SkipSegmentPolicy {
     private const val SEEK_EOF_GUARD_MS = 2_000L
+    private const val FALLBACK_OUTRO_MIN_DURATION_MS = 10L * 60L * 1_000L
+    private const val FALLBACK_OUTRO_LEAD_MS = 45_000L
+    private const val FALLBACK_OUTRO_RATIO = 0.95
+    private const val SERIES_INTRO_MAX_END_RATIO = 0.20
+
+    /**
+     * Opt-in privacy gate for IntroDB lookups. When [introDbLookupEnabled] is false,
+     * [fetch] is never invoked and null is returned so zero requests are sent to introdb.app.
+     */
+    suspend fun fetchIntroDbSegmentsIfEnabled(
+        introDbLookupEnabled: Boolean,
+        fetch: suspend () -> DetectedSkipSegments?
+    ): DetectedSkipSegments? = if (introDbLookupEnabled) fetch() else null
+
+    /**
+     * Computes a fallback outro window for series episodes when no real outro/credits marker exists:
+     * starts at min(duration - 45 s, 0.95 * duration) when [mediaType] is SERIES, [hasNextEpisode]
+     * is true, and [durationMs] >= 10 minutes. Returns null otherwise.
+     */
+    fun fallbackOutroWindow(
+        mediaType: MediaType,
+        durationMs: Long,
+        hasNextEpisode: Boolean
+    ): Pair<Long, Long>? {
+        if (mediaType != MediaType.SERIES || !hasNextEpisode || durationMs < FALLBACK_OUTRO_MIN_DURATION_MS) {
+            return null
+        }
+        val startMs = minOf(
+            durationMs - FALLBACK_OUTRO_LEAD_MS,
+            (durationMs * FALLBACK_OUTRO_RATIO).toLong()
+        ).coerceIn(0L, durationMs - 1L)
+        return startMs to durationMs
+    }
+
+    /**
+     * Validates a series-level manual intro mark against the current episode's duration:
+     * only applies if the intro end falls within the first 20% of the episode duration.
+     */
+    fun isValidSeriesIntroMark(startMs: Long?, endMs: Long?, durationMs: Long): Boolean {
+        if (startMs == null || endMs == null || startMs < 0L || endMs <= startMs) return false
+        if (durationMs <= 0L) return false
+        val maxAllowedEndMs = (durationMs * SERIES_INTRO_MAX_END_RATIO).toLong()
+        return endMs <= maxAllowedEndMs && canMarkManualIntroPosition(endMs, durationMs)
+    }
 
     fun resolveEffectiveSegments(
         requestIntroStartMs: Long?,
@@ -21,7 +66,10 @@ object SkipSegmentPolicy {
         chapterSegments: DetectedSkipSegments?,
         introDbSegments: DetectedSkipSegments?,
         mediaType: MediaType,
-        durationMs: Long
+        durationMs: Long,
+        episodeIntroTimings: SeriesSkipTimings? = null,
+        seriesIntroTimings: SeriesSkipTimings? = null,
+        hasNextEpisode: Boolean = false
     ): DetectedSkipSegments {
         val recap = firstValidRange(
             listOf(
@@ -37,7 +85,12 @@ object SkipSegmentPolicy {
                 introDbSegments?.introStartMs to introDbSegments?.introEndMs
             ),
             durationMs = durationMs
-        )
+        ) ?: episodeIntroTimings?.takeIf {
+            mediaType == MediaType.SERIES && canMarkManualIntroEnd(it.introStartMs, it.introEndMs, durationMs)
+        }?.let { requireNotNull(it.introStartMs) to requireNotNull(it.introEndMs) }
+            ?: seriesIntroTimings?.takeIf {
+                mediaType == MediaType.SERIES && isValidSeriesIntroMark(it.introStartMs, it.introEndMs, durationMs)
+            }?.let { requireNotNull(it.introStartMs) to requireNotNull(it.introEndMs) }
         val outro = firstValidOutro(
             listOf(
                 requestOutroStartMs to requestOutroEndMs,
@@ -45,6 +98,10 @@ object SkipSegmentPolicy {
                 introDbSegments?.outroStartMs to introDbSegments?.outroEndMs
             ),
             durationMs = durationMs
+        ) ?: fallbackOutroWindow(
+            mediaType = mediaType,
+            durationMs = durationMs,
+            hasNextEpisode = hasNextEpisode
         )
 
         return DetectedSkipSegments(
@@ -68,6 +125,13 @@ object SkipSegmentPolicy {
             cleanEnd
         }
     }
+
+    fun canMarkManualIntroPosition(positionMs: Long, durationMs: Long): Boolean =
+        positionMs >= 0L && durationMs > SEEK_EOF_GUARD_MS && positionMs <= durationMs - SEEK_EOF_GUARD_MS
+
+    fun canMarkManualIntroEnd(startMs: Long?, endMs: Long?, durationMs: Long): Boolean =
+        startMs != null && startMs >= 0L && endMs != null && endMs > startMs &&
+            canMarkManualIntroPosition(endMs, durationMs)
 
     fun isInRange(positionMs: Long, startMs: Long?, endMs: Long?): Boolean {
         if (startMs == null || endMs == null || endMs <= startMs) return false

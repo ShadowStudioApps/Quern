@@ -56,7 +56,7 @@ import kotlinx.serialization.json.put
  * Never includes API keys, tokens, credentials, server URLs, or profile PINs.
  */
 @Serializable
-private data class NonSecretSettingsSnapshot(
+internal data class NonSecretSettingsSnapshot(
     val version: Int = 1,
     val language: String = AppLanguage.SYSTEM.name,
     val theme: String = AppThemePreset.ONYX.name,
@@ -91,6 +91,7 @@ private data class NonSecretSettingsSnapshot(
     val subtitleColorHex: Long = 0xFFFFFFFF,
     val audioLanguage: String = AudioLanguage.ORIGINAL.name,
     val skipIntroEnabled: Boolean = true,
+    val introDbLookupEnabled: Boolean = true,
     val skipOutroEnabled: Boolean = true,
     val autoPlayNext: Boolean = true,
     val nextEpisodeCountdownSec: Int = 10,
@@ -299,6 +300,7 @@ class SettingsStore(context: Context) {
                     ?.let { runCatching { AudioLanguage.valueOf(it) }.getOrNull() }
                     ?: curr.audioLanguage,
                 skipIntroEnabled = bool("skipIntroEnabled") ?: curr.skipIntroEnabled,
+                introDbLookupEnabled = bool("introDbLookupEnabled") ?: curr.introDbLookupEnabled,
                 skipOutroEnabled = bool("skipOutroEnabled") ?: curr.skipOutroEnabled,
                 autoPlayNext = bool("autoPlayNext") ?: curr.autoPlayNext,
                 nextEpisodeCountdownSec = int("nextEpisodeCountdownSec")
@@ -338,6 +340,7 @@ class SettingsStore(context: Context) {
             put("screenScalePercent", s.screenScalePercent)
             put("pluginsEnabled", s.pluginsEnabled)
             put("matchFrameRate", s.matchFrameRate)
+            put("introDbLookupEnabled", s.introDbLookupEnabled)
             put("stillWatchingEnabled", s.stillWatchingEnabled)
             put("stillWatchingEpisodes", s.stillWatchingEpisodes)
             put("maxResolutionCap", s.maxResolutionCap.name)
@@ -400,6 +403,8 @@ class SettingsStore(context: Context) {
                 pluginsEnabled = (values["pluginsEnabled"] as? JsonPrimitive)?.booleanOrNull ?: curr.pluginsEnabled,
                 matchFrameRate = (values["matchFrameRate"] as? JsonPrimitive)?.booleanOrNull
                     ?: curr.matchFrameRate,
+                introDbLookupEnabled = (values["introDbLookupEnabled"] as? JsonPrimitive)?.booleanOrNull
+                    ?: curr.introDbLookupEnabled,
                 stillWatchingEnabled = (values["stillWatchingEnabled"] as? JsonPrimitive)?.booleanOrNull
                     ?: curr.stillWatchingEnabled,
                 stillWatchingEpisodes = (values["stillWatchingEpisodes"] as? JsonPrimitive)?.intOrNull
@@ -460,6 +465,7 @@ class SettingsStore(context: Context) {
             subtitleColorHex = s.subtitleColorHex,
             audioLanguage = s.audioLanguage.name,
             skipIntroEnabled = s.skipIntroEnabled,
+            introDbLookupEnabled = s.introDbLookupEnabled,
             skipOutroEnabled = s.skipOutroEnabled,
             autoPlayNext = s.autoPlayNext,
             nextEpisodeCountdownSec = s.nextEpisodeCountdownSec,
@@ -531,6 +537,7 @@ class SettingsStore(context: Context) {
                 subtitleColorHex = snap.subtitleColorHex,
                 audioLanguage = runCatching { AudioLanguage.valueOf(snap.audioLanguage) }.getOrDefault(curr.audioLanguage),
                 skipIntroEnabled = snap.skipIntroEnabled,
+                introDbLookupEnabled = snap.introDbLookupEnabled,
                 skipOutroEnabled = snap.skipOutroEnabled,
                 autoPlayNext = snap.autoPlayNext,
                 nextEpisodeCountdownSec = snap.nextEpisodeCountdownSec.coerceIn(3, 30),
@@ -579,6 +586,7 @@ class SettingsStore(context: Context) {
         val audioLang = prefs.getString("audio_lang", defaults.audioLanguage.name)
             ?.let { runCatching { AudioLanguage.valueOf(it) }.getOrNull() } ?: defaults.audioLanguage
         val skipIntro = prefs.getBoolean("skip_intro", defaults.skipIntroEnabled)
+        val introDbLookup = prefs.getBoolean("intro_db_lookup", defaults.introDbLookupEnabled)
         val skipOutro = prefs.getBoolean("skip_outro", defaults.skipOutroEnabled)
         val autoPlayNext = prefs.getBoolean("auto_next", defaults.autoPlayNext)
         val countdown = prefs.getInt("next_countdown", defaults.nextEpisodeCountdownSec)
@@ -661,6 +669,7 @@ class SettingsStore(context: Context) {
             subtitleColorHex = subColor,
             audioLanguage = audioLang,
             skipIntroEnabled = skipIntro,
+            introDbLookupEnabled = introDbLookup,
             skipOutroEnabled = skipOutro,
             autoPlayNext = autoPlayNext,
             nextEpisodeCountdownSec = countdown,
@@ -723,6 +732,7 @@ class SettingsStore(context: Context) {
             .putLong("sub_color", s.subtitleColorHex)
             .putString("audio_lang", s.audioLanguage.name)
             .putBoolean("skip_intro", s.skipIntroEnabled)
+            .putBoolean("intro_db_lookup", s.introDbLookupEnabled)
             .putBoolean("skip_outro", s.skipOutroEnabled)
             .putBoolean("auto_next", s.autoPlayNext)
             .putInt("next_countdown", s.nextEpisodeCountdownSec)
@@ -778,6 +788,7 @@ class SettingsStore(context: Context) {
             "uiModeOverride",
             "screenScalePercent",
             "matchFrameRate",
+            "introDbLookupEnabled",
             "pluginsEnabled",
             "amoledPureBlack"
         )

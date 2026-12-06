@@ -1,6 +1,7 @@
 package com.quern.app.player
 
 import com.quern.app.data.SourceStreamGuard
+import com.quern.app.domain.model.Episode
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaType
 import com.quern.app.domain.model.WatchProgress
@@ -93,6 +94,53 @@ object SeriesPlaybackPolicy {
         }
     }
 
+    /**
+     * History is stored per episode. Use the parent ID only when the record supplies a known
+     * title ID format or a season/episode suffix that matches the recorded episode label.
+     */
+    fun continueWatchingTitleId(progress: WatchProgress): String {
+        val contentId = progress.contentId.trim()
+        if (progress.type != MediaType.SERIES) return contentId
+
+        val titleId = titleProgressKey(contentId)
+        if (imdbTitleId.matches(titleId) || tmdbTitleId.matches(titleId)) return titleId
+        // Server IDs identify opaque individual items and do not encode the series.
+        if (contentId.startsWith("srv:") || contentId.startsWith("dav:")) return contentId
+        val tag = progress.homeEpisodeTag() ?: return contentId
+        val episode = continueWatchingEpisodeLabel.matchEntire(tag) ?: return contentId
+        val suffix = continueWatchingEpisodeSuffix.matchEntire(contentId) ?: return contentId
+        val seasonNumber = episode.groupValues[1].toIntOrNull() ?: return contentId
+        val episodeNumber = episode.groupValues[2].toIntOrNull() ?: return contentId
+        if (suffix.groupValues[2].toIntOrNull() != seasonNumber ||
+            suffix.groupValues[3].toIntOrNull() != episodeNumber
+        ) return contentId
+        return suffix.groupValues[1]
+    }
+
+    private val imdbTitleId = Regex("tt[0-9]+")
+    private val tmdbTitleId = Regex("tmdb:(movie|series|tv):[0-9]+")
+    private val continueWatchingEpisodeLabel = Regex("""S([0-9]+)\s*E([0-9]+)""", RegexOption.IGNORE_CASE)
+    private val continueWatchingEpisodeSuffix = Regex("""(.+):([0-9]+):([0-9]+)""")
+
+    fun continueWatchingCardKey(progress: WatchProgress): String =
+        "${progress.type.stremioValue}:${continueWatchingTitleId(progress)}"
+
+    fun latestContinueWatchingCards(history: List<WatchProgress>): List<WatchProgress> =
+        history.sortedByDescending { it.updatedAt }.distinctBy(::continueWatchingCardKey)
+
+    fun continueWatchingDetailItem(progress: WatchProgress): MediaItem {
+        val titleId = continueWatchingTitleId(progress)
+        return MediaItem(
+            id = titleId,
+            title = progress.title,
+            type = progress.type,
+            posterUrl = progress.posterUrl,
+            backdropUrl = progress.backdropUrl,
+            imdbId = titleId.takeIf { imdbTitleId.matches(it) },
+            tmdbId = titleId.takeIf(tmdbTitleId::matches)?.substringAfterLast(':')?.toIntOrNull()
+        )
+    }
+
     data class HeroResumeState(
         val progress: WatchProgress,
         val episodeTag: String?,
@@ -172,5 +220,56 @@ object SeriesPlaybackPolicy {
         val season = match.groupValues[1].toIntOrNull() ?: return null
         val episode = match.groupValues[2].toIntOrNull() ?: return null
         return "S$season E$episode"
+    }
+
+    /**
+     * Resolves the current [Episode] and its immediate next [Episode] from a sorted series
+     * [episodes] list. Matches [currentEpisodeId] first, falling back to parsed season/episode
+     * numbers from [episodeLabel] or [contentId]. Handles end-of-season rollover (last episode
+     * of season N -> first episode of season N+1) and returns null for the last episode overall.
+     */
+    fun resolveEpisodeAndNext(
+        episodes: List<Episode>,
+        currentEpisodeId: String?,
+        contentId: String? = null,
+        episodeLabel: String? = null
+    ): Pair<Episode?, Episode?> {
+        if (episodes.isEmpty()) return null to null
+        val ordered = episodes.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+        val cleanEpId = currentEpisodeId?.trim()?.takeIf { it.isNotEmpty() }
+        var idx = if (cleanEpId != null) {
+            ordered.indexOfFirst { it.id == cleanEpId }
+        } else {
+            -1
+        }
+        if (idx < 0) {
+            val parsed = parseSeasonEpisodePair(episodeLabel, cleanEpId, contentId)
+            if (parsed != null) {
+                idx = ordered.indexOfFirst { it.seasonNumber == parsed.first && it.episodeNumber == parsed.second }
+            }
+        }
+        if (idx !in ordered.indices) return null to null
+        val current = ordered[idx]
+        val next = if (idx < ordered.lastIndex) ordered[idx + 1] else null
+        return current to next
+    }
+
+    private fun parseSeasonEpisodePair(
+        episodeLabel: String?,
+        episodeId: String?,
+        contentId: String?
+    ): Pair<Int, Int>? {
+        episodeLabel?.let { raw ->
+            labelSeasonEpisodePattern.find(raw)?.let { m ->
+                val s = m.groupValues[1].toIntOrNull()
+                val e = m.groupValues[2].toIntOrNull()
+                if (s != null && e != null) return s to e
+            }
+        }
+        val rawId = episodeId?.takeIf { it.isNotBlank() } ?: contentId?.takeIf { it.isNotBlank() } ?: return null
+        val match = trailingSeasonEpisodePattern.find(rawId.trim()) ?: return null
+        val s = match.groupValues[1].toIntOrNull() ?: return null
+        val e = match.groupValues[2].toIntOrNull() ?: return null
+        return s to e
     }
 }

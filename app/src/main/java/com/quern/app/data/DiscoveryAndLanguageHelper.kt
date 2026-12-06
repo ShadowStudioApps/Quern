@@ -12,7 +12,6 @@ import java.util.Locale
  * Pure helpers for Step 11 features:
  * - Arabic search normalization & script detection
  * - Kids profile genre filtering
- * - "I have 1 hour" (<= 60 min) quick discovery filter
  * - "Previously on..." previous episode lookup
  * - Rich pause screen remaining & ends-at clock formatter
  */
@@ -177,23 +176,6 @@ object DiscoveryAndLanguageHelper {
             if (safe.isEmpty()) null else row.copy(items = safe)
         }
     }
-
-    /**
-     * Returns true if [item] fits within [maxMinutes] (used for the "I have 1 hour" filter).
-     * Series episodes generally fit in <= 60 min when runtime is missing or <= maxMinutes;
-     * movies require an explicit runtime <= maxMinutes.
-     */
-    fun fitsWithinMinutes(item: MediaItem, maxMinutes: Int = 60): Boolean {
-        val parsed = SourceStreamGuard.parseRuntimeMinutes(item.runtime)
-        if (parsed != null && parsed > 0) return parsed <= maxMinutes
-        return item.type == MediaType.SERIES
-    }
-
-    fun filterRowsUnderMinutes(rows: List<CatalogRow>, maxMinutes: Int = 60): List<CatalogRow> =
-        rows.filterNot { it.id.startsWith("collection_") }.mapNotNull { row ->
-            val shortItems = row.items.filter { fitsWithinMinutes(it, maxMinutes) }
-            if (shortItems.isEmpty()) null else row.copy(items = shortItems)
-        }
 
     /**
      * Returns the episode immediately preceding [selectedEpisode] in season/episode order,

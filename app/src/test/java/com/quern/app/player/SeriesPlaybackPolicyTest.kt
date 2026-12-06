@@ -1,6 +1,7 @@
 package com.quern.app.player
 
 import com.quern.app.data.local.SeriesSkipTimings
+import com.quern.app.domain.model.Episode
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaType
 import com.quern.app.domain.model.WatchProgress
@@ -12,6 +13,51 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SeriesPlaybackPolicyTest {
+
+    @Test
+    fun continueWatchingKeepsTheMostRecentEpisodeAndItsResumePosition() {
+        val earlier = continueProgress("tt1234567:1:1", "S1 E1", updatedAt = 10L)
+        val latest = continueProgress("tt1234567:1:2", "S1 E2", updatedAt = 30L).copy(positionMs = 2_000L)
+        val otherSeries = continueProgress("tt7654321:1:1", "S1 E1", updatedAt = 20L)
+
+        assertEquals(listOf(latest, otherSeries), SeriesPlaybackPolicy.latestContinueWatchingCards(
+            listOf(earlier, otherSeries, latest)
+        ))
+        assertEquals(SeriesPlaybackPolicy.continueWatchingCardKey(earlier), SeriesPlaybackPolicy.continueWatchingCardKey(latest))
+    }
+
+    @Test
+    fun continueWatchingResolvesTmdbAndVerifiedAddonSeriesIdsWithoutMergingOpaqueIds() {
+        val tmdbEpisode = continueProgress("tmdb:series:404:1:2", "S1 E2", updatedAt = 10L)
+        val addonEpisode = continueProgress("fixture:series:demo:2:7", "S2 E7 • Fixture", updatedAt = 20L)
+        val opaqueFirst = continueProgress("srv:123:4", "S123 E4", updatedAt = 30L)
+        val opaqueSecond = continueProgress("srv:123:5", "S123 E5", updatedAt = 40L)
+        val film = continueProgress("tmdb:movie:404", "", updatedAt = 50L).copy(type = MediaType.MOVIE)
+
+        assertEquals("tmdb:series:404", SeriesPlaybackPolicy.continueWatchingDetailItem(tmdbEpisode).id)
+        assertEquals(404, SeriesPlaybackPolicy.continueWatchingDetailItem(tmdbEpisode).tmdbId)
+        assertEquals("fixture:series:demo", SeriesPlaybackPolicy.continueWatchingTitleId(addonEpisode))
+        assertEquals("fixture:series:demo:2:7", SeriesPlaybackPolicy.continueWatchingTitleId(
+            addonEpisode.copy(episodeLabel = "S2 E8")
+        ))
+        assertEquals("tmdb:movie:404", SeriesPlaybackPolicy.continueWatchingDetailItem(film).id)
+        assertEquals(listOf(film, opaqueSecond, opaqueFirst, addonEpisode, tmdbEpisode),
+            SeriesPlaybackPolicy.latestContinueWatchingCards(listOf(opaqueFirst, addonEpisode, tmdbEpisode, film, opaqueSecond)))
+    }
+
+    private fun continueProgress(contentId: String, label: String, updatedAt: Long) = WatchProgress(
+        contentId = contentId,
+        title = "Fixture title",
+        type = MediaType.SERIES,
+        posterUrl = null,
+        backdropUrl = null,
+        positionMs = 8_000L,
+        durationMs = 30_000L,
+        episodeId = contentId,
+        episodeLabel = label,
+        updatedAt = updatedAt
+    )
+
 
     @Test
     fun preloadRuleUsesOutroMarkerWhenPresent() {
@@ -270,5 +316,39 @@ class SeriesPlaybackPolicyTest {
         // Clearing all returns to empty
         val cleared = timings.clearRecap().clearIntro().clearOutro()
         assertTrue(cleared.isEmpty)
+    }
+
+    @Test
+    fun resolveEpisodeAndNextMapsMidSeasonSeasonBoundaryAndSeriesFinale() {
+        val episodes = listOf(
+            Episode(id = "tt1111111:2:1", seasonNumber = 2, episodeNumber = 1, title = "Season 2 Premiere"),
+            Episode(id = "tt1111111:1:1", seasonNumber = 1, episodeNumber = 1, title = "Pilot"),
+            Episode(id = "tt1111111:1:2", seasonNumber = 1, episodeNumber = 2, title = "Season 1 Finale"),
+            Episode(id = "tt1111111:2:2", seasonNumber = 2, episodeNumber = 2, title = "Series Finale")
+        )
+
+        // Mid-season: S1E1 -> S1E2
+        val (cur1, next1) = SeriesPlaybackPolicy.resolveEpisodeAndNext(episodes, "tt1111111:1:1")
+        assertEquals("tt1111111:1:1", cur1?.id)
+        assertEquals("tt1111111:1:2", next1?.id)
+
+        // Last episode of Season 1 -> First episode of Season 2
+        val (cur2, next2) = SeriesPlaybackPolicy.resolveEpisodeAndNext(episodes, "tt1111111:1:2")
+        assertEquals("tt1111111:1:2", cur2?.id)
+        assertEquals("tt1111111:2:1", next2?.id)
+
+        // Last episode overall -> null next episode
+        val (curLast, nextLast) = SeriesPlaybackPolicy.resolveEpisodeAndNext(episodes, "tt1111111:2:2")
+        assertEquals("tt1111111:2:2", curLast?.id)
+        assertNull(nextLast)
+
+        // Fallback matching by episodeLabel when episodeId format differs
+        val (curByLabel, nextByLabel) = SeriesPlaybackPolicy.resolveEpisodeAndNext(
+            episodes = episodes,
+            currentEpisodeId = "custom_id_s1e2",
+            episodeLabel = "S1 E2 • Season 1 Finale"
+        )
+        assertEquals("tt1111111:1:2", curByLabel?.id)
+        assertEquals("tt1111111:2:1", nextByLabel?.id)
     }
 }

@@ -71,6 +71,7 @@ A native media client for **Android TV / Google TV** and **Android phones**, bui
 - Official service endpoints are HTTPS-only. Plain HTTP is allowed only for user-entered addresses such as LAN media servers and self-hosted addons.
 - Plugins run in a separate isolated process with no access to your account, keys or files, and their network access is limited to declared public hosts.
 - Quern includes no ads or analytics. It checks GitHub for app updates and uses the Quern account service when you sign in.
+- Quern sends the title's IMDb ID and episode number to introdb.app to find intro and credits times, unless you turn off online intro timings in Settings → Playback; nothing else is sent.
 
 ---
 

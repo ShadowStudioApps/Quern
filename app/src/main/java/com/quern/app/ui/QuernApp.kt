@@ -106,6 +106,7 @@ import androidx.compose.ui.unit.sp
 import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import com.quern.app.data.metadata.IntroDbClient
+import com.quern.app.player.SkipSegmentPolicy
 import com.quern.app.data.stability.SafeModeController
 import com.quern.app.data.sync.PendingDeviceLink
 import com.quern.app.domain.model.AppThemePreset
@@ -113,6 +114,7 @@ import com.quern.app.domain.model.ContinueWatchingAction
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaType
 import com.quern.app.player.QuernPlayerScreen
+import com.quern.app.player.SeriesPlaybackPolicy
 import com.quern.app.ui.components.AmbientBlurredBackdrop
 import com.quern.app.ui.components.ContentFocusMemory
 import com.quern.app.ui.components.DeviceLinkApproveDialog
@@ -543,28 +545,30 @@ fun QuernApp(
                 onPlayNextEpisode = { isAuto -> viewModel.playNextEpisode(isAutoPlay = isAuto) },
                 onPreloadNextEpisode = { viewModel.preloadNextEpisodeForCurrentPlayback() },
                 onUserInteraction = { viewModel.onPlayerUserInteraction() },
-                onSaveSeriesSkipTimings = { timings -> viewModel.updateSeriesSkipTimings(timings) },
+                onSaveEpisodeIntroTimings = viewModel::updateEpisodeIntroTimings,
                 onSaveSeriesAudio = { lang, label -> viewModel.saveSeriesAudioPreference(lang, label) },
                 onSaveSeriesSubtitle = { disabled, lang, label -> viewModel.saveSeriesSubtitlePreference(disabled, lang, label) },
                 onFetchAutoSkipSegments = {
-                    val (season, episode) = IntroDbClient.parseSeasonEpisode(
-                        episodeId = playback.episodeId,
-                        contentId = playback.contentId,
-                        subtitle = playback.subtitle
-                    ) ?: (null to null)
-                    val resolvedImdb = IntroDbClient.extractImdbId(
-                        playback.imdbId,
-                        playback.sourceMemoryTitle?.imdbId,
-                        playback.sourceMemoryTitle?.id,
-                        playback.episodeId,
-                        playback.contentId
-                    )
-                    introDbClient.fetchSegments(
-                        imdbId = resolvedImdb,
-                        mediaType = playback.mediaType,
-                        season = season,
-                        episode = episode
-                    )
+                    SkipSegmentPolicy.fetchIntroDbSegmentsIfEnabled(settings.introDbLookupEnabled) {
+                        val (season, episode) = IntroDbClient.parseSeasonEpisode(
+                            episodeId = playback.episodeId,
+                            contentId = playback.contentId,
+                            subtitle = playback.subtitle
+                        ) ?: (null to null)
+                        val resolvedImdb = IntroDbClient.extractImdbId(
+                            playback.imdbId,
+                            playback.sourceMemoryTitle?.imdbId,
+                            playback.sourceMemoryTitle?.id,
+                            playback.episodeId,
+                            playback.contentId
+                        )
+                        introDbClient.fetchSegments(
+                            imdbId = resolvedImdb,
+                            mediaType = playback.mediaType,
+                            season = season,
+                            episode = episode
+                        )
+                    }
                 },
                 onResolveStream = { stream -> viewModel.resolveStreamForPlayer(stream) },
                 onActiveStreamChanged = { stream -> viewModel.onPlayerActiveStreamChanged(stream) },
@@ -723,28 +727,12 @@ fun QuernApp(
                                         val resumedDirect = settings.continueWatchingAction == ContinueWatchingAction.RESUME_DIRECT &&
                                             viewModel.resumeWatchProgress(progress)
                                         if (!resumedDirect) {
-                                            openItemDetail(
-                                                MediaItem(
-                                                    id = progress.contentId.substringBefore(":"),
-                                                    title = progress.title,
-                                                    type = progress.type,
-                                                    posterUrl = progress.posterUrl,
-                                                    backdropUrl = progress.backdropUrl
-                                                )
-                                            )
+                                            openItemDetail(SeriesPlaybackPolicy.continueWatchingDetailItem(progress))
                                         }
                                     },
                                     onResumeDirect = { progress ->
                                         if (!viewModel.resumeWatchProgress(progress)) {
-                                            openItemDetail(
-                                                MediaItem(
-                                                    id = progress.contentId.substringBefore(":"),
-                                                    title = progress.title,
-                                                    type = progress.type,
-                                                    posterUrl = progress.posterUrl,
-                                                    backdropUrl = progress.backdropUrl
-                                                )
-                                            )
+                                            openItemDetail(SeriesPlaybackPolicy.continueWatchingDetailItem(progress))
                                         }
                                     },
                                     onResolveHeroMeta = { item -> viewModel.resolveHeroMeta(item) },

@@ -441,6 +441,10 @@ class QuernRepository(
 
     private val heroMetaCache = ConcurrentHashMap<String, MediaItem>()
 
+    fun cachedLogoUrl(item: MediaItem): String? =
+        item.logoUrl?.takeIf { it.isNotBlank() }
+            ?: heroMetaCache["${item.type.stremioValue}_${item.id}"]?.logoUrl?.takeIf { it.isNotBlank() }
+
     /**
      * Enriches a hero item with its transparent title logo, runtime, and genres from Stremio meta
      * addons (or TMDB `/images` if the user configured a TMDB key). Cached per session.

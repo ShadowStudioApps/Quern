@@ -181,7 +181,8 @@ fun HomeScreen(
     val context = LocalContext.current
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     var localSelectedCategory by remember { mutableStateOf("All") }
-    val selectedCategory = screenMemory?.homeSelectedCategory ?: localSelectedCategory
+    val rawSelectedCategory = screenMemory?.homeSelectedCategory ?: localSelectedCategory
+    val selectedCategory = if (rawSelectedCategory == "Under1h") "All" else rawSelectedCategory
     var heroResetSignal by remember { mutableIntStateOf(0) }
     // Focus changes land here first (no recomposition); debounced at 220ms into activeHeroState so
     // ONLY HomeAmbientBackdropLayer and HomeHeroSection recompose — never HomeScreen, LazyColumn, or rows.
@@ -220,16 +221,17 @@ fun HomeScreen(
         if (!showContinueWatching) {
             emptyList()
         } else {
+            val latestCards = SeriesPlaybackPolicy.latestContinueWatchingCards(continueWatching)
             when (continueWatchingSort) {
-                ContinueWatchingSort.RECENT -> continueWatching.sortedByDescending { it.updatedAt }
-                ContinueWatchingSort.PROGRESS_DESC -> continueWatching.sortedByDescending { it.progressFraction }
-                ContinueWatchingSort.TITLE_AZ -> continueWatching.sortedBy { it.title.lowercase() }
+                ContinueWatchingSort.RECENT -> latestCards
+                ContinueWatchingSort.PROGRESS_DESC -> latestCards.sortedByDescending { it.progressFraction }
+                ContinueWatchingSort.TITLE_AZ -> latestCards.sortedBy { it.title.lowercase() }
             }
         }
     }
 
     val continueWatchingByBaseId = remember(sortedContinueWatching) {
-        sortedContinueWatching.associateBy { SeriesPlaybackPolicy.titleProgressKey(it.contentId) }
+        sortedContinueWatching.associateBy { SeriesPlaybackPolicy.continueWatchingTitleId(it) }
     }
 
     val catalogItemsById = remember(rows) {
@@ -258,14 +260,8 @@ fun HomeScreen(
     val onContinueItemFocused = remember(pendingHeroFocus, pendingPreloadItems, catalogItemsById, sortedContinueWatching) {
         { progress: WatchProgress, idx: Int ->
             fun toMedia(wp: WatchProgress): MediaItem {
-                val bId = SeriesPlaybackPolicy.titleProgressKey(wp.contentId)
-                return catalogItemsById[bId] ?: MediaItem(
-                    id = bId,
-                    title = wp.title,
-                    type = wp.type,
-                    posterUrl = wp.posterUrl,
-                    backdropUrl = wp.backdropUrl
-                )
+                val titleId = SeriesPlaybackPolicy.continueWatchingTitleId(wp)
+                return catalogItemsById[titleId] ?: SeriesPlaybackPolicy.continueWatchingDetailItem(wp)
             }
             pendingHeroFocus.value = toMedia(progress) to idx
             val nextTwo = buildList(2) {
@@ -287,7 +283,6 @@ fun HomeScreen(
                 val items = r.items.filter { it.type == MediaType.SERIES }
                 if (items.isEmpty()) null else r.copy(items = items)
             }
-            "Under1h" -> DiscoveryAndLanguageHelper.filterRowsUnderMinutes(kidsFiltered, maxMinutes = 60)
             "Servers" -> kidsFiltered.filter {
                 it.origin in setOf(SourceOrigin.JELLYFIN, SourceOrigin.EMBY, SourceOrigin.PLEX, SourceOrigin.WEBDAV)
             }
@@ -1393,7 +1388,9 @@ private fun ContinueWatchingRow(
             }
         }
         val resolvedRestoreIndex = if (restoreItemKey != null && items.isNotEmpty()) {
-            val exact = items.indexOfFirst { it.contentId == restoreItemKey }
+            val exact = items.indexOfFirst {
+                SeriesPlaybackPolicy.continueWatchingCardKey(it) == restoreItemKey || it.contentId == restoreItemKey
+            }
             if (exact >= 0) exact else restoreItemIndex.coerceIn(0, items.lastIndex)
         } else -1
         val restoreRequester = remember { FocusRequester() }
@@ -1424,7 +1421,12 @@ private fun ContinueWatchingRow(
                 ),
                 horizontalArrangement = Arrangement.spacedBy(cardGap)
             ) {
-                itemsIndexed(items, key = { _, it -> it.contentId }, contentType = { _, _ -> "cw_card" }) { index, progress ->
+                itemsIndexed(
+                    items,
+                    key = { _, progress -> SeriesPlaybackPolicy.continueWatchingCardKey(progress) },
+                    contentType = { _, _ -> "cw_card" }
+                ) { index, progress ->
+                    val cardKey = SeriesPlaybackPolicy.continueWatchingCardKey(progress)
                     val isFirst = index == 0
                     val isRestoreTarget = index == resolvedRestoreIndex
                     if (isFirst && firstItemFocusRequester != null && onFirstItemAttachedChanged != null) {
@@ -1443,7 +1445,7 @@ private fun ContinueWatchingRow(
                     } else {
                         progress.episodeLabel?.trim()?.takeIf { it.length == 4 && it.all(Char::isDigit) }
                     }
-                    val catalogMatch = catalogItemsById[SeriesPlaybackPolicy.titleProgressKey(progress.contentId)]
+                    val catalogMatch = catalogItemsById[SeriesPlaybackPolicy.continueWatchingTitleId(progress)]
                     val cwCandidates = remember(
                         progress.backdropUrl,
                         progress.posterUrl,
@@ -1514,12 +1516,12 @@ private fun ContinueWatchingRow(
                                 onFocusChangedState = { focused = it },
                                 onFocused = {
                                     onSaveScroll?.invoke(cwListState.firstVisibleItemIndex, cwListState.firstVisibleItemScrollOffset)
-                                    onItemSelectedKey?.invoke(progress.contentId, index)
+                                    onItemSelectedKey?.invoke(cardKey, index)
                                     onItemFocused?.invoke(progress, index)
                                 },
                                 onClick = {
                                     onSaveScroll?.invoke(cwListState.firstVisibleItemIndex, cwListState.firstVisibleItemScrollOffset)
-                                    onItemSelectedKey?.invoke(progress.contentId, index)
+                                    onItemSelectedKey?.invoke(cardKey, index)
                                     onClick(progress)
                                 }
                             )

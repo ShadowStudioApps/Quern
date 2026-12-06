@@ -37,13 +37,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -166,6 +170,7 @@ import com.quern.app.domain.model.SubtitleLanguage
 import com.quern.app.domain.model.SubtitleTrack
 import com.quern.app.ui.components.QuernBrandMark
 import com.quern.app.ui.components.tvClickable
+import com.quern.app.ui.components.bidiIsolate
 import com.quern.app.ui.theme.LocalQuernAccent
 import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LumaCyan
@@ -188,6 +193,7 @@ data class PlaybackRequest(
     val imdbId: String? = null,
     val posterUrl: String? = null,
     val backdropUrl: String? = null,
+    val logoUrl: String? = null,
     val episodeId: String? = null,
     val nextEpisodeTitle: String? = null,
     val stream: StreamSource,
@@ -203,7 +209,8 @@ data class PlaybackRequest(
     val availableSources: List<StreamSource> = emptyList(),
     val failoverQueue: List<StreamSource> = emptyList(),
     val pauseForStillWatching: Boolean = false,
-    val seriesSkipTimings: SeriesSkipTimings? = null,
+    val episodeIntroTimings: SeriesSkipTimings? = null,
+    val seriesIntroTimings: SeriesSkipTimings? = null,
     val seriesPreference: SeriesPreference? = null
 )
 
@@ -279,7 +286,7 @@ fun QuernPlayerScreen(
     onPlayNextEpisode: (isAutoPlay: Boolean) -> Unit = {},
     onPreloadNextEpisode: () -> Unit = {},
     onUserInteraction: () -> Unit = {},
-    onSaveSeriesSkipTimings: (SeriesSkipTimings) -> Unit = {},
+    onSaveEpisodeIntroTimings: (Long, SeriesSkipTimings) -> Unit = { _, _ -> },
     onSaveSeriesAudio: (language: String?, label: String?) -> Unit = { _, _ -> },
     onSaveSeriesSubtitle: (disabled: Boolean, language: String?, label: String?) -> Unit = { _, _, _ -> },
     onFetchAutoSkipSegments: suspend () -> DetectedSkipSegments? = { null },
@@ -298,7 +305,7 @@ fun QuernPlayerScreen(
     val palette = LocalQuernPalette.current
     val isAr = settings.effectiveLanguage == AppLanguage.ARABIC
     var engineNotice by remember { mutableStateOf<String?>(null) }
-    var seekToast by remember { mutableStateOf<String?>(null) }
+    var seekToast by remember(request.sessionId) { mutableStateOf<String?>(null) }
 
     val switchedSourceText = qString(R.string.player_switched_source)
     val switchingSourceText = qString(R.string.player_switching_source)
@@ -412,6 +419,12 @@ fun QuernPlayerScreen(
     var finishEpisodeAndStop by remember(request.sessionId) { mutableStateOf(false) }
     var showEndOfSeasonCard by remember(request.sessionId) { mutableStateOf(false) }
     var showEngineDialog by remember { mutableStateOf(false) }
+    var manualIntroPositionMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
+    var pendingIntroStartMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
+    val canSetManualIntro = settings.skipIntroEnabled && request.mediaType == MediaType.SERIES &&
+        !request.episodeId.isNullOrBlank()
+    val hasManualIntroMark = request.episodeIntroTimings?.hasValidIntro == true ||
+        request.seriesIntroTimings?.hasValidIntro == true
     var showSwitchSourceDialog by remember(request.sessionId) { mutableStateOf(false) }
     var switchDialogNotice by remember(request.sessionId) { mutableStateOf<String?>(null) }
     var resolvingManualSourceId by remember(request.sessionId) { mutableStateOf<String?>(null) }
@@ -447,7 +460,7 @@ fun QuernPlayerScreen(
 
     val anyModalOpen = showAudioDialog || showSubtitleDialog || showSpeedDialog ||
         showEngineDialog || showSwitchSourceDialog || showSubtitleSyncBar ||
-        showStillWatchingDialog || showWatchTogetherDialog
+        showStillWatchingDialog || showWatchTogetherDialog || manualIntroPositionMs != null
 
     var detectedRecapStartMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
     var detectedRecapEndMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
@@ -457,11 +470,13 @@ fun QuernPlayerScreen(
     var detectedOutroEndMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
     var autoSkipSegments by remember(request.sessionId) { mutableStateOf<DetectedSkipSegments?>(null) }
 
-    LaunchedEffect(request.sessionId) {
-        autoSkipSegments = runCatching { onFetchAutoSkipSegments() }.getOrNull()
+    LaunchedEffect(request.sessionId, settings.introDbLookupEnabled) {
+        autoSkipSegments = SkipSegmentPolicy.fetchIntroDbSegmentsIfEnabled(settings.introDbLookupEnabled) {
+            runCatching { onFetchAutoSkipSegments() }.getOrNull()
+        }
     }
 
-    // 100% automatic detection for Recap / Intro / Outro (MKV/MP4 chapters + IntroDB)
+    // Use saved episode timing when the automatic intro markers are unavailable.
     val chapterSegments = DetectedSkipSegments(
         recapStartMs = detectedRecapStartMs,
         recapEndMs = detectedRecapEndMs,
@@ -478,9 +493,13 @@ fun QuernPlayerScreen(
         chapterSegments = chapterSegments,
         introDbSegments = autoSkipSegments,
         mediaType = request.mediaType,
-        durationMs = durationMs
+        durationMs = durationMs,
+        episodeIntroTimings = request.episodeIntroTimings,
+        seriesIntroTimings = request.seriesIntroTimings,
+        hasNextEpisode = !request.nextEpisodeTitle.isNullOrBlank()
     )
-    val skipBlockingModal = showSubtitleSyncBar || showWatchTogetherDialog || showStillWatchingDialog
+    val skipBlockingModal = showSubtitleSyncBar || showWatchTogetherDialog || showStillWatchingDialog ||
+        manualIntroPositionMs != null
     val effectiveRecapStartMs = effectiveSegments.recapStartMs
     val effectiveRecapEndMs = effectiveSegments.recapEndMs
     val hasRealRecapMarkers = effectiveRecapStartMs != null && effectiveRecapEndMs != null
@@ -711,6 +730,7 @@ fun QuernPlayerScreen(
             showSubtitleSyncBar -> showSubtitleSyncBar = false
             showWatchTogetherDialog -> showWatchTogetherDialog = false
             showSwitchSourceDialog -> showSwitchSourceDialog = false
+            manualIntroPositionMs != null -> manualIntroPositionMs = null
             showEngineDialog -> showEngineDialog = false
             showAudioDialog -> showAudioDialog = false
             showSubtitleDialog -> showSubtitleDialog = false
@@ -1377,6 +1397,13 @@ fun QuernPlayerScreen(
                     view.player = exoPlayer
                 }
                 view.resizeMode = resizeMode
+                view.subtitleView?.setBottomPaddingFraction(
+                    if (controlsVisible) {
+                        0.28f
+                    } else {
+                        androidx.media3.ui.SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION
+                    }
+                )
             },
             onRelease = { view ->
                 if (playbackView === view) playbackView = null
@@ -1394,19 +1421,20 @@ fun QuernPlayerScreen(
             )
         }
 
-        // Full-Bleed Cinema Backdrop Starting Screen (Screenshot #2) or Animated Logo on re-buffer
+        // Full-Bleed Cinema Title-Card Starting Screen (first load) or lighter overlay on re-buffer / switch
         if ((isBuffering || !hasRenderedFirstFrame || isSwitchingSource) && errorMessage == null) {
             val statusText = when {
                 isSwitchingSource -> switchingSourceText
-                isAr -> "جاري بدء التشغيل..."
-                else -> "Starting stream..."
+                else -> qString(R.string.player_starting_stream)
             }
+            val spacedEpisodeCode = compactEpisodeCode?.replaceFirst("E", " E")
             QuernPlayerLoadingOverlay(
                 title = request.title,
                 backdropUrl = request.backdropUrl ?: request.posterUrl,
+                logoUrl = request.logoUrl,
                 showFullBackdrop = !hasRenderedFirstFrame && !isSwitchingSource,
-                subtitle = if (!compactEpisodeCode.isNullOrBlank()) {
-                    "$compactEpisodeCode  ·  $statusText"
+                subtitle = if (!spacedEpisodeCode.isNullOrBlank()) {
+                    "$spacedEpisodeCode · $statusText"
                 } else {
                     statusText
                 },
@@ -1691,7 +1719,7 @@ fun QuernPlayerScreen(
                         )
                     }
                     Text(
-                        text = if (compactEpisodeCode != null) "${request.title} · $compactEpisodeCode" else request.title,
+                        text = if (compactEpisodeCode != null) "${bidiIsolate(request.title)} · $compactEpisodeCode" else bidiIsolate(request.title),
                         color = Color.White,
                         fontSize = 28.sp,
                         fontFamily = FontFamily.Serif,
@@ -1968,9 +1996,9 @@ fun QuernPlayerScreen(
                 ) {
                     // Title & Compact Stream Metadata (matches Quern PC cinema header)
                     val headlineTitle = if (!compactEpisodeCode.isNullOrBlank()) {
-                        "${request.title} · $compactEpisodeCode"
+                        "${bidiIsolate(request.title)} · $compactEpisodeCode"
                     } else {
-                        request.title
+                        bidiIsolate(request.title)
                     }
                     val streamMetaParts = remember(
                         activeStream.id,
@@ -2298,6 +2326,52 @@ fun QuernPlayerScreen(
                             }
                         )
 
+                        // 6c. Mark intro (series only: 1st press = start, 2nd press = end, clear when saved)
+                        if (canSetManualIntro && durationMs > 0L) {
+                            val introStartToast = qString(R.string.player_mark_intro_start_toast)
+                            val introSavedToast = qString(R.string.player_mark_intro_saved_toast)
+                            val introClearedToast = qString(R.string.player_mark_intro_cleared_toast)
+                            val markIntroLabel = when {
+                                pendingIntroStartMs != null -> qString(R.string.player_mark_intro_end)
+                                hasManualIntroMark -> qString(R.string.player_clear_intro_mark)
+                                else -> qString(R.string.player_mark_intro)
+                            }
+                            PlayerPillButton(
+                                label = markIntroLabel,
+                                isPrimary = pendingIntroStartMs != null,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                onClick = {
+                                    val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                    val pendingStart = pendingIntroStartMs
+                                    when {
+                                        pendingStart != null -> {
+                                            if (SkipSegmentPolicy.canMarkManualIntroEnd(pendingStart, pos, durationMs)) {
+                                                onSaveEpisodeIntroTimings(
+                                                    request.sessionId,
+                                                    SeriesSkipTimings(introStartMs = pendingStart, introEndMs = pos)
+                                                )
+                                                pendingIntroStartMs = null
+                                                introDismissed = false
+                                                seekToast = introSavedToast
+                                            } else {
+                                                pendingIntroStartMs = pos
+                                                seekToast = introStartToast
+                                            }
+                                        }
+                                        hasManualIntroMark -> {
+                                            onSaveEpisodeIntroTimings(request.sessionId, SeriesSkipTimings())
+                                            pendingIntroStartMs = null
+                                            seekToast = introClearedToast
+                                        }
+                                        else -> {
+                                            pendingIntroStartMs = pos
+                                            seekToast = introStartToast
+                                        }
+                                    }
+                                }
+                            )
+                        }
+
                         // 6d. Watch Together (multi-profile sync when household has > 1 profile)
                         if (settings.profiles.size > 1) {
                             PlayerMinimalIconButton(
@@ -2415,6 +2489,20 @@ fun QuernPlayerScreen(
             confirmButton = {
                 PlayerPillButton(label = if (isAr) "إغلاق" else "Close", isPrimary = false, onClick = { showEngineDialog = false })
             }
+        )
+    }
+
+    manualIntroPositionMs?.let { positionMs ->
+        ManualIntroDialog(
+            positionMs = positionMs,
+            durationMs = durationMs,
+            timings = request.episodeIntroTimings ?: SeriesSkipTimings(),
+            onSave = { timings ->
+                onSaveEpisodeIntroTimings(request.sessionId, timings)
+                introDismissed = false
+                manualIntroPositionMs = null
+            },
+            onDismiss = { manualIntroPositionMs = null }
         )
     }
 
@@ -2830,6 +2918,77 @@ private fun PlayerMinimalIconButton(
 }
 
 @Composable
+private fun ManualIntroDialog(
+    positionMs: Long,
+    durationMs: Long,
+    timings: SeriesSkipTimings,
+    onSave: (SeriesSkipTimings) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val canMarkStart = SkipSegmentPolicy.canMarkManualIntroPosition(positionMs, durationMs)
+    val canMarkEnd = SkipSegmentPolicy.canMarkManualIntroEnd(timings.introStartMs, positionMs, durationMs)
+    val closeFocus = remember { FocusRequester() }
+    val palette = LocalQuernPalette.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surfaceElevated,
+        title = { Text(qString(R.string.player_manual_intro_title), color = Color.White) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    qString(R.string.player_manual_intro_position, formatDuration(positionMs)),
+                    color = Color.White
+                )
+                Text(
+                    qString(
+                        R.string.player_manual_intro_range,
+                        timings.introStartMs?.let(::formatDuration) ?: "—",
+                        timings.introEndMs?.let(::formatDuration) ?: "—"
+                    ),
+                    color = Color.White
+                )
+                if (canMarkStart) {
+                    PlayerPillButton(
+                        label = qString(R.string.player_manual_intro_mark_start),
+                        isPrimary = false,
+                        onClick = { onSave(timings.copy(introStartMs = positionMs, introEndMs = null)) }
+                    )
+                }
+                if (canMarkEnd) {
+                    PlayerPillButton(
+                        label = qString(R.string.player_manual_intro_mark_end),
+                        isPrimary = false,
+                        onClick = { onSave(timings.copy(introEndMs = positionMs)) }
+                    )
+                }
+                if (timings.introStartMs != null) {
+                    PlayerPillButton(
+                        label = qString(R.string.player_skip_clear),
+                        isPrimary = false,
+                        onClick = { onSave(timings.clearIntro()) }
+                    )
+                }
+                if (!timings.hasValidIntro) {
+                    Text(qString(R.string.player_manual_intro_help), color = Color.White)
+                }
+            }
+        },
+        confirmButton = {
+            PlayerPillButton(
+                label = qString(R.string.common_cancel),
+                isPrimary = false,
+                modifier = Modifier.focusRequester(closeFocus),
+                onClick = onDismiss
+            )
+        }
+    )
+    LaunchedEffect(closeFocus) {
+        withFrameNanos { }
+        runCatching { closeFocus.requestFocus() }
+    }
+}
+
+@Composable
 private fun PlayerPillButton(
     label: String,
     isPrimary: Boolean,
@@ -2884,13 +3043,17 @@ private fun PlayerPillButton(
                 )
             }
         } else {
-            Text(
-                text = label,
-                color = fg,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Bold,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-            )
+            ) {
+                Text(
+                    text = label,
+                    color = fg,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }
@@ -3247,19 +3410,19 @@ private fun formatDuration(ms: Long): String {
 }
 
 /**
- * Full-Bleed Cinema Backdrop Loading Overlay (Matches user reference Screenshot #2!):
- * Shows atmospheric Movie/Series backdrop + subtle breathing Quern icon + dramatic bold title + "Starting stream..."
+ * Cinematic first-load title card (sharp backdrop + static scrim + title logo + pulsing status line)
+ * and lighter Quern brand overlay for mid-playback re-buffering or source switching.
  */
 @Composable
 private fun QuernPlayerLoadingOverlay(
     title: String,
     backdropUrl: String?,
+    logoUrl: String?,
     showFullBackdrop: Boolean,
     subtitle: String,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val palette = LocalQuernPalette.current
     val infinite = rememberInfiniteTransition(label = "quernPlayerLoader")
 
     val pulseAlphaState = infinite.animateFloat(
@@ -3271,6 +3434,126 @@ private fun QuernPlayerLoadingOverlay(
         ),
         label = "statusPulse"
     )
+
+    if (showFullBackdrop) {
+        val backdropReq = remember(backdropUrl) {
+            if (backdropUrl.isNullOrBlank()) null else {
+                ImageRequest.Builder(context)
+                    .data(backdropUrl)
+                    .size(1280, 720)
+                    .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                    .crossfade(false)
+                    .build()
+            }
+        }
+        val cleanLogoUrl = logoUrl?.trim()?.takeIf { it.isNotEmpty() }
+        val logoReq = remember(cleanLogoUrl) {
+            if (cleanLogoUrl == null) null else {
+                ImageRequest.Builder(context)
+                    .data(cleanLogoUrl)
+                    .size(900, 400)
+                    .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                    .crossfade(false)
+                    .build()
+            }
+        }
+        var logoLoaded by remember(cleanLogoUrl) { mutableStateOf(false) }
+        var logoFailed by remember(cleanLogoUrl) { mutableStateOf(false) }
+        val logoFadeAlpha by animateFloatAsState(
+            targetValue = if (logoLoaded) 1f else 0f,
+            animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+            label = "titleLogoFadeIn"
+        )
+
+        BoxWithConstraints(
+            modifier = modifier.background(Color.Black)
+        ) {
+            val logoMaxWidth = maxWidth * 0.46f
+            val logoMaxHeight = maxHeight * 0.26f
+
+            if (backdropReq != null) {
+                AsyncImage(
+                    model = backdropReq,
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // Single cached vertical scrim draw (no per-frame gradient allocation, no blur)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val scrimBrush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Black.copy(alpha = 0.35f),
+                                0.5f to Color.Black.copy(alpha = 0.45f),
+                                1.0f to Color.Black.copy(alpha = 0.75f)
+                            )
+                        )
+                        onDrawBehind {
+                            drawRect(brush = scrimBrush)
+                        }
+                    }
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 42.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Spacer(Modifier.weight(0.42f))
+
+                Box(
+                    modifier = Modifier.sizeIn(maxWidth = logoMaxWidth, maxHeight = logoMaxHeight),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (logoReq != null && !logoFailed) {
+                        AsyncImage(
+                            model = logoReq,
+                            contentDescription = title,
+                            contentScale = ContentScale.Fit,
+                            onSuccess = { logoLoaded = true },
+                            onError = { logoFailed = true },
+                            modifier = Modifier
+                                .sizeIn(maxWidth = logoMaxWidth, maxHeight = logoMaxHeight)
+                                .graphicsLayer { alpha = logoFadeAlpha }
+                        )
+                    } else {
+                        Text(
+                            text = bidiIsolate(title),
+                            color = Color.White,
+                            fontSize = 42.sp,
+                            lineHeight = 48.sp,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(28.dp))
+
+                Text(
+                    text = subtitle,
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.graphicsLayer { alpha = pulseAlphaState.value * 0.80f }
+                )
+
+                Spacer(Modifier.weight(0.58f))
+            }
+        }
+        return
+    }
+
+    // Lighter overlay for re-buffering and source switching (unchanged)
     val logoScaleState = infinite.animateFloat(
         initialValue = 0.94f,
         targetValue = 1.06f,
@@ -3281,42 +3564,10 @@ private fun QuernPlayerLoadingOverlay(
         label = "logoPulse"
     )
 
-    val imgReq = remember(backdropUrl) {
-        if (backdropUrl.isNullOrBlank()) null else {
-            ImageRequest.Builder(context)
-                .data(backdropUrl)
-                .size(1280, 720)
-                .crossfade(true)
-                .build()
-        }
-    }
-
     Box(
-        modifier = modifier.background(if (showFullBackdrop) Color.Black else Color.Black.copy(alpha = 0.45f)),
+        modifier = modifier.background(Color.Black.copy(alpha = 0.45f)),
         contentAlignment = Alignment.Center
     ) {
-        if (showFullBackdrop && imgReq != null) {
-            AsyncImage(
-                model = imgReq,
-                contentDescription = title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.Black.copy(alpha = 0.55f),
-                                0.5f to Color.Black.copy(alpha = 0.52f),
-                                1.0f to Color.Black.copy(alpha = 0.88f)
-                            )
-                        )
-                    )
-            )
-        }
-
         Column(
             modifier = Modifier.padding(horizontal = 42.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -3331,20 +3582,6 @@ private fun QuernPlayerLoadingOverlay(
                     }
             ) {
                 QuernBrandMark(size = 42.dp)
-            }
-
-            if (showFullBackdrop) {
-                Text(
-                    text = title.uppercase(),
-                    color = Color.White,
-                    fontSize = 42.sp,
-                    lineHeight = 46.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 1.6.sp,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
 
             Text(

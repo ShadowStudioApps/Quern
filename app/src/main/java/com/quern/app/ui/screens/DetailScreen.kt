@@ -103,6 +103,7 @@ import com.quern.app.domain.model.StreamSource
 import com.quern.app.ui.DetailUiState
 import com.quern.app.ui.components.AmbientBlurredBackdrop
 import com.quern.app.ui.components.HERO_DECODE_HEIGHT_PX
+import com.quern.app.ui.components.bidiIsolate
 import com.quern.app.ui.components.HERO_DECODE_WIDTH_PX
 import com.quern.app.ui.components.HeroMeltTransformation
 import com.quern.app.ui.components.LumaBadgeChip
@@ -729,7 +730,7 @@ fun DetailScreen(
                                         Text(
                                             text = qString(
                                                 R.string.detail_previously_on_title,
-                                                "S${previouslyOn.seasonNumber}E${previouslyOn.episodeNumber} · ${previouslyOn.title}"
+                                                "S${previouslyOn.seasonNumber}E${previouslyOn.episodeNumber} · ${bidiIsolate(previouslyOn.title)}"
                                             ),
                                             color = palette.accent,
                                             fontSize = 12.sp,
@@ -889,7 +890,7 @@ fun DetailScreen(
                                                     }
                                                 }
                                                 Text(
-                                                    text = displayEpTitle,
+                                                    text = bidiIsolate(displayEpTitle),
                                                     color = if (focused) palette.onAccent else Color.White,
                                                     fontSize = 12.sp,
                                                     fontWeight = FontWeight.SemiBold,

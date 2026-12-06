@@ -309,6 +309,7 @@ private fun isGroupModified(
             settings.audioLanguage != d.audioLanguage ||
             settings.audioVolumeBoostEnabled != d.audioVolumeBoostEnabled ||
             settings.skipIntroEnabled != d.skipIntroEnabled ||
+            settings.introDbLookupEnabled != d.introDbLookupEnabled ||
             settings.skipOutroEnabled != d.skipOutroEnabled ||
             settings.autoPlayNext != d.autoPlayNext ||
             settings.nextEpisodeCountdownSec != d.nextEpisodeCountdownSec ||
@@ -588,7 +589,8 @@ fun SettingsScreen(
         entry(qString(R.string.settings_seek_step), "seek skip step seconds تقديم ترجيع ثواني", SettingsGroup.PLAYBACK, 3)
         entry(qString(R.string.playback_audio_lang_title), "audio language volume boost صوت لغة رفع الصوت", SettingsGroup.PLAYBACK, 4)
         entry(qString(R.string.settings_subtitles_group), "subtitles caption language size color background timing offset ترجمة لون توقيت خلفية", SettingsGroup.PLAYBACK, 5)
-        entry(qString(R.string.playback_automation_title), "auto-play next countdown still watching episodes skip intro outro تشغيل تلقائي ما زلت تشاهد تخطي النهاية", SettingsGroup.PLAYBACK, 6)
+        entry(qString(R.string.playback_automation_title), "auto-play next countdown still watching episodes skip intro outro introdb online intro timings تشغيل تلقائي ما زلت تشاهد تخطي النهاية توقيتات المقدمة", SettingsGroup.PLAYBACK, 6)
+        entry(qString(R.string.playback_introdb_lookup_label), "introdb introdb.app online intro timings skip intro credits privacy توقيتات المقدمة عبر الإنترنت الخصوصية", SettingsGroup.PLAYBACK, 6)
         entry(qString(R.string.playback_sub_lang_title), "caption language لغة الترجمة", SettingsGroup.PLAYBACK, 5)
         entry(qString(R.string.playback_sub_style_title), "preview subtitle appearance معاينة مظهر الترجمة", SettingsGroup.PLAYBACK, 5)
         entry(qString(R.string.playback_device_filter_title), "source filter device 4k 1080p 720p dolby vision remux cached فلتر مصادر دقة كاش دولبي", SettingsGroup.PLAYBACK, 7)
@@ -781,6 +783,7 @@ fun SettingsScreen(
                                 audioLanguage = d.audioLanguage,
                                 audioVolumeBoostEnabled = d.audioVolumeBoostEnabled,
                                 skipIntroEnabled = d.skipIntroEnabled,
+                                introDbLookupEnabled = d.introDbLookupEnabled,
                                 skipOutroEnabled = d.skipOutroEnabled,
                                 autoPlayNext = d.autoPlayNext,
                                 nextEpisodeCountdownSec = d.nextEpisodeCountdownSec,
@@ -2207,6 +2210,12 @@ private fun PlaybackSectionPane(
                     onCheckedChange = { v -> onUpdateSettings { it.copy(skipIntroEnabled = v) } }
                 )
                 HelpTextLine(qString(R.string.playback_skip_intro_help))
+                SettingToggleRow(
+                    label = qString(R.string.playback_introdb_lookup_label),
+                    checked = settings.introDbLookupEnabled,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(introDbLookupEnabled = v) } }
+                )
+                HelpTextLine(qString(R.string.playback_introdb_lookup_help))
             }
         }
 
