@@ -70,6 +70,7 @@ class TmdbClient(
     private val logoCache = ConcurrentHashMap<String, String>()
     private val imdbToTmdbCache = ConcurrentHashMap<String, Int>()
     private val castCreditsCache = ConcurrentHashMap<String, TmdbCastCredits>()
+    private val recommendationsCache = ConcurrentHashMap<String, List<MediaItem>>()
     private val homeRowCache = ConcurrentHashMap<String, Pair<Long, CatalogRow>>()
 
     /**
@@ -146,6 +147,7 @@ class TmdbClient(
         vault?.putString(KEY_LANG, nextLang)
         if (prevLang != nextLang) {
             homeRowCache.clear()
+            recommendationsCache.clear()
         }
     }
 
@@ -348,6 +350,69 @@ class TmdbClient(
         cacheCastCredits(tmdbKey, fetched)
         cacheCastCredits(primaryKey, fetched)
         fetched.takeIf { it.names.isNotEmpty() }
+    }
+
+    /**
+     * Fetches TMDB recommendations for Details ("More like this"), falling back to `/similar`
+     * when recommendations returns fewer than [MORE_LIKE_THIS_MIN_RECS] unique items.
+     * Excludes the title itself, deduplicates, caps at [MORE_LIKE_THIS_LIMIT], and caches per title.
+     */
+    suspend fun fetchRecommendations(item: MediaItem): List<MediaItem> = withContext(Dispatchers.IO) {
+        val cfg = getConfig()
+        if (!cfg.isConfigured) return@withContext emptyList()
+
+        val directTmdbId = extractTmdbId(item)
+        val imdbId = item.imdbId?.takeIf { it.startsWith("tt") }
+            ?: item.id.takeIf { it.startsWith("tt") }
+        val rawId = directTmdbId?.toString() ?: imdbId.orEmpty()
+        if (rawId.isBlank()) return@withContext emptyList()
+
+        val primaryKey = "${cfg.language}_${item.type.stremioValue}_$rawId"
+        recommendationsCache[primaryKey]?.let { return@withContext it }
+
+        val resolvedTmdbId = directTmdbId
+            ?: imdbId?.let { resolveTmdbIdFromImdb(it, item.type, cfg) }
+            ?: run {
+                cacheRecommendations(primaryKey, emptyList())
+                return@withContext emptyList()
+            }
+
+        val tmdbKey = "${cfg.language}_${item.type.stremioValue}_$resolvedTmdbId"
+        recommendationsCache[tmdbKey]?.let { cached ->
+            cacheRecommendations(primaryKey, cached)
+            return@withContext cached
+        }
+
+        val pathType = if (item.type == MediaType.SERIES) "tv" else "movie"
+        val recommendations = fetchList("/$pathType/$resolvedTmdbId/recommendations", item.type, cfg)
+        val initialMerged = mergeRecommendationsAndSimilar(
+            recommendations = recommendations,
+            similar = emptyList(),
+            excludeTmdbId = resolvedTmdbId,
+            excludeItemId = item.id,
+            excludeImdbId = imdbId
+        )
+        val finalList = if (initialMerged.size < MORE_LIKE_THIS_MIN_RECS) {
+            val similar = fetchList("/$pathType/$resolvedTmdbId/similar", item.type, cfg)
+            mergeRecommendationsAndSimilar(
+                recommendations = recommendations,
+                similar = similar,
+                excludeTmdbId = resolvedTmdbId,
+                excludeItemId = item.id,
+                excludeImdbId = imdbId
+            )
+        } else {
+            initialMerged
+        }
+
+        cacheRecommendations(tmdbKey, finalList)
+        cacheRecommendations(primaryKey, finalList)
+        finalList
+    }
+
+    private fun cacheRecommendations(key: String, items: List<MediaItem>) {
+        if (recommendationsCache.size >= 200) recommendationsCache.clear()
+        recommendationsCache[key] = items
     }
 
     private suspend fun resolveTmdbIdFromImdb(
@@ -584,6 +649,37 @@ class TmdbClient(
         private const val KEY_API = "tmdb_api_key"
         private const val KEY_LANG = "tmdb_lang"
         private const val HOME_ROW_CACHE_TTL_MS = 15L * 60L * 1000L
+        internal const val MORE_LIKE_THIS_MIN_RECS = 6
+        internal const val MORE_LIKE_THIS_LIMIT = 20
+
+        internal fun mergeRecommendationsAndSimilar(
+            recommendations: List<MediaItem>,
+            similar: List<MediaItem>,
+            excludeTmdbId: Int?,
+            excludeItemId: String? = null,
+            excludeImdbId: String? = null,
+            limit: Int = MORE_LIKE_THIS_LIMIT
+        ): List<MediaItem> {
+            val seenIds = HashSet<String>()
+            val seenTmdbIds = HashSet<Int>()
+            val result = ArrayList<MediaItem>(minOf(limit, recommendations.size + similar.size))
+
+            fun consider(candidate: MediaItem) {
+                if (result.size >= limit) return
+                if (excludeTmdbId != null && candidate.tmdbId == excludeTmdbId) return
+                if (!excludeItemId.isNullOrBlank() && candidate.id == excludeItemId) return
+                if (!excludeImdbId.isNullOrBlank() && candidate.imdbId == excludeImdbId) return
+                val candTmdb = candidate.tmdbId
+                if (candTmdb != null && !seenTmdbIds.add(candTmdb)) return
+                val compositeKey = "${candidate.type}_${candidate.id}"
+                if (!seenIds.add(compositeKey)) return
+                result.add(candidate)
+            }
+
+            recommendations.forEach(::consider)
+            similar.forEach(::consider)
+            return result
+        }
 
         private val EMPTY_CAST_CREDITS = TmdbCastCredits(emptyList(), emptyMap(), emptyMap())
 

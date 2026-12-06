@@ -357,6 +357,7 @@
     <string name="detail_season_n">Season %1$d</string>
     <string name="detail_cast">Cast</string>
     <string name="detail_trailers">Trailers</string>
+    <string name="detail_more_like_this">More like this</string>
     <string name="detail_trailer_chip">Trailer</string>
     <string name="detail_official_trailer">OFFICIAL TRAILER</string>
     <string name="detail_series_details">Series Details</string>

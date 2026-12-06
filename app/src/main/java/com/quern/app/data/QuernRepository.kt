@@ -514,6 +514,9 @@ class QuernRepository(
         return TmdbClient.mergeCastCredits(detail, credits)
     }
 
+    suspend fun loadRecommendations(item: MediaItem): List<MediaItem> =
+        tmdbClient.fetchRecommendations(item)
+
     suspend fun loadStreamsAndSubtitles(
         detail: MediaDetail,
         episodeId: String? = null

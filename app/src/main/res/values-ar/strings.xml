@@ -357,6 +357,7 @@
     <string name="detail_season_n">الموسم %1$d</string>
     <string name="detail_cast">طاقم التمثيل</string>
     <string name="detail_trailers">الإعلانات</string>
+    <string name="detail_more_like_this">أعمال مشابهة</string>
     <string name="detail_trailer_chip">إعلان</string>
     <string name="detail_official_trailer">الإعلان الرسمي</string>
     <string name="detail_series_details">تفاصيل المسلسل</string>

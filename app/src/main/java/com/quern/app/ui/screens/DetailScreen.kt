@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
@@ -55,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -95,19 +98,25 @@ import com.quern.app.data.DeviceSourceFilter
 import com.quern.app.data.HonestSourceInfo
 import com.quern.app.data.SourceSelectionReason
 import com.quern.app.data.SourceStreamGuard
+import com.quern.app.domain.model.CardCornerPreset
+import com.quern.app.domain.model.CardShapePreset
+import com.quern.app.domain.model.CardSizePreset
 import com.quern.app.domain.model.Episode
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaType
 import com.quern.app.domain.model.SourceOrigin
 import com.quern.app.domain.model.StreamSource
 import com.quern.app.ui.DetailUiState
+import com.quern.app.ui.DetailsBackStackEntry
 import com.quern.app.ui.components.AmbientBlurredBackdrop
 import com.quern.app.ui.components.HERO_DECODE_HEIGHT_PX
 import com.quern.app.ui.components.bidiIsolate
 import com.quern.app.ui.components.HERO_DECODE_WIDTH_PX
 import com.quern.app.ui.components.HeroMeltTransformation
 import com.quern.app.ui.components.LumaBadgeChip
+import com.quern.app.ui.components.LumaPosterCard
 import com.quern.app.ui.components.QuernAlertDialog
+import com.quern.app.ui.components.QuernHomeSpacing
 import com.quern.app.ui.components.tvClickable
 import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LumaAmber
@@ -134,9 +143,17 @@ fun DetailScreen(
     state: DetailUiState,
     isFavorite: Boolean,
     isTv: Boolean,
+    cardSize: CardSizePreset = CardSizePreset.STANDARD,
+    cardShape: CardShapePreset = CardShapePreset.PORTRAIT,
+    cardCorner: CardCornerPreset = CardCornerPreset.ROUNDED,
+    showPosterLabels: Boolean = true,
     hideEpisodeSpoilers: Boolean = false,
     watchedEpisodeIds: Set<String> = emptySet(),
+    pendingRestore: DetailsBackStackEntry? = null,
+    restoreNonce: Int = 0,
+    onRestoreConsumed: () -> Unit = {},
     onBack: () -> Unit,
+    onOpenRelatedItem: (MediaItem, DetailsBackStackEntry) -> Unit = { _, _ -> },
     onToggleFavorite: (MediaItem) -> Unit,
     onSelectSeason: (Int) -> Unit,
     onSelectEpisode: (Episode) -> Unit,
@@ -475,18 +492,25 @@ fun DetailScreen(
                 // STAGE 1: FULL-BLEED CINEMA DETAIL PAGE (Matches Images #2 & #3!)
                 // Title + Metadata + Big White Play Pill + Cast Circles + Trailers + Movie Details
                 // =========================================================================
-                val playCtaFocus = remember { FocusRequester() }
-                val moreBtnFocus = remember { FocusRequester() }
-                var showMoreMenu by remember { mutableStateOf(false) }
-                var pendingMoreFocusReturn by remember { mutableStateOf(false) }
+                val sessionKey = state.sessionId
+                val playCtaFocus = remember(sessionKey) { FocusRequester() }
+                val moreBtnFocus = remember(sessionKey) { FocusRequester() }
+                var showMoreMenu by remember(sessionKey) { mutableStateOf(false) }
+                var pendingMoreFocusReturn by remember(sessionKey) { mutableStateOf(false) }
                 val windowInfo = LocalWindowInfo.current
+                val matchingRestore = pendingRestore?.takeIf { it.matches(item) }
+                var restoreInProgress by remember(sessionKey) { mutableStateOf(matchingRestore != null) }
+                var initialFocusHandled by remember(sessionKey) { mutableStateOf(false) }
                 val hasResume = SourceStreamGuard.effectiveStartPositionMs(
                     state.savedPositionMs,
                     state.savedDurationMs
                 ) > 5_000L
 
-                LaunchedEffect(Unit) {
-                    if (isTv) runCatching { playCtaFocus.requestFocus() }
+                LaunchedEffect(sessionKey) {
+                    if (isTv && !restoreInProgress && !initialFocusHandled) {
+                        initialFocusHandled = true
+                        runCatching { playCtaFocus.requestFocus() }
+                    }
                 }
 
                 LaunchedEffect(showMoreMenu, windowInfo.isWindowFocused, pendingMoreFocusReturn) {
@@ -516,10 +540,75 @@ fun DetailScreen(
                     }
 
                     val navBarBottom = if (isTv) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                    val detailsListState = rememberLazyListState()
-                    val castListState = rememberLazyListState()
-                    val firstCastFocus = remember { FocusRequester() }
+                    val detailsListState = remember(sessionKey) {
+                        LazyListState(
+                            firstVisibleItemIndex = matchingRestore?.scrollIndex ?: 0,
+                            firstVisibleItemScrollOffset = matchingRestore?.scrollOffset ?: 0
+                        )
+                    }
+                    val castListState = remember(sessionKey) { LazyListState() }
+                    val moreLikeThisListState = remember(sessionKey) {
+                        LazyListState(
+                            firstVisibleItemIndex = matchingRestore?.moreLikeThisScrollIndex ?: 0,
+                            firstVisibleItemScrollOffset = matchingRestore?.moreLikeThisScrollOffset ?: 0
+                        )
+                    }
+                    val firstCastFocus = remember(sessionKey) { FocusRequester() }
+                    val trailerFocus = remember(sessionKey) { FocusRequester() }
+                    val moreLikeThisTargetFocus = remember(sessionKey) { FocusRequester() }
+                    var lastFocusedRecIndex by remember(sessionKey) {
+                        mutableIntStateOf(matchingRestore?.focusedMoreLikeThisIndex ?: 0)
+                    }
                     val detailFocusScope = rememberCoroutineScope()
+
+                    LaunchedEffect(sessionKey, restoreNonce, state.recommendationsLoaded, state.recommendations.size) {
+                        val restore = pendingRestore?.takeIf { it.matches(item) } ?: return@LaunchedEffect
+                        if (!state.recommendationsLoaded && state.recommendations.isEmpty()) return@LaunchedEffect
+
+                        if (state.recommendations.isEmpty()) {
+                            restoreInProgress = false
+                            initialFocusHandled = true
+                            onRestoreConsumed()
+                            if (isTv) {
+                                withFrameNanos { }
+                                runCatching { playCtaFocus.requestFocus() }
+                            }
+                            return@LaunchedEffect
+                        }
+
+                        val targetIdx = restore.resolveRestoreCardIndex(state.recommendations)
+                        lastFocusedRecIndex = targetIdx
+
+                        // Scroll vertical column first so "More like this" is composed and its LazyRow attaches.
+                        detailsListState.scrollToItem(restore.scrollIndex, restore.scrollOffset)
+                        withFrameNanos { }
+                        withFrameNanos { }
+
+                        // Scroll horizontal row to the exact saved position before requesting focus.
+                        moreLikeThisListState.scrollToItem(
+                            restore.moreLikeThisScrollIndex,
+                            restore.moreLikeThisScrollOffset
+                        )
+                        withFrameNanos { }
+
+                        val targetVisible = moreLikeThisListState.layoutInfo.visibleItemsInfo.any { it.index == targetIdx }
+                        if (!targetVisible && targetIdx >= 0) {
+                            moreLikeThisListState.scrollToItem(targetIdx)
+                            withFrameNanos { }
+                        }
+
+                        if (isTv) {
+                            val ok = runCatching { moreLikeThisTargetFocus.requestFocus(); true }.getOrDefault(false)
+                            if (!ok) {
+                                withFrameNanos { }
+                                runCatching { moreLikeThisTargetFocus.requestFocus() }
+                            }
+                        }
+                        restoreInProgress = false
+                        initialFocusHandled = true
+                        onRestoreConsumed()
+                    }
+
                     LazyColumn(
                         state = detailsListState,
                         modifier = Modifier.fillMaxSize(),
@@ -527,7 +616,7 @@ fun DetailScreen(
                             start = if (isTv) 36.dp else if (isCompactDetail) 14.dp else 20.dp,
                             end = if (isTv) 36.dp else if (isCompactDetail) 14.dp else 20.dp,
                             top = if (isTv) 22.dp else 14.dp,
-                            bottom = if (isTv) 72.dp else navBarBottom + 36.dp
+                            bottom = if (isTv) 72.dp else navBarBottom + 104.dp
                         ),
                         verticalArrangement = Arrangement.spacedBy(if (isCompactDetail) 18.dp else 22.dp)
                     ) {
@@ -1019,6 +1108,12 @@ fun DetailScreen(
                                 Column(
                                     modifier = Modifier
                                         .width(214.dp)
+                                        .focusRequester(trailerFocus)
+                                        .focusProperties {
+                                            if (state.recommendations.isNotEmpty()) {
+                                                down = moreLikeThisTargetFocus
+                                            }
+                                        }
                                         .tvClickable(
                                             onFocusChangedState = { trailerFocused = it },
                                             onClick = {
@@ -1092,6 +1187,68 @@ fun DetailScreen(
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
+                                }
+                            }
+                        }
+
+                        // MORE LIKE THIS SECTION (TMDB recommendations / similar)
+                        if (state.recommendations.isNotEmpty()) {
+                            item(key = "more_like_this_section") {
+                                val recGap = QuernHomeSpacing.cardHorizontalGap(LocalQuernLayout.current)
+                                val clampedFocusIdx = lastFocusedRecIndex.coerceIn(0, state.recommendations.lastIndex)
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        text = qString(R.string.detail_more_like_this),
+                                        color = Color.White,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    LazyRow(
+                                        state = moreLikeThisListState,
+                                        contentPadding = PaddingValues(top = 6.dp, bottom = 10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(recGap)
+                                    ) {
+                                        itemsIndexed(
+                                            items = state.recommendations,
+                                            key = { _, rec -> "rec_${rec.type}_${rec.id}" },
+                                            contentType = { _, _ -> "poster" }
+                                        ) { index, recItem ->
+                                            val recKey = "${recItem.type}_${recItem.id}"
+                                            val isFocusTarget = index == clampedFocusIdx
+                                            LumaPosterCard(
+                                                item = recItem,
+                                                cardSize = cardSize,
+                                                cardShape = cardShape,
+                                                cardCorner = cardCorner,
+                                                showPosterLabels = showPosterLabels,
+                                                onClick = {
+                                                    onOpenRelatedItem(
+                                                        recItem,
+                                                        DetailsBackStackEntry(
+                                                            item = item,
+                                                            scrollIndex = detailsListState.firstVisibleItemIndex,
+                                                            scrollOffset = detailsListState.firstVisibleItemScrollOffset,
+                                                            moreLikeThisScrollIndex = moreLikeThisListState.firstVisibleItemIndex,
+                                                            moreLikeThisScrollOffset = moreLikeThisListState.firstVisibleItemScrollOffset,
+                                                            focusedMoreLikeThisKey = recKey,
+                                                            focusedMoreLikeThisIndex = index
+                                                        )
+                                                    )
+                                                },
+                                                onFocused = {
+                                                    if (!restoreInProgress) lastFocusedRecIndex = index
+                                                },
+                                                modifier = Modifier
+                                                    .then(
+                                                        if (isFocusTarget) Modifier.focusRequester(moreLikeThisTargetFocus)
+                                                        else Modifier
+                                                    )
+                                                    .focusProperties {
+                                                        up = trailerFocus
+                                                    }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

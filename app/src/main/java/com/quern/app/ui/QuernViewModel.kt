@@ -107,6 +107,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class DetailUiState(
+    val sessionId: Long = 0L,
     val isLoading: Boolean = false,
     val detail: MediaDetail? = null,
     val selectedSeason: Int = 1,
@@ -121,7 +122,9 @@ data class DetailUiState(
     val savedDurationMs: Long = 0L,
     val bestSourceId: String? = null,
     val bestSourceReason: SourceSelectionReason? = null,
-    val deviceSourceFilter: DeviceSourceFilter = DeviceSourceFilter()
+    val deviceSourceFilter: DeviceSourceFilter = DeviceSourceFilter(),
+    val recommendations: List<MediaItem> = emptyList(),
+    val recommendationsLoaded: Boolean = false
 )
 
 class QuernViewModel(
@@ -732,7 +735,9 @@ class QuernViewModel(
 
     private var homeJob: Job? = null
     private var detailJob: Job? = null
+    private var detailSessionCounter: Long = 0L
     private var castEnrichJob: Job? = null
+    private var recommendationsJob: Job? = null
     private var streamsJob: Job? = null
     private var pluginStreamsJob: Job? = null
     private var bestSourceJob: Job? = null
@@ -983,6 +988,10 @@ class QuernViewModel(
         cancelNextEpisodePreload()
         detailJob?.cancel()
         detailJob = null
+        castEnrichJob?.cancel()
+        castEnrichJob = null
+        recommendationsJob?.cancel()
+        recommendationsJob = null
         streamsJob?.cancel()
         streamsJob = null
         playStreamJob?.cancel()
@@ -1199,21 +1208,31 @@ class QuernViewModel(
     fun openDetail(item: MediaItem) {
         detailJob?.cancel()
         castEnrichJob?.cancel()
+        recommendationsJob?.cancel()
         streamsJob?.cancel()
         pluginStreamsJob?.cancel()
         pluginStreamsJob = null
         bestSourceJob?.cancel()
         cancelNextEpisodePreload()
         consecutiveAutoPlayedEpisodes = 0
+        val sessionId = ++detailSessionCounter
+        // Reset state synchronously so the old Details title and recommendations are never
+        // observed alongside a new pendingRestore during the async watch-progress lookup.
+        _detailState.value = DetailUiState(
+            sessionId = sessionId,
+            isLoading = true,
+            detail = MediaDetail(item),
+            isLoadingStreams = true,
+            recommendationsLoaded = false
+        )
         detailJob = viewModelScope.launch {
             val initialProgress = runSuspendCatching { repository.getSavedWatchProgress(item.id) }.getOrNull()
-            _detailState.value = DetailUiState(
-                isLoading = true,
-                detail = MediaDetail(item),
-                isLoadingStreams = true,
-                savedPositionMs = initialProgress?.positionMs ?: 0L,
-                savedDurationMs = initialProgress?.durationMs ?: 0L
-            )
+            if (initialProgress != null && _detailState.value.sessionId == sessionId) {
+                _detailState.value = _detailState.value.copy(
+                    savedPositionMs = initialProgress.positionMs,
+                    savedDurationMs = initialProgress.durationMs
+                )
+            }
 
             // For movies whose ID is already known, kick off stream loading immediately in parallel with metadata
             val canPreloadMovieStreams = item.type == MediaType.MOVIE && (
@@ -1285,6 +1304,18 @@ class QuernViewModel(
                     ) {
                         _detailState.value = _detailState.value.copy(detail = enriched)
                     }
+                }
+            }
+
+            recommendationsJob = viewModelScope.launch {
+                val recs = runSuspendCatching {
+                    repository.loadRecommendations(detail.item)
+                }.getOrDefault(emptyList())
+                if (_detailState.value.sessionId == sessionId) {
+                    _detailState.value = _detailState.value.copy(
+                        recommendations = recs,
+                        recommendationsLoaded = true
+                    )
                 }
             }
 

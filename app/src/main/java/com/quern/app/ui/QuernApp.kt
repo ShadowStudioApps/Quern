@@ -237,6 +237,9 @@ fun QuernApp(
         var showingDetail by rememberSaveable { mutableStateOf(false) }
         var openDetailId by rememberSaveable { mutableStateOf<String?>(null) }
         var openDetailType by rememberSaveable { mutableStateOf<String?>(null) }
+        val detailsBackStack = remember { DetailsBackStack() }
+        var pendingDetailRestore by remember { mutableStateOf<DetailsBackStackEntry?>(null) }
+        var detailRestoreNonce by remember { mutableIntStateOf(0) }
         var showDiagnosticReportDialog by remember { mutableStateOf(false) }
         var openFolder by remember(settings.activeProfileId) {
             mutableStateOf<CollectionFolder?>(null)
@@ -348,13 +351,27 @@ fun QuernApp(
 
         val snackbarHostState = remember { SnackbarHostState() }
 
+        val handleDetailBack: () -> Unit = {
+            val previous = detailsBackStack.pop()
+            if (previous != null) {
+                pendingDetailRestore = previous
+                detailRestoreNonce += 1
+                openDetailId = previous.item.id
+                openDetailType = previous.item.type.name
+                viewModel.openDetail(previous.item)
+            } else {
+                pendingDetailRestore = null
+                viewModel.closeDetail()
+                showingDetail = false
+                openDetailId = null
+                openDetailType = null
+                if (currentTab == QuernTab.HOME && openFolder != null) folderMemory.requestSearchRestore()
+                else screenMemory.requestRestoreForTab(currentTab)
+            }
+        }
+
         BackHandler(enabled = showingDetail) {
-            viewModel.closeDetail()
-            showingDetail = false
-            openDetailId = null
-            openDetailType = null
-            if (currentTab == QuernTab.HOME && openFolder != null) folderMemory.requestSearchRestore()
-            else screenMemory.requestRestoreForTab(currentTab)
+            handleDetailBack()
         }
         BackHandler(enabled = !showingDetail && currentTab != QuernTab.HOME) {
             currentTab = QuernTab.HOME
@@ -624,9 +641,20 @@ fun QuernApp(
         }
 
         val openItemDetail: (MediaItem) -> Unit = { item ->
+            detailsBackStack.clear()
+            pendingDetailRestore = null
             openDetailId = item.id
             openDetailType = item.type.name
             viewModel.openDetail(item)
+            showingDetail = true
+        }
+
+        val openRelatedDetail: (MediaItem, DetailsBackStackEntry) -> Unit = { nextItem, snapshot ->
+            detailsBackStack.push(snapshot)
+            pendingDetailRestore = null
+            openDetailId = nextItem.id
+            openDetailType = nextItem.type.name
+            viewModel.openDetail(nextItem)
             showingDetail = true
         }
 
@@ -691,16 +719,17 @@ fun QuernApp(
                         state = detailState,
                         isFavorite = isFav,
                         isTv = isTv,
+                        cardSize = settings.cardSize,
+                        cardShape = settings.cardShape,
+                        cardCorner = settings.cardCorner,
+                        showPosterLabels = settings.showPosterLabels,
                         hideEpisodeSpoilers = settings.hideEpisodeSpoilers,
                         watchedEpisodeIds = watchedEpIds,
-                        onBack = {
-                            viewModel.closeDetail()
-                            showingDetail = false
-                            openDetailId = null
-                            openDetailType = null
-                            if (currentTab == QuernTab.HOME && openFolder != null) folderMemory.requestSearchRestore()
-                            else screenMemory.requestRestoreForTab(currentTab)
-                        },
+                        pendingRestore = pendingDetailRestore,
+                        restoreNonce = detailRestoreNonce,
+                        onRestoreConsumed = { pendingDetailRestore = null },
+                        onBack = handleDetailBack,
+                        onOpenRelatedItem = openRelatedDetail,
                         onToggleFavorite = { item -> viewModel.toggleFavorite(item, isFav) },
                         onSelectSeason = { viewModel.selectSeason(it) },
                         onSelectEpisode = { viewModel.selectEpisode(it) },
@@ -709,6 +738,8 @@ fun QuernApp(
                             viewModel.playBestSource(startOver = startOver, onNoPlayableSource = onNoPlayable)
                         },
                         onCastClick = { personName, personId ->
+                            detailsBackStack.clear()
+                            pendingDetailRestore = null
                             viewModel.closeDetail()
                             showingDetail = false
                             screenMemory.searchPendingRestore = null
