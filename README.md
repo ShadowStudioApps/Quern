@@ -11,6 +11,8 @@ A native media client for **Android TV / Google TV** and **Android phones**, bui
 | ![Home on Android TV](docs/screenshots/home.jpg) | ![Details page](docs/screenshots/details.jpg) |
 | **Crystal themes** | **Plugins** |
 | ![Six crystal themes](docs/screenshots/themes.jpg) | ![Plugins settings](docs/screenshots/plugins.jpg) |
+| **Previously on** | **Honest source badges** |
+| ![Previously on recap in Details](docs/screenshots/previously-on.jpg) | ![Source badges for cache, resolution, Dolby Vision, audio, codec and size](docs/screenshots/sources.jpg) |
 
 <sub>Screenshots from a Google TV Streamer. Artwork comes from TMDB through the user's own setup.</sub>
 
@@ -47,14 +49,15 @@ A native media client for **Android TV / Google TV** and **Android phones**, bui
 
 ### Playback
 - Media3 ExoPlayer with HLS and DASH. Preferred audio and subtitle language, subtitle size, colour and sync offset, playback speed, aspect ratio, and buffer presets for 4K remuxes.
-- Resume from where you stopped, including instant Continue Watching resume for series with background next-episode preload, Up Next, "Still watching?", Skip Recap/Intro/Outro (chapters, IntroDB or your own series mark), per-series audio/subtitle/addon memory, Watch Together, and Finish Episode & Stop.
+- Resume from where you stopped, including instant Continue Watching resume for series with background next-episode preload, Up Next, "Still watching?", per-series audio/subtitle/addon memory, Watch Together, and Finish Episode & Stop.
+- **Automatic Skip Recap/Intro/Credits:** found from the file's chapters (including Matroska chapters) and IntroDB, with the season's intro reused when other episodes agree. Chapter marks and names appear on the seek bar.
 - **Play / Resume** selects a source directly with honest source badges, per-device source filters, and per-device codec failure learning. Early failures can switch sources automatically, and manual source switching keeps your playback position. Source results stay on the device.
 - TV frame-rate matching restores the prior display mode when you exit. **Playback info** shows video, audio, refresh rate, buffer and dropped frames.
 - **Dolby Vision profile 7** (dual-layer UHD Blu-ray remuxes): on devices without a profile 7 decoder, Quern plays the HEVC base layer as HDR10 instead of failing. Other Dolby Vision profiles play natively when the device supports them.
 - Optional external player: VLC, MX Player, Just Player, mpv and other installed players.
 
 ### Profiles, sync and backup
-- Multiple profiles with an optional PIN lock, Kids mode (age-rating filtering across Home, Search and actor credits), and Spoiler Shield (hides unwatched episode titles, thumbnails and Previously On recaps). PINs are stored hashed, with lockout after repeated wrong attempts.
+- Multiple profiles with an optional PIN lock, Kids profiles (chosen when the profile is created; only kid-rated titles on Home, Search, Continue Watching and actor credits), and Spoiler Shield (hides unwatched episode titles, thumbnails and Previously On recaps). PINs are stored hashed, with lockout after repeated wrong attempts.
 - Choose from 45 original crystal avatars or a custom avatar URL, and a background for each profile.
 - A Quern account syncs addons, plugin repositories, collections, supported service settings, profiles, favorites and watch progress. TV and phone settings sync separately.
 - Move a subset of your settings and enabled addon URLs with a portable sync code (`QUERN1:…`).
@@ -71,7 +74,7 @@ A native media client for **Android TV / Google TV** and **Android phones**, bui
 - Official service endpoints are HTTPS-only. Plain HTTP is allowed only for user-entered addresses such as LAN media servers and self-hosted addons.
 - Plugins run in a separate isolated process with no access to your account, keys or files, and their network access is limited to declared public hosts.
 - Quern includes no ads or analytics. It checks GitHub for app updates and uses the Quern account service when you sign in.
-- Quern sends the title's IMDb ID and episode number to introdb.app to find intro and credits times, unless you turn off online intro timings in Settings → Playback; nothing else is sent.
+- Quern sends the title's IMDb ID and season/episode numbers (and, to reuse a season intro, those of up to three nearby episodes) to introdb.app to find recap, intro and credits times, unless you turn off online intro timings in Settings → Playback; nothing else is sent. To read chapters, Quern requests the first part of the video file from the same host that is already playing it.
 
 ---
 
