@@ -109,9 +109,9 @@ private enum class AvatarPickerTab(@StringRes val labelRes: Int) {
 /**
  * Bundled full-bleed crystal profile picture clipped to Quern's circular avatar medallion.
  *
- * Artwork source (45 original images owned by Shadow Studio, bundled offline as 256x256 lossy WebP
+ * Artwork source (66 original images owned by Shadow Studio, bundled offline as 256x256 lossy WebP
  * in drawable-nodpi — see docs/avatar-sources.md):
- * - Animals (18), Characters (17), People (10)
+ * - Animals (22), Characters (19), People (25)
  */
 data class ProfileAvatar(
     val key: String,
@@ -140,7 +140,7 @@ val MonogramTintPalette: List<Long> = listOf(
 )
 
 val ProfileAvatarSet: List<ProfileAvatar> = listOf(
-    // Animals (18)
+    // Animals (22)
     ProfileAvatar("panther", R.drawable.av_panther, ProfileAvatarGroup.ANIMALS, 0xFF686D7A),
     ProfileAvatar("eagle", R.drawable.av_eagle, ProfileAvatarGroup.ANIMALS, 0xFFD0D3DC),
     ProfileAvatar("dragon", R.drawable.av_dragon, ProfileAvatarGroup.ANIMALS, 0xFF944228),
@@ -159,8 +159,12 @@ val ProfileAvatarSet: List<ProfileAvatar> = listOf(
     ProfileAvatar("koala", R.drawable.av_koala, ProfileAvatarGroup.ANIMALS, 0xFF8C9BAD),
     ProfileAvatar("frog", R.drawable.av_frog, ProfileAvatarGroup.ANIMALS, 0xFFD8BF59),
     ProfileAvatar("dog", R.drawable.av_dog, ProfileAvatarGroup.ANIMALS, 0xFF955018),
+    ProfileAvatar("panda", R.drawable.av_panda, ProfileAvatarGroup.ANIMALS, 0xFFC3C2C2),
+    ProfileAvatar("elephant", R.drawable.av_elephant, ProfileAvatarGroup.ANIMALS, 0xFF93C0E5),
+    ProfileAvatar("cow", R.drawable.av_cow, ProfileAvatarGroup.ANIMALS, 0xFF986F53),
+    ProfileAvatar("pig", R.drawable.av_pig, ProfileAvatarGroup.ANIMALS, 0xFFEEB1B0),
 
-    // Characters (17)
+    // Characters (19)
     ProfileAvatar("king", R.drawable.av_king, ProfileAvatarGroup.CHARACTERS, 0xFFB48950),
     ProfileAvatar("ruby", R.drawable.av_ruby, ProfileAvatarGroup.CHARACTERS, 0xFF890717),
     ProfileAvatar("robot", R.drawable.av_robot, ProfileAvatarGroup.CHARACTERS, 0xFFE7AE40),
@@ -178,8 +182,10 @@ val ProfileAvatarSet: List<ProfileAvatar> = listOf(
     ProfileAvatar("alien", R.drawable.av_alien, ProfileAvatarGroup.CHARACTERS, 0xFF2D7A03),
     ProfileAvatar("vampire", R.drawable.av_vampire, ProfileAvatarGroup.CHARACTERS, 0xFF7A070E),
     ProfileAvatar("detective", R.drawable.av_detective, ProfileAvatarGroup.CHARACTERS, 0xFF604E7A),
+    ProfileAvatar("ninja", R.drawable.av_ninja, ProfileAvatarGroup.CHARACTERS, 0xFFB8321E),
+    ProfileAvatar("viking", R.drawable.av_viking, ProfileAvatarGroup.CHARACTERS, 0xFF9C7A3C),
 
-    // People (10)
+    // People (25)
     ProfileAvatar("girl_lilac", R.drawable.av_girl_lilac, ProfileAvatarGroup.PEOPLE, 0xFFAB93D8),
     ProfileAvatar("woman_amethyst", R.drawable.av_woman_amethyst, ProfileAvatarGroup.PEOPLE, 0xFF4C257A),
     ProfileAvatar("boy_mint", R.drawable.av_boy_mint, ProfileAvatarGroup.PEOPLE, 0xFF5FBCA3),
@@ -189,7 +195,22 @@ val ProfileAvatarSet: List<ProfileAvatar> = listOf(
     ProfileAvatar("family", R.drawable.av_family, ProfileAvatarGroup.PEOPLE, 0xFFD8D2CB),
     ProfileAvatar("woman_blue", R.drawable.av_woman_blue, ProfileAvatarGroup.PEOPLE, 0xFF0B8AE0),
     ProfileAvatar("chef", R.drawable.av_chef, ProfileAvatarGroup.PEOPLE, 0xFFD9BCA4),
-    ProfileAvatar("artist", R.drawable.av_artist, ProfileAvatarGroup.PEOPLE, 0xFFD15A49)
+    ProfileAvatar("artist", R.drawable.av_artist, ProfileAvatarGroup.PEOPLE, 0xFFD15A49),
+    ProfileAvatar("woman_hijab", R.drawable.av_woman_hijab, ProfileAvatarGroup.PEOPLE, 0xFF5C85BE),
+    ProfileAvatar("man_beard", R.drawable.av_man_beard, ProfileAvatarGroup.PEOPLE, 0xFF8E794D),
+    ProfileAvatar("girl_apricot", R.drawable.av_girl_apricot, ProfileAvatarGroup.PEOPLE, 0xFFE6A06F),
+    ProfileAvatar("man_paprika", R.drawable.av_man_paprika, ProfileAvatarGroup.PEOPLE, 0xFFA55637),
+    ProfileAvatar("woman_afro", R.drawable.av_woman_afro, ProfileAvatarGroup.PEOPLE, 0xFF7D4527),
+    ProfileAvatar("man_flaxen", R.drawable.av_man_flaxen, ProfileAvatarGroup.PEOPLE, 0xFFE6C685),
+    ProfileAvatar("woman_scarlet", R.drawable.av_woman_scarlet, ProfileAvatarGroup.PEOPLE, 0xFFB43E34),
+    ProfileAvatar("teen_glasses", R.drawable.av_teen_glasses, ProfileAvatarGroup.PEOPLE, 0xFF78797D),
+    ProfileAvatar("woman_orchid", R.drawable.av_woman_orchid, ProfileAvatarGroup.PEOPLE, 0xFFBA7DA3),
+    ProfileAvatar("baseball_cap", R.drawable.av_baseball_cap, ProfileAvatarGroup.PEOPLE, 0xFF6B6C42),
+    ProfileAvatar("woman_peacock", R.drawable.av_woman_peacock, ProfileAvatarGroup.PEOPLE, 0xFF446B63),
+    ProfileAvatar("gamer", R.drawable.av_gamer, ProfileAvatarGroup.PEOPLE, 0xFF6B3AC8),
+    ProfileAvatar("woman_vanilla", R.drawable.av_woman_vanilla, ProfileAvatarGroup.PEOPLE, 0xFFE4C79A),
+    ProfileAvatar("punk", R.drawable.av_punk, ProfileAvatarGroup.PEOPLE, 0xFFE0662A),
+    ProfileAvatar("queen", R.drawable.av_queen, ProfileAvatarGroup.PEOPLE, 0xFF7A3D7E)
 )
 
 private val ProfileAvatarByKey: Map<String, ProfileAvatar> =
@@ -202,11 +223,9 @@ private val ProfileAvatarByKey: Map<String, ProfileAvatar> =
 private val LegacyAvatarKeyMap: Map<String, String> = mapOf(
     // Removed keys from the previous avatar set
     "tiger" to "panther",
-    "panda" to "bear",
     "rabbit" to "bunny",
     "octopus" to "frog",
     "mage" to "wizard",
-    "ninja" to "mask_ruby",
     "superhero" to "man_navy",
     "genie" to "lamassu",
     "cook" to "chef",
@@ -229,7 +248,6 @@ private val LegacyAvatarKeyMap: Map<String, String> = mapOf(
     // Earlier legacy aliases chained to current crystal keys
     "paw" to "dog",
     "rocket" to "astronaut",
-    "gamer" to "robot",
     "football" to "lion",
     "basketball" to "panther",
     "music" to "artist",
