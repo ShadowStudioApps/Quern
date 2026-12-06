@@ -25,6 +25,7 @@ import com.quern.app.domain.model.FolderSource
 import com.quern.app.domain.model.HomeCollection
 import com.quern.app.domain.model.CollectionSourceOption
 import com.quern.app.domain.model.CatalogRow
+import com.quern.app.domain.model.Episode
 import com.quern.app.domain.model.MediaDetail
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaServerConfig
@@ -188,6 +189,53 @@ class QuernRepository(
         }
     }
 
+    private val progressMemoryCache = ConcurrentHashMap<String, WatchProgress>()
+
+    fun getCachedWatchProgress(contentId: String): WatchProgress? =
+        progressMemoryCache[contentId]
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val watchedMovieIds: Flow<Set<String>> = profileId.flatMapLatest { pid ->
+        historyDao.observeAllForProfile(pid).map { rows ->
+            progressMemoryCache.clear()
+            val watchedMovies = HashSet<String>()
+            for (row in rows) {
+                val wp = WatchProgress(
+                    contentId = row.contentId,
+                    title = row.title,
+                    type = MediaType.fromStremio(row.mediaType),
+                    posterUrl = row.posterUrl,
+                    backdropUrl = row.backdropUrl,
+                    positionMs = row.positionMs,
+                    durationMs = row.durationMs,
+                    episodeId = row.episodeId,
+                    episodeLabel = row.episodeLabel,
+                    lastStreamUrl = row.lastStreamUrl,
+                    updatedAt = row.updatedAt
+                )
+                progressMemoryCache[row.contentId] = wp
+                if (wp.type == MediaType.MOVIE && WatchedPolicy.isRecordWatched(row.positionMs, row.durationMs)) {
+                    watchedMovies.add(row.contentId)
+                }
+            }
+            watchedMovies.toSet()
+        }
+    }.distinctUntilChanged()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val episodeProgressMap: Flow<Map<String, Float>> = profileId.flatMapLatest { pid ->
+        historyDao.observeAllForProfile(pid).map { rows ->
+            buildMap {
+                for (row in rows) {
+                    val epId = row.episodeId?.takeIf { it.isNotBlank() } ?: continue
+                    if (row.durationMs > 0L && row.positionMs > 0L && !WatchedPolicy.isRecordWatched(row.positionMs, row.durationMs)) {
+                        put(epId, (row.positionMs.toFloat() / row.durationMs.toFloat()).coerceIn(0.02f, 0.92f))
+                    }
+                }
+            }
+        }
+    }.distinctUntilChanged()
+
     val watchedEpisodeIds: Flow<Set<String>> = SpoilerShieldPolicy.observeWatchedEpisodeIds(
         activeProfileId = profileId,
         observeProfileRecords = { pid ->
@@ -281,6 +329,121 @@ class QuernRepository(
                 )
                 tombstoneDao.delete(KIND_PROGRESS, profile, progress.contentId)
                 historyDao.upsert(entity)
+            }
+        }
+        progressMemoryCache[progress.contentId] = progress.copy(updatedAt = now)
+    }
+
+    suspend fun markMovieWatched(item: MediaItem) {
+        val ids = listOfNotNull(
+            item.id.trim().takeIf { it.isNotEmpty() },
+            item.imdbId?.trim()?.takeIf { it.isNotEmpty() }
+        ).distinct()
+        if (ids.isEmpty()) return
+        val pid = currentProfileId()
+        val now = System.currentTimeMillis()
+        val duration = WatchedPolicy.MANUAL_WATCHED_DURATION_MS
+        database.withTransaction {
+            for (cid in ids) {
+                tombstoneDao.delete(KIND_PROGRESS, pid, cid)
+                historyDao.upsert(
+                    WatchHistoryEntity(
+                        profileId = pid,
+                        contentId = cid,
+                        title = item.title,
+                        mediaType = MediaType.MOVIE.stremioValue,
+                        posterUrl = item.posterUrl,
+                        backdropUrl = item.backdropUrl,
+                        positionMs = duration,
+                        durationMs = duration,
+                        episodeId = null,
+                        episodeLabel = null,
+                        lastStreamUrl = null,
+                        updatedAt = now
+                    )
+                )
+                progressMemoryCache[cid] = WatchProgress(
+                    contentId = cid,
+                    title = item.title,
+                    type = MediaType.MOVIE,
+                    posterUrl = item.posterUrl,
+                    backdropUrl = item.backdropUrl,
+                    positionMs = duration,
+                    durationMs = duration,
+                    updatedAt = now
+                )
+            }
+        }
+    }
+
+    suspend fun markMovieUnwatched(item: MediaItem) {
+        val ids = listOfNotNull(
+            item.id.trim().takeIf { it.isNotEmpty() },
+            item.imdbId?.trim()?.takeIf { it.isNotEmpty() }
+        ).distinct()
+        if (ids.isEmpty()) return
+        val pid = currentProfileId()
+        val now = System.currentTimeMillis()
+        database.withTransaction {
+            for (cid in ids) {
+                historyDao.delete(pid, cid)
+                tombstoneDao.upsert(TombstoneEntity(KIND_PROGRESS, pid, cid, now))
+                progressMemoryCache.remove(cid)
+            }
+        }
+    }
+
+    suspend fun markEpisodesWatched(item: MediaItem, episodes: List<Episode>) {
+        if (episodes.isEmpty()) return
+        val pid = currentProfileId()
+        val now = System.currentTimeMillis()
+        val duration = WatchedPolicy.MANUAL_WATCHED_DURATION_MS
+        database.withTransaction {
+            episodes.forEachIndexed { idx, ep ->
+                val ts = now + idx
+                tombstoneDao.delete(KIND_PROGRESS, pid, ep.id)
+                val label = "S${ep.seasonNumber}E${ep.episodeNumber} · ${ep.title}"
+                historyDao.upsert(
+                    WatchHistoryEntity(
+                        profileId = pid,
+                        contentId = ep.id,
+                        title = item.title,
+                        mediaType = MediaType.SERIES.stremioValue,
+                        posterUrl = item.posterUrl,
+                        backdropUrl = item.backdropUrl,
+                        positionMs = duration,
+                        durationMs = duration,
+                        episodeId = ep.id,
+                        episodeLabel = label,
+                        lastStreamUrl = null,
+                        updatedAt = ts
+                    )
+                )
+                progressMemoryCache[ep.id] = WatchProgress(
+                    contentId = ep.id,
+                    title = item.title,
+                    type = MediaType.SERIES,
+                    posterUrl = item.posterUrl,
+                    backdropUrl = item.backdropUrl,
+                    positionMs = duration,
+                    durationMs = duration,
+                    episodeId = ep.id,
+                    episodeLabel = label,
+                    updatedAt = ts
+                )
+            }
+        }
+    }
+
+    suspend fun markEpisodesUnwatched(episodes: List<Episode>) {
+        if (episodes.isEmpty()) return
+        val pid = currentProfileId()
+        val now = System.currentTimeMillis()
+        database.withTransaction {
+            for (ep in episodes) {
+                historyDao.delete(pid, ep.id)
+                tombstoneDao.upsert(TombstoneEntity(KIND_PROGRESS, pid, ep.id, now))
+                progressMemoryCache.remove(ep.id)
             }
         }
     }

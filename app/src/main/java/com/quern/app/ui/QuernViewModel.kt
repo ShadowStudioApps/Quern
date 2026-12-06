@@ -28,6 +28,7 @@ import com.quern.app.data.DiscoveryAndLanguageHelper
 import com.quern.app.data.QuernRepository
 import com.quern.app.data.SourceSelectionReason
 import com.quern.app.data.SourceStreamGuard
+import com.quern.app.data.WatchedPolicy
 import com.quern.app.data.runSuspendCatching
 import com.quern.app.data.addons.AddonHealthResult
 import com.quern.app.data.companion.CompanionSessionState
@@ -589,6 +590,18 @@ class QuernViewModel(
         syncEngine.accountResetPending
     ) { watched, resetPending -> if (resetPending) emptySet() else watched }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    val watchedMovieIds: StateFlow<Set<String>> = combine(
+        repository.watchedMovieIds,
+        syncEngine.accountResetPending
+    ) { watched, resetPending -> if (resetPending) emptySet() else watched }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    val episodeProgressMap: StateFlow<Map<String, Float>> = combine(
+        repository.episodeProgressMap,
+        syncEngine.accountResetPending
+    ) { map, resetPending -> if (resetPending) emptyMap() else map }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     val favorites: StateFlow<List<MediaItem>> = combine(
         repository.favorites,
@@ -1216,13 +1229,18 @@ class QuernViewModel(
         cancelNextEpisodePreload()
         consecutiveAutoPlayedEpisodes = 0
         val sessionId = ++detailSessionCounter
+        val cachedProgress = repository.getCachedWatchProgress(item.id)
+            ?: item.imdbId?.let { repository.getCachedWatchProgress(it) }
         // Reset state synchronously so the old Details title and recommendations are never
-        // observed alongside a new pendingRestore during the async watch-progress lookup.
+        // observed alongside a new pendingRestore, while seeding cached progress immediately
+        // so Resume does not flash as Play on frame 1.
         _detailState.value = DetailUiState(
             sessionId = sessionId,
             isLoading = true,
             detail = MediaDetail(item),
             isLoadingStreams = true,
+            savedPositionMs = cachedProgress?.positionMs ?: 0L,
+            savedDurationMs = cachedProgress?.durationMs ?: 0L,
             recommendationsLoaded = false
         )
         detailJob = viewModelScope.launch {
@@ -1264,7 +1282,11 @@ class QuernViewModel(
                 val isEpisodeFinished = matchingHistory != null &&
                     SourceStreamGuard.isFinishedProgress(matchingHistory.positionMs, matchingHistory.durationMs)
                 if (matchedEp != null && isEpisodeFinished) {
-                    findNextEpisode(detail, matchedEp) ?: matchedEp
+                    WatchedPolicy.nextUnwatchedEpisode(
+                        episodes = detail.episodes,
+                        watchedEpisodeIds = watchedEpisodeIds.value,
+                        afterEpisode = matchedEp
+                    ) ?: findNextEpisode(detail, matchedEp) ?: matchedEp
                 } else {
                     matchedEp
                 }
@@ -1369,6 +1391,7 @@ class QuernViewModel(
         streamsJob = viewModelScope.launch {
             val saved = runSuspendCatching { repository.getSavedWatchProgress(episode.id) }.getOrNull()
             _detailState.value = current.copy(
+                selectedSeason = episode.seasonNumber,
                 selectedEpisode = episode,
                 isLoadingStreams = true,
                 isFindingBestSource = false,
@@ -2210,6 +2233,92 @@ class QuernViewModel(
     fun toggleFavorite(item: MediaItem, currentlyFavorite: Boolean) {
         viewModelScope.launch {
             repository.toggleFavorite(item, currentlyFavorite)
+        }
+    }
+
+    fun toggleMovieWatched(item: MediaItem, markWatched: Boolean) {
+        viewModelScope.launch {
+            if (markWatched) {
+                repository.markMovieWatched(item)
+            } else {
+                repository.markMovieUnwatched(item)
+            }
+            if (_detailState.value.detail?.item?.id == item.id) {
+                _detailState.value = _detailState.value.copy(
+                    savedPositionMs = 0L,
+                    savedDurationMs = 0L
+                )
+            }
+        }
+    }
+
+    fun toggleEpisodeWatched(detail: MediaDetail, episode: Episode, markWatched: Boolean) {
+        viewModelScope.launch {
+            val updatedWatched = if (markWatched) {
+                repository.markEpisodesWatched(detail.item, listOf(episode))
+                watchedEpisodeIds.value + episode.id
+            } else {
+                repository.markEpisodesUnwatched(listOf(episode))
+                watchedEpisodeIds.value - episode.id
+            }
+            val currentSelected = _detailState.value.selectedEpisode
+            val targetEp = WatchedPolicy.resolveTargetEpisodeAfterToggle(
+                episodes = detail.episodes,
+                toggledEpisode = episode,
+                markedWatched = markWatched,
+                updatedWatchedIds = updatedWatched,
+                currentSelectedEpisode = currentSelected
+            )
+            if (targetEp != null && targetEp.id != currentSelected?.id) {
+                selectEpisode(targetEp)
+            } else if (currentSelected?.id == episode.id) {
+                _detailState.value = _detailState.value.copy(
+                    savedPositionMs = 0L,
+                    savedDurationMs = 0L
+                )
+            }
+        }
+    }
+
+    fun toggleSeasonWatched(detail: MediaDetail, season: Int, markWatched: Boolean) {
+        viewModelScope.launch {
+            val seasonEpisodes = detail.episodesForSeason(season)
+            if (seasonEpisodes.isEmpty()) return@launch
+            if (markWatched) {
+                val today = WatchedPolicy.todayIso()
+                val targets = WatchedPolicy.releasedEpisodes(seasonEpisodes, today).ifEmpty { seasonEpisodes }
+                repository.markEpisodesWatched(detail.item, targets)
+                val updatedWatched = watchedEpisodeIds.value + targets.map { it.id }
+                val nextEp = WatchedPolicy.nextUnwatchedEpisode(
+                    episodes = detail.episodes,
+                    watchedEpisodeIds = updatedWatched,
+                    afterEpisode = targets.lastOrNull()
+                )
+                if (nextEp != null && nextEp.id != _detailState.value.selectedEpisode?.id) {
+                    selectEpisode(nextEp)
+                } else {
+                    _detailState.value = _detailState.value.copy(savedPositionMs = 0L, savedDurationMs = 0L)
+                }
+            } else {
+                repository.markEpisodesUnwatched(seasonEpisodes)
+                _detailState.value = _detailState.value.copy(savedPositionMs = 0L, savedDurationMs = 0L)
+            }
+        }
+    }
+
+    fun toggleSeriesWatched(detail: MediaDetail, markWatched: Boolean) {
+        viewModelScope.launch {
+            val allEpisodes = detail.episodes
+            if (allEpisodes.isEmpty()) return@launch
+            if (markWatched) {
+                val today = WatchedPolicy.todayIso()
+                val targets = WatchedPolicy.releasedEpisodes(allEpisodes, today).ifEmpty { allEpisodes }
+                repository.markEpisodesWatched(detail.item, targets)
+                _detailState.value = _detailState.value.copy(savedPositionMs = 0L, savedDurationMs = 0L)
+            } else {
+                repository.markEpisodesUnwatched(allEpisodes)
+                _detailState.value = _detailState.value.copy(savedPositionMs = 0L, savedDurationMs = 0L)
+            }
         }
     }
 

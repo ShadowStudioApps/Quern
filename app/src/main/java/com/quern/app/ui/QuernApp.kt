@@ -715,6 +715,8 @@ fun QuernApp(
                         onDispose { viewModel.releasePluginSandbox() }
                     }
                     val watchedEpIds by viewModel.watchedEpisodeIds.collectAsState()
+                    val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
+                    val episodeProgressMap by viewModel.episodeProgressMap.collectAsState()
                     DetailScreen(
                         state = detailState,
                         isFavorite = isFav,
@@ -725,12 +727,26 @@ fun QuernApp(
                         showPosterLabels = settings.showPosterLabels,
                         hideEpisodeSpoilers = settings.hideEpisodeSpoilers,
                         watchedEpisodeIds = watchedEpIds,
+                        watchedMovieIds = watchedMovieIds,
+                        episodeProgressMap = episodeProgressMap,
                         pendingRestore = pendingDetailRestore,
                         restoreNonce = detailRestoreNonce,
                         onRestoreConsumed = { pendingDetailRestore = null },
                         onBack = handleDetailBack,
                         onOpenRelatedItem = openRelatedDetail,
                         onToggleFavorite = { item -> viewModel.toggleFavorite(item, isFav) },
+                        onToggleMovieWatched = { item, markWatched ->
+                            viewModel.toggleMovieWatched(item, markWatched)
+                        },
+                        onToggleEpisodeWatched = { ep, markWatched ->
+                            detailState.detail?.let { viewModel.toggleEpisodeWatched(it, ep, markWatched) }
+                        },
+                        onToggleSeasonWatched = { season, markWatched ->
+                            detailState.detail?.let { viewModel.toggleSeasonWatched(it, season, markWatched) }
+                        },
+                        onToggleSeriesWatched = { markWatched ->
+                            detailState.detail?.let { viewModel.toggleSeriesWatched(it, markWatched) }
+                        },
                         onSelectSeason = { viewModel.selectSeason(it) },
                         onSelectEpisode = { viewModel.selectEpisode(it) },
                         onPlayStream = { viewModel.playStream(it) },
@@ -779,12 +795,14 @@ fun QuernApp(
                                     currentTab == QuernTab.HOME && !showingDetail && homeAddons.isEmpty()
                                 val collectionSet by viewModel.collections.collectAsState()
                                 val readyTitleKeys by viewModel.readyTitleKeys.collectAsState()
+                                val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
                                 HomeScreen(
                                     rows = homeRows,
                                     continueWatching = continueWatching,
                                     isLoading = isLoadingHome || waitingForFirstPull,
                                     isTv = isTv,
                                     readyTitleKeys = readyTitleKeys,
+                                    watchedMovieIds = watchedMovieIds,
                                     onItemClick = { item ->
                                         if (item.id.startsWith("folder_") && item.origin == com.quern.app.domain.model.SourceOrigin.DIRECT) {
                                             collectionSet.asSequence().flatMap { it.folders.asSequence() }
@@ -877,11 +895,13 @@ fun QuernApp(
                                     screenMemory = screenMemory
                                 )
                             } else {
+                                val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
                                 SearchScreen(
                                     query = "", results = folderTitles, isSearching = folderLoading,
                                     isTv = isTv, cardSize = settings.cardSize,
                                     cardShape = settings.cardShape, cardCorner = settings.cardCorner,
                                     showPosterLabels = settings.showPosterLabels,
+                                    watchedMovieIds = watchedMovieIds,
                                     screenMemory = folderMemory, folderTitle = folder.title,
                                     onQueryChange = {}, onSearchSubmit = {}, onItemClick = openItemDetail
                                 )
@@ -893,6 +913,7 @@ fun QuernApp(
                             val searchResults by viewModel.searchResults.collectAsState()
                             val isSearching by viewModel.isSearching.collectAsState()
                             val personTitle by viewModel.personSearchTitle.collectAsState()
+                            val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
                             SearchScreen(
                                 personTitle = personTitle,
                                 query = searchQuery,
@@ -903,6 +924,7 @@ fun QuernApp(
                                 showPosterLabels = settings.showPosterLabels,
                                 cardShape = settings.cardShape,
                                 cardCorner = settings.cardCorner,
+                                watchedMovieIds = watchedMovieIds,
                                 screenMemory = screenMemory,
                                 onQueryChange = { viewModel.updateSearchQuery(it) },
                                 onExitToSidebar = { railFocusSyncSignal += 1 },
@@ -918,6 +940,7 @@ fun QuernApp(
                             val debridStatuses by viewModel.debridStatuses.collectAsState()
                             val mediaServers by viewModel.mediaServers.collectAsState()
                             val webDavEntries by viewModel.webDavEntries.collectAsState()
+                            val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
                             LibraryScreen(
                                 favorites = favorites,
                                 cloudItems = cloudItems,
@@ -930,6 +953,7 @@ fun QuernApp(
                                 showPosterLabels = settings.showPosterLabels,
                                 cardShape = settings.cardShape,
                                 cardCorner = settings.cardCorner,
+                                watchedMovieIds = watchedMovieIds,
                                 screenMemory = screenMemory,
                                 onItemClick = openItemDetail,
                                 onRefreshCloud = { viewModel.refreshCloudLibrary() },

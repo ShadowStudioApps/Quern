@@ -1,0 +1,158 @@
+package com.quern.app.data
+
+import com.quern.app.domain.model.Episode
+import com.quern.app.domain.model.MediaItem
+import com.quern.app.domain.model.MediaType
+import com.quern.app.domain.model.WatchProgress
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Pure watched-state policy shared by poster badges, Details episode badges,
+ * Mark as watched/unwatched actions, and next-unwatched episode selection.
+ *
+ * Reuses [SourceStreamGuard.isFinishedProgress] (>= 92%) and the existing Room
+ * `watch_history` + `sync_tombstones` (`progress` section) storage with no parallel store.
+ */
+object WatchedPolicy {
+    /**
+     * Distinct sentinel duration written for manual "Mark as watched" entries (1.001 s, 100%).
+     * Cannot collide with real video playback while still satisfying [SourceStreamGuard.isFinishedProgress].
+     */
+    const val MANUAL_WATCHED_DURATION_MS = 1_001L
+
+    /** Legacy manual-mark duration written by early 10.3 builds; kept for backward-compatible reads. */
+    const val LEGACY_MANUAL_WATCHED_DURATION_MS = 60_000L
+
+    fun isManualWatchedMark(positionMs: Long, durationMs: Long): Boolean =
+        positionMs == durationMs && (
+            durationMs == MANUAL_WATCHED_DURATION_MS ||
+                durationMs == LEGACY_MANUAL_WATCHED_DURATION_MS
+            )
+
+    /**
+     * Determines whether a latest watch-history record belongs in Continue Watching:
+     * - Partially watched items stay.
+     * - Finished movies leave (whether played or marked by hand).
+     * - Finished series episodes stay as "next up" when finished in the player,
+     *   but leave when marked watched by hand.
+     */
+    fun shouldIncludeInContinueWatching(progress: WatchProgress): Boolean {
+        val finished = SourceStreamGuard.isFinishedProgress(progress.positionMs, progress.durationMs)
+        if (!finished) return true
+        if (progress.type == MediaType.MOVIE) return false
+        return !isManualWatchedMark(progress.positionMs, progress.durationMs)
+    }
+
+    fun todayIso(nowMs: Long = System.currentTimeMillis()): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMs))
+
+    fun isRecordWatched(positionMs: Long, durationMs: Long): Boolean =
+        SourceStreamGuard.isFinishedProgress(positionMs, durationMs)
+
+    fun watchedMovieIdsFromRecords(records: Collection<WatchProgress>): Set<String> =
+        records.asSequence()
+            .filter { it.type == MediaType.MOVIE && isRecordWatched(it.positionMs, it.durationMs) }
+            .map { it.contentId.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+    /**
+     * Poster cards (Home, Library, Search, "More like this") show the watched badge only for
+     * watched movies. Series watched status is computed only where episodes are already loaded (Details).
+     */
+    fun isMovieWatched(item: MediaItem, watchedMovieIds: Set<String>): Boolean {
+        if (item.type != MediaType.MOVIE || watchedMovieIds.isEmpty()) return false
+        if (item.id in watchedMovieIds) return true
+        val imdb = item.imdbId?.trim()
+        return !imdb.isNullOrEmpty() && imdb in watchedMovieIds
+    }
+
+    fun isEpisodeReleased(episode: Episode, todayIso: String): Boolean {
+        val air = episode.airDate?.trim()?.take(10)
+        if (air.isNullOrEmpty() || air.length < 10) return true
+        return air <= todayIso
+    }
+
+    fun releasedEpisodes(episodes: List<Episode>, todayIso: String): List<Episode> =
+        episodes.filter { isEpisodeReleased(it, todayIso) }
+
+    fun areAllReleasedEpisodesWatched(
+        episodes: List<Episode>,
+        watchedEpisodeIds: Set<String>,
+        todayIso: String
+    ): Boolean {
+        val released = releasedEpisodes(episodes, todayIso)
+        if (released.isEmpty()) return false
+        return released.all { it.id in watchedEpisodeIds }
+    }
+
+    fun isSeasonWatched(
+        episodes: List<Episode>,
+        seasonNumber: Int,
+        watchedEpisodeIds: Set<String>,
+        todayIso: String
+    ): Boolean = areAllReleasedEpisodesWatched(
+        episodes = episodes.filter { it.seasonNumber == seasonNumber },
+        watchedEpisodeIds = watchedEpisodeIds,
+        todayIso = todayIso
+    )
+
+    fun isSeriesWatched(
+        episodes: List<Episode>,
+        watchedEpisodeIds: Set<String>,
+        todayIso: String
+    ): Boolean = areAllReleasedEpisodesWatched(
+        episodes = episodes,
+        watchedEpisodeIds = watchedEpisodeIds,
+        todayIso = todayIso
+    )
+
+    /**
+     * Picks the next unwatched episode in (season, episode) order:
+     * - When [afterEpisode] is provided, searches strictly after it first, then wraps to the first
+     *   unwatched episode overall if none remain after it.
+     * - Returns `null` when every episode is watched or [episodes] is empty.
+     */
+    fun nextUnwatchedEpisode(
+        episodes: List<Episode>,
+        watchedEpisodeIds: Set<String>,
+        afterEpisode: Episode? = null
+    ): Episode? {
+        if (episodes.isEmpty()) return null
+        val ordered = episodes.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+        if (afterEpisode != null) {
+            val idx = ordered.indexOfFirst { it.id == afterEpisode.id }
+            if (idx >= 0) {
+                ordered.drop(idx + 1).firstOrNull { it.id !in watchedEpisodeIds }?.let { return it }
+            }
+        }
+        return ordered.firstOrNull { it.id !in watchedEpisodeIds }
+    }
+
+    /**
+     * Resolves which episode Details Play CTA should target after toggling an episode's watched state:
+     * - Marking watched advances from the toggled episode to the next unwatched episode.
+     * - Marking unwatched returns to the earliest unwatched episode (including the newly unmarked one).
+     */
+    fun resolveTargetEpisodeAfterToggle(
+        episodes: List<Episode>,
+        toggledEpisode: Episode,
+        markedWatched: Boolean,
+        updatedWatchedIds: Set<String>,
+        currentSelectedEpisode: Episode?
+    ): Episode? {
+        if (episodes.isEmpty()) return currentSelectedEpisode
+        return if (markedWatched) {
+            if (currentSelectedEpisode == null || currentSelectedEpisode.id == toggledEpisode.id) {
+                nextUnwatchedEpisode(episodes, updatedWatchedIds, afterEpisode = toggledEpisode)
+                    ?: currentSelectedEpisode
+            } else {
+                currentSelectedEpisode
+            }
+        } else {
+            nextUnwatchedEpisode(episodes, updatedWatchedIds) ?: toggledEpisode
+        }
+    }
+}

@@ -3,6 +3,11 @@ package com.quern.app.ui.components
 import com.quern.app.R
 import com.quern.app.data.PosterArtworkResolver
 import com.quern.app.data.ReleaseAlertHelper
+import com.quern.app.data.WatchedPolicy
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.draw.drawBehind
@@ -215,6 +220,7 @@ fun Modifier.tvClickable(
     enabled: Boolean = true,
     onFocusChangedState: (Boolean) -> Unit = {},
     onFocused: () -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ): Modifier {
     val memory = LocalContentFocusMemory.current
@@ -224,7 +230,7 @@ fun Modifier.tvClickable(
             onDispose { memory.clear(rememberRequester) }
         }
     }
-    return this
+    val focusModifier = this
         .then(if (rememberRequester != null) Modifier.focusRequester(rememberRequester) else Modifier)
         .onFocusChanged { state ->
             val focused = state.isFocused
@@ -234,10 +240,60 @@ fun Modifier.tvClickable(
             onFocusChangedState(focused)
             if (focused) onFocused()
         }
-        .clickable(
+    return if (onLongClick != null) {
+        focusModifier.tvLongClickable(
+            enabled = enabled,
+            onLongClick = onLongClick,
+            onClick = onClick
+        )
+    } else {
+        focusModifier.clickable(
             interactionSource = null,
             indication = null,
             enabled = enabled,
+            onClick = onClick
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Modifier.tvLongClickable(
+    enabled: Boolean,
+    onLongClick: () -> Unit,
+    onClick: () -> Unit
+): Modifier {
+    var longPressConsumed by remember { mutableStateOf(false) }
+    return this
+        .onPreviewKeyEvent { event ->
+            if (!enabled) return@onPreviewKeyEvent false
+            when {
+                event.key == Key.Menu -> {
+                    if (event.type == KeyEventType.KeyDown) onLongClick()
+                    true
+                }
+                event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter -> {
+                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount > 0) {
+                        if (!longPressConsumed) {
+                            longPressConsumed = true
+                            onLongClick()
+                        }
+                        true
+                    } else if (event.type == KeyEventType.KeyUp && longPressConsumed) {
+                        longPressConsumed = false
+                        true
+                    } else {
+                        false
+                    }
+                }
+                else -> false
+            }
+        }
+        .combinedClickable(
+            interactionSource = null,
+            indication = null,
+            enabled = enabled,
+            onLongClick = onLongClick,
             onClick = onClick
         )
 }
@@ -1341,6 +1397,7 @@ fun LumaMediaCarouselRow(
     cardCorner: CardCornerPreset = CardCornerPreset.ROUNDED,
     showPosterLabels: Boolean = true,
     readyTitleKeys: Set<String> = emptySet(),
+    watchedMovieIds: Set<String> = emptySet(),
     fallbackPosterLookup: ((MediaItem) -> String?)? = null,
     onItemClick: (MediaItem) -> Unit,
     onItemFocused: ((MediaItem, Int) -> Unit)? = null,
@@ -1450,6 +1507,9 @@ fun LumaMediaCarouselRow(
                         readyTitleKeys.isNotEmpty() && ReleaseAlertHelper.isItemReady(item, readyTitleKeys)
                     }
                     val readyBadgeLabel = if (isReady) qString(R.string.badge_ready) else null
+                    val isWatched = remember(item.id, item.imdbId, item.type, watchedMovieIds) {
+                        WatchedPolicy.isMovieWatched(item, watchedMovieIds)
+                    }
                     val fallbackPosterUrl = remember(item.id, item.posterUrl, fallbackPosterLookup) {
                         fallbackPosterLookup?.invoke(item)
                     }
@@ -1460,6 +1520,7 @@ fun LumaMediaCarouselRow(
                         cardCorner = cardCorner,
                         showPosterLabels = showPosterLabels || row.id.startsWith("collection_"),
                         readyBadgeLabel = readyBadgeLabel,
+                        isWatched = isWatched,
                         fallbackPosterUrl = fallbackPosterUrl,
                         onClick = {
                             onSaveScroll?.invoke(rowListState.firstVisibleItemIndex, rowListState.firstVisibleItemScrollOffset)
@@ -1507,6 +1568,7 @@ fun LumaPosterCard(
     showPosterLabels: Boolean = true,
     fillGridWidth: Boolean = false,
     readyBadgeLabel: String? = null,
+    isWatched: Boolean = false,
     fallbackPosterUrl: String? = null,
     onClick: () -> Unit,
     onFocused: (() -> Unit)? = null,
@@ -1601,8 +1663,38 @@ fun LumaPosterCard(
                             )
                         )
                     } else null
+                    val watchedCircleRadius = 9.5.dp.toPx()
+                    val watchedMargin = 6.dp.toPx()
+                    val watchedStroke = 2.dp.toPx()
+                    val watchedCenter = Offset(
+                        x = if (layoutDirection == LayoutDirection.Rtl) watchedMargin + watchedCircleRadius else size.width - watchedMargin - watchedCircleRadius,
+                        y = size.height - watchedMargin - watchedCircleRadius
+                    )
+                    val watchedCheckPath = if (isWatched) {
+                        Path().apply {
+                            moveTo(watchedCenter.x - watchedCircleRadius * 0.42f, watchedCenter.y + watchedCircleRadius * 0.04f)
+                            lineTo(watchedCenter.x - watchedCircleRadius * 0.10f, watchedCenter.y + watchedCircleRadius * 0.34f)
+                            lineTo(watchedCenter.x + watchedCircleRadius * 0.44f, watchedCenter.y - watchedCircleRadius * 0.28f)
+                        }
+                    } else null
                     onDrawWithContent {
                         drawContent()
+                        if (watchedCheckPath != null) {
+                            drawCircle(
+                                color = Color(0xE622C55E),
+                                radius = watchedCircleRadius,
+                                center = watchedCenter
+                            )
+                            drawPath(
+                                path = watchedCheckPath,
+                                color = Color(0xFF04140B),
+                                style = Stroke(
+                                    width = watchedStroke,
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
+                            )
+                        }
                         val p = focusProgress.value
                         // Draw soft accent glow + crisp focus ring only while focused (zero GPU work on idle cards)
                         if (p > 0.01f) {
@@ -1694,7 +1786,7 @@ fun LumaPosterCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(5.dp)
+                            .padding(start = 5.dp, end = if (isWatched) 28.dp else 5.dp, bottom = 5.dp, top = 5.dp)
                             .background(Color.Black.copy(alpha = 0.78f), PillShape)
                             .padding(horizontal = 6.dp, vertical = 1.5.dp)
                     )

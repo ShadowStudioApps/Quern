@@ -174,6 +174,7 @@ fun HomeScreen(
     onOpenDiagnosticReport: () -> Unit = {},
     hasCustomProfileBackground: Boolean = false,
     readyTitleKeys: Set<String> = emptySet(),
+    watchedMovieIds: Set<String> = emptySet(),
     screenMemory: ScreenMemory? = null
 ) {
     val palette = LocalQuernPalette.current
@@ -685,6 +686,7 @@ fun HomeScreen(
                             cardCorner = cardCorner,
                             showPosterLabels = showPosterLabels,
                             readyTitleKeys = readyTitleKeys,
+                            watchedMovieIds = watchedMovieIds,
                             fallbackPosterLookup = fallbackPosterLookup,
                             onItemClick = onItemClick,
                             onItemFocused = onPosterFocused.takeUnless { row.id.startsWith("collection_") },
@@ -849,6 +851,7 @@ fun HomeScreen(
                             cardCorner = cardCorner,
                             showPosterLabels = showPosterLabels,
                             readyTitleKeys = readyTitleKeys,
+                            watchedMovieIds = watchedMovieIds,
                             fallbackPosterLookup = fallbackPosterLookup,
                             onItemClick = onItemClick,
                             onItemFocused = if (isTv && !row.id.startsWith("collection_")) onPosterFocused else null,

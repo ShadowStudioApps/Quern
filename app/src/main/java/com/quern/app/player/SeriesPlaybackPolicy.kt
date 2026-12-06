@@ -1,6 +1,7 @@
 package com.quern.app.player
 
 import com.quern.app.data.SourceStreamGuard
+import com.quern.app.data.WatchedPolicy
 import com.quern.app.domain.model.Episode
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaType
@@ -126,7 +127,9 @@ object SeriesPlaybackPolicy {
         "${progress.type.stremioValue}:${continueWatchingTitleId(progress)}"
 
     fun latestContinueWatchingCards(history: List<WatchProgress>): List<WatchProgress> =
-        history.sortedByDescending { it.updatedAt }.distinctBy(::continueWatchingCardKey)
+        history.sortedByDescending { it.updatedAt }
+            .distinctBy(::continueWatchingCardKey)
+            .filter(WatchedPolicy::shouldIncludeInContinueWatching)
 
     fun continueWatchingDetailItem(progress: WatchProgress): MediaItem {
         val titleId = continueWatchingTitleId(progress)

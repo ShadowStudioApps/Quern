@@ -72,6 +72,7 @@ import com.quern.app.domain.model.DebridAccountStatus
 import com.quern.app.domain.model.DebridCloudItem
 import com.quern.app.domain.model.DebridServiceType
 import com.quern.app.domain.model.MediaItem
+import com.quern.app.data.WatchedPolicy
 import com.quern.app.domain.model.MediaServerConfig
 import com.quern.app.domain.model.MediaServerType
 import com.quern.app.ui.components.LumaBadgeChip
@@ -96,6 +97,7 @@ fun LibraryScreen(
     showPosterLabels: Boolean = true,
     cardShape: CardShapePreset = CardShapePreset.PORTRAIT,
     cardCorner: CardCornerPreset = CardCornerPreset.ROUNDED,
+    watchedMovieIds: Set<String> = emptySet(),
     screenMemory: ScreenMemory? = null,
     onItemClick: (MediaItem) -> Unit,
     onRefreshCloud: () -> Unit,
@@ -295,6 +297,7 @@ fun LibraryScreen(
                                 cardCorner = cardCorner,
                                 showPosterLabels = showPosterLabels,
                                 fillGridWidth = false,
+                                isWatched = WatchedPolicy.isMovieWatched(item, watchedMovieIds),
                                 onClick = {
                                     screenMemory?.recordLibraryTarget(0, itemKey, index)
                                     onItemClick(item)

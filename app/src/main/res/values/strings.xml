@@ -358,6 +358,13 @@
     <string name="detail_cast">Cast</string>
     <string name="detail_trailers">Trailers</string>
     <string name="detail_more_like_this">More like this</string>
+    <string name="detail_watched_badge">Watched</string>
+    <string name="detail_mark_watched">Mark as watched</string>
+    <string name="detail_mark_unwatched">Mark as unwatched</string>
+    <string name="detail_mark_season_watched">Mark season as watched</string>
+    <string name="detail_mark_season_unwatched">Mark season as unwatched</string>
+    <string name="detail_mark_series_watched">Mark series as watched</string>
+    <string name="detail_mark_series_unwatched">Mark series as unwatched</string>
     <string name="detail_trailer_chip">Trailer</string>
     <string name="detail_official_trailer">OFFICIAL TRAILER</string>
     <string name="detail_series_details">Series Details</string>

@@ -79,6 +79,7 @@ import com.quern.app.ui.components.QuernHomeSpacing
 import com.quern.app.ui.components.QuernLayoutClass
 import com.quern.app.R
 import com.quern.app.data.PosterArtworkResolver
+import com.quern.app.data.WatchedPolicy
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.ui.components.LumaPosterCard
 import com.quern.app.ui.components.isTvHardware
@@ -98,6 +99,7 @@ fun SearchScreen(
     showPosterLabels: Boolean = true,
     cardShape: CardShapePreset = CardShapePreset.PORTRAIT,
     cardCorner: CardCornerPreset = CardCornerPreset.ROUNDED,
+    watchedMovieIds: Set<String> = emptySet(),
     screenMemory: ScreenMemory? = null,
     onQueryChange: (String) -> Unit,
     onSearchSubmit: () -> Unit,
@@ -373,6 +375,7 @@ fun SearchScreen(
                                 cardCorner = cardCorner,
                                 showPosterLabels = showPosterLabels,
                                 fillGridWidth = false,
+                                isWatched = WatchedPolicy.isMovieWatched(item, watchedMovieIds),
                                 fallbackPosterUrl = fallbackPosterUrl,
                                 onClick = {
                                     screenMemory?.recordSearchTarget(itemKey, index)

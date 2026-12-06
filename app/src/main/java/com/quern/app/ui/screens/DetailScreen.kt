@@ -43,11 +43,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -98,6 +101,7 @@ import com.quern.app.data.DeviceSourceFilter
 import com.quern.app.data.HonestSourceInfo
 import com.quern.app.data.SourceSelectionReason
 import com.quern.app.data.SourceStreamGuard
+import com.quern.app.data.WatchedPolicy
 import com.quern.app.domain.model.CardCornerPreset
 import com.quern.app.domain.model.CardShapePreset
 import com.quern.app.domain.model.CardSizePreset
@@ -149,12 +153,18 @@ fun DetailScreen(
     showPosterLabels: Boolean = true,
     hideEpisodeSpoilers: Boolean = false,
     watchedEpisodeIds: Set<String> = emptySet(),
+    watchedMovieIds: Set<String> = emptySet(),
+    episodeProgressMap: Map<String, Float> = emptyMap(),
     pendingRestore: DetailsBackStackEntry? = null,
     restoreNonce: Int = 0,
     onRestoreConsumed: () -> Unit = {},
     onBack: () -> Unit,
     onOpenRelatedItem: (MediaItem, DetailsBackStackEntry) -> Unit = { _, _ -> },
     onToggleFavorite: (MediaItem) -> Unit,
+    onToggleMovieWatched: (MediaItem, Boolean) -> Unit = { _, _ -> },
+    onToggleEpisodeWatched: (Episode, Boolean) -> Unit = { _, _ -> },
+    onToggleSeasonWatched: (Int, Boolean) -> Unit = { _, _ -> },
+    onToggleSeriesWatched: (Boolean) -> Unit = {},
     onSelectSeason: (Int) -> Unit,
     onSelectEpisode: (Episode) -> Unit,
     onPlayStream: (StreamSource) -> Unit,
@@ -496,7 +506,18 @@ fun DetailScreen(
                 val playCtaFocus = remember(sessionKey) { FocusRequester() }
                 val moreBtnFocus = remember(sessionKey) { FocusRequester() }
                 var showMoreMenu by remember(sessionKey) { mutableStateOf(false) }
+                var episodeMenuTarget by remember(sessionKey) { mutableStateOf<Episode?>(null) }
                 var pendingMoreFocusReturn by remember(sessionKey) { mutableStateOf(false) }
+                val todayIso = remember { WatchedPolicy.todayIso() }
+                val isMovieWatched = item.type == MediaType.MOVIE &&
+                    WatchedPolicy.isMovieWatched(item, watchedMovieIds)
+                val isSeasonWatched = item.type == MediaType.SERIES &&
+                    detail.episodes.isNotEmpty() &&
+                    WatchedPolicy.isSeasonWatched(detail.episodes, state.selectedSeason, watchedEpisodeIds, todayIso)
+                val isSeriesWatched = item.type == MediaType.SERIES &&
+                    detail.episodes.isNotEmpty() &&
+                    WatchedPolicy.isSeriesWatched(detail.episodes, watchedEpisodeIds, todayIso)
+                val isTitleWatched = isMovieWatched || isSeriesWatched
                 val windowInfo = LocalWindowInfo.current
                 val matchingRestore = pendingRestore?.takeIf { it.matches(item) }
                 var restoreInProgress by remember(sessionKey) { mutableStateOf(matchingRestore != null) }
@@ -667,6 +688,32 @@ fun DetailScreen(
                                     item.rating?.takeIf { it.isNotBlank() }?.let {
                                         ImdbInlineBadge(it)
                                     }
+                                    if (isTitleWatched) {
+                                        Surface(
+                                            color = LumaGreen.copy(alpha = 0.22f),
+                                            shape = RoundedCornerShape(999.dp),
+                                            border = BorderStroke(1.dp, LumaGreen.copy(alpha = 0.65f))
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = null,
+                                                    tint = LumaGreen,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Text(
+                                                    text = qString(R.string.detail_watched_badge),
+                                                    color = LumaGreen,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
 
                                 // Genres line (e.g. Romance • Comedy)
@@ -710,11 +757,23 @@ fun DetailScreen(
                                     val resumeFraction = if (hasResume && state.savedDurationMs > 0L) {
                                         (state.savedPositionMs.toFloat() / state.savedDurationMs.toFloat()).coerceIn(0.04f, 0.96f)
                                     } else 0f
+                                    val epCtaTag = if (item.type == MediaType.SERIES) {
+                                        state.selectedEpisode?.let { ep -> "S${ep.seasonNumber}E${ep.episodeNumber}" }
+                                    } else null
                                     val ctaText = when {
                                         state.isFindingBestSource -> qString(R.string.detail_finding_best_source)
-                                        hasResume -> qString(R.string.detail_resume_time, formatTimeShort(state.savedPositionMs))
-                                        state.streams.isNotEmpty() -> qString(R.string.detail_play_count, state.streams.size)
-                                        else -> qString(R.string.detail_play)
+                                        hasResume -> {
+                                            val base = qString(R.string.detail_resume_time, formatTimeShort(state.savedPositionMs))
+                                            if (epCtaTag != null) "$epCtaTag · $base" else base
+                                        }
+                                        state.streams.isNotEmpty() -> {
+                                            val base = qString(R.string.detail_play_count, state.streams.size)
+                                            if (epCtaTag != null) "$epCtaTag · $base" else base
+                                        }
+                                        else -> {
+                                            val base = qString(R.string.detail_play)
+                                            if (epCtaTag != null) "$base $epCtaTag" else base
+                                        }
                                     }
                                     Surface(
                                         color = if (playFocused) palette.accent else Color.White,
@@ -885,6 +944,8 @@ fun DetailScreen(
                                             key = { idx, ep -> "${ep.id}_$idx" }
                                         ) { _, ep ->
                                             val selected = ep.id == state.selectedEpisode?.id
+                                            val isEpWatched = ep.id in watchedEpisodeIds
+                                            val epProgress = episodeProgressMap[ep.id] ?: 0f
                                             var focused by remember { mutableStateOf(false) }
                                             Column(
                                                 modifier = Modifier
@@ -898,6 +959,7 @@ fun DetailScreen(
                                                     )
                                                     .tvClickable(
                                                         onFocusChangedState = { focused = it },
+                                                        onLongClick = { episodeMenuTarget = ep },
                                                         onClick = {
                                                             onSelectEpisode(ep)
                                                             showStreamsOverlay = true
@@ -976,6 +1038,38 @@ fun DetailScreen(
                                                             fontWeight = FontWeight.Bold,
                                                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                                         )
+                                                    }
+                                                    if (isEpWatched) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopEnd)
+                                                                .padding(6.dp)
+                                                                .size(20.dp)
+                                                                .background(Color(0xE622C55E), CircleShape),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.Check,
+                                                                contentDescription = qString(R.string.detail_watched_badge),
+                                                                tint = Color(0xFF04140B),
+                                                                modifier = Modifier.size(13.dp)
+                                                            )
+                                                        }
+                                                    } else if (epProgress > 0.02f) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.BottomStart)
+                                                                .fillMaxWidth()
+                                                                .height(3.dp)
+                                                                .background(Color.Black.copy(alpha = 0.55f))
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth(epProgress.coerceIn(0.04f, 0.96f))
+                                                                    .fillMaxHeight()
+                                                                    .background(palette.accent)
+                                                            )
+                                                        }
                                                     }
                                                 }
                                                 Text(
@@ -1221,6 +1315,7 @@ fun DetailScreen(
                                                 cardShape = cardShape,
                                                 cardCorner = cardCorner,
                                                 showPosterLabels = showPosterLabels,
+                                                isWatched = WatchedPolicy.isMovieWatched(recItem, watchedMovieIds),
                                                 onClick = {
                                                     onOpenRelatedItem(
                                                         recItem,
@@ -1317,9 +1412,17 @@ fun DetailScreen(
                     }
 
                     if (showMoreMenu) {
+                        val selectedEp = state.selectedEpisode
+                        val selectedEpWatched = selectedEp != null && selectedEp.id in watchedEpisodeIds
                         DetailMoreMenuDialog(
                             hasResume = hasResume,
                             isFavorite = isFavorite,
+                            isSeries = item.type == MediaType.SERIES && detail.episodes.isNotEmpty(),
+                            isMovieWatched = isMovieWatched,
+                            selectedEpisode = selectedEp,
+                            isSelectedEpisodeWatched = selectedEpWatched,
+                            isSeasonWatched = isSeasonWatched,
+                            isSeriesWatched = isSeriesWatched,
                             trailerUrl = trailerUrl,
                             onAllSources = {
                                 pendingMoreFocusReturn = false
@@ -1335,6 +1438,24 @@ fun DetailScreen(
                                 showMoreMenu = false
                                 onToggleFavorite(item)
                             },
+                            onToggleMovieWatched = {
+                                showMoreMenu = false
+                                onToggleMovieWatched(item, !isMovieWatched)
+                            },
+                            onToggleSelectedEpisodeWatched = if (selectedEp != null) {
+                                {
+                                    showMoreMenu = false
+                                    onToggleEpisodeWatched(selectedEp, !selectedEpWatched)
+                                }
+                            } else null,
+                            onToggleSeasonWatched = {
+                                showMoreMenu = false
+                                onToggleSeasonWatched(state.selectedSeason, !isSeasonWatched)
+                            },
+                            onToggleSeriesWatched = {
+                                showMoreMenu = false
+                                onToggleSeriesWatched(!isSeriesWatched)
+                            },
                             onWatchTrailer = { url ->
                                 showMoreMenu = false
                                 openTrailer(url)
@@ -1347,6 +1468,24 @@ fun DetailScreen(
                                 }
                             } else null,
                             onDismiss = { showMoreMenu = false }
+                        )
+                    }
+
+                    episodeMenuTarget?.let { targetEp ->
+                        val epWatched = targetEp.id in watchedEpisodeIds
+                        EpisodeActionDialog(
+                            episode = targetEp,
+                            isWatched = epWatched,
+                            onOpenSources = {
+                                episodeMenuTarget = null
+                                onSelectEpisode(targetEp)
+                                showStreamsOverlay = true
+                            },
+                            onToggleWatched = {
+                                episodeMenuTarget = null
+                                onToggleEpisodeWatched(targetEp, !epWatched)
+                            },
+                            onDismiss = { episodeMenuTarget = null }
                         )
                     }
                 }
@@ -1526,10 +1665,20 @@ private fun StreamsPanelCard(
 private fun DetailMoreMenuDialog(
     hasResume: Boolean,
     isFavorite: Boolean,
+    isSeries: Boolean,
+    isMovieWatched: Boolean,
+    selectedEpisode: Episode?,
+    isSelectedEpisodeWatched: Boolean,
+    isSeasonWatched: Boolean,
+    isSeriesWatched: Boolean,
     trailerUrl: String?,
     onAllSources: () -> Unit,
     onStartOver: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onToggleMovieWatched: () -> Unit,
+    onToggleSelectedEpisodeWatched: (() -> Unit)?,
+    onToggleSeasonWatched: () -> Unit,
+    onToggleSeriesWatched: () -> Unit,
     onWatchTrailer: (String) -> Unit,
     onDebugTestFailover: (() -> Unit)?,
     onDismiss: () -> Unit
@@ -1575,6 +1724,45 @@ private fun DetailMoreMenuDialog(
                     iconTintOverride = if (isFavorite) LumaRose else null,
                     onClick = onToggleFavorite
                 )
+                if (!isSeries) {
+                    DetailMenuOptionRow(
+                        icon = if (isMovieWatched) Icons.Default.VisibilityOff else Icons.Default.CheckCircle,
+                        label = qString(
+                            if (isMovieWatched) R.string.detail_mark_unwatched else R.string.detail_mark_watched
+                        ),
+                        iconTintOverride = if (isMovieWatched) null else LumaGreen,
+                        onClick = onToggleMovieWatched
+                    )
+                } else {
+                    if (selectedEpisode != null && onToggleSelectedEpisodeWatched != null) {
+                        val epTag = "S${selectedEpisode.seasonNumber}E${selectedEpisode.episodeNumber}"
+                        val baseLabel = qString(
+                            if (isSelectedEpisodeWatched) R.string.detail_mark_unwatched else R.string.detail_mark_watched
+                        )
+                        DetailMenuOptionRow(
+                            icon = if (isSelectedEpisodeWatched) Icons.Default.VisibilityOff else Icons.Default.CheckCircle,
+                            label = "$baseLabel ($epTag)",
+                            iconTintOverride = if (isSelectedEpisodeWatched) null else LumaGreen,
+                            onClick = onToggleSelectedEpisodeWatched
+                        )
+                    }
+                    DetailMenuOptionRow(
+                        icon = if (isSeasonWatched) Icons.Default.VisibilityOff else Icons.Default.CheckCircle,
+                        label = qString(
+                            if (isSeasonWatched) R.string.detail_mark_season_unwatched else R.string.detail_mark_season_watched
+                        ),
+                        iconTintOverride = if (isSeasonWatched) null else LumaGreen,
+                        onClick = onToggleSeasonWatched
+                    )
+                    DetailMenuOptionRow(
+                        icon = if (isSeriesWatched) Icons.Default.VisibilityOff else Icons.Default.CheckCircle,
+                        label = qString(
+                            if (isSeriesWatched) R.string.detail_mark_series_unwatched else R.string.detail_mark_series_watched
+                        ),
+                        iconTintOverride = if (isSeriesWatched) null else LumaGreen,
+                        onClick = onToggleSeriesWatched
+                    )
+                }
                 if (!trailerUrl.isNullOrBlank()) {
                     DetailMenuOptionRow(
                         icon = Icons.Default.PlayArrow,
@@ -1589,6 +1777,76 @@ private fun DetailMoreMenuDialog(
                         onClick = onDebugTestFailover
                     )
                 }
+            }
+        },
+        confirmButton = {
+            var closeFocused by remember { mutableStateOf(false) }
+            Surface(
+                color = if (closeFocused) palette.accent else Color.White.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(
+                    width = if (closeFocused) 2.5.dp else 1.dp,
+                    color = if (closeFocused) palette.focusRing else Color.White.copy(alpha = 0.22f)
+                ),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .tvClickable(
+                        onFocusChangedState = { closeFocused = it },
+                        onClick = onDismiss
+                    )
+            ) {
+                Text(
+                    text = qString(R.string.common_close),
+                    color = if (closeFocused) palette.onAccent else Color.White,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+        }
+    )
+}
+
+@Composable
+private fun EpisodeActionDialog(
+    episode: Episode,
+    isWatched: Boolean,
+    onOpenSources: () -> Unit,
+    onToggleWatched: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalQuernPalette.current
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { firstFocus.requestFocus() }
+    }
+    QuernAlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surfaceElevated,
+        title = {
+            Text(
+                text = "S${episode.seasonNumber}E${episode.episodeNumber} · ${episode.title}",
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                DetailMenuOptionRow(
+                    icon = if (isWatched) Icons.Default.VisibilityOff else Icons.Default.CheckCircle,
+                    label = qString(if (isWatched) R.string.detail_mark_unwatched else R.string.detail_mark_watched),
+                    iconTintOverride = if (isWatched) null else LumaGreen,
+                    modifier = Modifier.focusRequester(firstFocus),
+                    onClick = onToggleWatched
+                )
+                DetailMenuOptionRow(
+                    icon = Icons.AutoMirrored.Filled.List,
+                    label = qString(R.string.detail_all_sources),
+                    onClick = onOpenSources
+                )
             }
         },
         confirmButton = {

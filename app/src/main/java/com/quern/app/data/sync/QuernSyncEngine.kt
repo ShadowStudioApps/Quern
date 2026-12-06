@@ -575,11 +575,10 @@ class QuernSyncEngine(
             val l = local[key]
             val rTime = r.updatedAt()
             val lTime = l?.updatedAt() ?: Long.MIN_VALUE
-            if (l != null && lTime > rTime) {
-                localWins = true
+            if (l != null && shouldKeepLocalItem(lTime, l.isDeleted(), rTime, r.isDeleted())) {
+                if (lTime > rTime) localWins = true
                 continue
             }
-            if (l != null && lTime == rTime && l.isDeleted() == r.isDeleted()) continue
             val (profileId, contentId) = key
             if (r.isDeleted()) {
                 if (s == Section.FAVORITES) favoriteDao.delete(profileId, contentId) else historyDao.delete(profileId, contentId)
@@ -1351,6 +1350,18 @@ class QuernSyncEngine(
                 put("language", tmdb.language)
             }
         }
+
+        /**
+         * Returns true when the local record (live progress or unwatched tombstone) should be
+         * kept instead of applying the remote record during `Section.PROGRESS` / `FAVORITES` merge.
+         */
+        internal fun shouldKeepLocalItem(
+            localUpdatedAt: Long,
+            localDeleted: Boolean,
+            remoteUpdatedAt: Long,
+            remoteDeleted: Boolean
+        ): Boolean = localUpdatedAt > remoteUpdatedAt ||
+            (localUpdatedAt == remoteUpdatedAt && localDeleted == remoteDeleted)
 
         private const val TAG = "QuernSync"
         private const val TABLE = "quern_sync_sections"
