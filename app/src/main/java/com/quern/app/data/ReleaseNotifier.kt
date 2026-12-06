@@ -12,6 +12,7 @@ import android.os.Build
 import com.quern.app.MainActivity
 import com.quern.app.R
 import com.quern.app.domain.model.MediaItem
+import com.quern.app.ui.components.isTvHardware
 
 /**
  * Posts at most one local notification per calendar day when Home loads and titles in
@@ -31,6 +32,9 @@ class ReleaseNotifier(private val context: Context) {
         items: List<MediaItem>,
         todayIso: String = ReleaseAlertHelper.todayIsoDate()
     ): ReleaseAlertHelper.ReleaseNotificationResult {
+        if (isTvHardware(context)) {
+            return ReleaseAlertHelper.ReleaseNotificationResult.SKIPPED_DISABLED
+        }
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             ?: return ReleaseAlertHelper.ReleaseNotificationResult.FAILED
         val systemEnabled = runCatching {
@@ -82,6 +86,10 @@ class ReleaseNotifier(private val context: Context) {
                 manager.notify(NOTIF_ID, notification)
             }
         )
+    }
+
+    fun clearDedupState() {
+        prefs.edit().clear().apply()
     }
 
     private fun ensureChannel(manager: NotificationManager) {

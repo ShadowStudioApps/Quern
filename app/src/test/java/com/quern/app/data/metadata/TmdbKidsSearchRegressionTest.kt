@@ -74,7 +74,7 @@ class TmdbKidsSearchRegressionTest {
                         { "id": 101, "media_type": "movie", "title": "Family Mature Film", "genre_ids": [10751, 35], "release_date": "2024-05-01" },
                         { "id": 102, "media_type": "movie", "title": "Eligible Kids Adventure", "genre_ids": [12, 16], "release_date": "2024-06-01" },
                         { "id": 103, "media_type": "tv", "name": "Eligible Kids Show", "genre_ids": [16, 35], "first_air_date": "2024-07-01" },
-                        { "id": 104, "media_type": "movie", "title": "Family Lookup Failed", "genre_ids": [10751], "release_date": "2024-08-01" }
+                        { "id": 104, "media_type": "movie", "title": "Animation Lookup Failed", "genre_ids": [16], "release_date": "2024-08-01" }
                       ]
                     }
                 """.trimIndent()
@@ -139,7 +139,7 @@ class TmdbKidsSearchRegressionTest {
                       "cast": [
                         { "id": 201, "media_type": "movie", "title": "Family R-Rated Film", "genre_ids": [10751, 35], "release_date": "2024-09-01" },
                         { "id": 202, "media_type": "movie", "title": "Eligible G Film", "genre_ids": [16], "release_date": "2024-08-01" },
-                        { "id": 203, "media_type": "tv", "name": "Family TV Lookup Failed", "genre_ids": [10751, 10762], "first_air_date": "2024-07-01" }
+                        { "id": 203, "media_type": "tv", "name": "Animation TV Lookup Failed", "genre_ids": [16], "first_air_date": "2024-07-01" }
                       ],
                       "crew": []
                     }
@@ -174,8 +174,8 @@ class TmdbKidsSearchRegressionTest {
 
     @Test
     fun kidsRatingLookupsAreStrictlyBounded(): Unit = runBlocking {
-        val manyItemsJson = (1..30).joinToString(",") { id ->
-            """{ "id": $id, "media_type": "movie", "title": "Movie $id", "genre_ids": [10751], "release_date": "2024-01-01" }"""
+        val manyItemsJson = (1..50).joinToString(",") { id ->
+            """{ "id": $id, "media_type": "movie", "title": "Movie $id", "genre_ids": [16], "release_date": "2024-01-01" }"""
         }
         val (tmdb, paths) = buildClient { path ->
             when {
@@ -189,8 +189,8 @@ class TmdbKidsSearchRegressionTest {
 
         val results = tmdb.searchForProfile("movie", isKidsProfile = true)
         val ratingRequests = paths.count { it.contains("/release_dates") }
-        assertEquals(TmdbClient.MAX_KIDS_RATING_LOOKUPS, ratingRequests)
-        assertEquals(TmdbClient.MAX_KIDS_RATING_LOOKUPS, results.size)
+        assertEquals(TmdbClient.MAX_KIDS_SEARCH_LOOKUPS, ratingRequests)
+        assertEquals(TmdbClient.MAX_KIDS_SEARCH_LOOKUPS, results.size)
     }
 
     @Test
@@ -208,7 +208,7 @@ class TmdbKidsSearchRegressionTest {
                       "results": [
                         { "id": 401, "title": "Kids Friendly Hit", "genre_ids": [16, 12], "release_date": "2024-03-01" },
                         { "id": 402, "title": "Family Mature Drama", "genre_ids": [10751, 18], "release_date": "2024-04-01" },
-                        { "id": 403, "title": "Unrated Family Special", "genre_ids": [10751], "release_date": "2024-05-01" }
+                        { "id": 403, "title": "Unrated Animation Special", "genre_ids": [16], "release_date": "2024-05-01" }
                       ]
                     }
                 """.trimIndent()
@@ -232,18 +232,25 @@ class TmdbKidsSearchRegressionTest {
         )
         assertTrue(paths.none { it.contains("/release_dates") })
 
-        // Kids profile: resolves ratings, keeps PG (401), excludes PG-13 (402) and unrated (403)
+        // Kids profile: fetchHomeCatalogRow returns immediately (cache-only, 0 rating calls),
+        // then progressive enrichMissingAgeRatingsForKids resolves ratings, keeps PG (401), excludes PG-13 (402) and unrated Animation (403)
         paths.clear()
-        val kidsRow = tmdb.fetchHomeCatalogRow(spec, isKidsProfile = true)
-        assertNotNull(kidsRow)
-        assertEquals(listOf("tmdb:movie:401"), kidsRow!!.items.map { it.id })
+        val initialKidsRow = tmdb.fetchHomeCatalogRow(spec, isKidsProfile = true)
+        assertNotNull(initialKidsRow)
+        assertEquals(0, paths.count { it.contains("/release_dates") })
+        val enriched = tmdb.enrichMissingAgeRatingsForKids(initialKidsRow!!.items, maxLookups = 400, allowNetwork = true)
+        val safeItems = com.quern.app.data.DiscoveryAndLanguageHelper.filterForKids(enriched, isKidsProfile = true)
+        assertEquals(listOf("tmdb:movie:401"), safeItems.map { it.id })
         assertEquals(3, paths.count { it.contains("/release_dates") })
 
-        // Second Kids Home load reuses cached ratings (0 extra rating calls)
+        // Second Kids Home load reuses cached ratings immediately (0 extra rating calls, even for cached "no rating" 403)
         paths.clear()
         val cachedKidsRow = tmdb.fetchHomeCatalogRow(spec, isKidsProfile = true)
         assertNotNull(cachedKidsRow)
-        assertEquals(listOf("tmdb:movie:401"), cachedKidsRow!!.items.map { it.id })
+        val cachedSafe = com.quern.app.data.DiscoveryAndLanguageHelper.filterForKids(cachedKidsRow!!.items, isKidsProfile = true)
+        assertEquals(listOf("tmdb:movie:401"), cachedSafe.map { it.id })
+        val secondPass = tmdb.enrichMissingAgeRatingsForKids(cachedKidsRow.items, maxLookups = 400, allowNetwork = true)
+        assertEquals(listOf("tmdb:movie:401"), com.quern.app.data.DiscoveryAndLanguageHelper.filterForKids(secondPass, isKidsProfile = true).map { it.id })
         assertEquals(0, paths.count { it.contains("/release_dates") })
     }
 
@@ -270,7 +277,7 @@ class TmdbKidsSearchRegressionTest {
                             {
                               "results": [
                                 { "id": 301, "media_type": "movie", "title": "Fast Eligible Movie", "genre_ids": [16], "release_date": "2024-01-01" },
-                                { "id": 302, "media_type": "movie", "title": "Slow Family Movie", "genre_ids": [10751], "release_date": "2024-01-02" }
+                                { "id": 302, "media_type": "movie", "title": "Slow Animation Movie", "genre_ids": [16], "release_date": "2024-01-02" }
                               ]
                             }
                             """.trimIndent().toResponseBody("application/json".toMediaType())
@@ -406,5 +413,56 @@ class TmdbKidsSearchRegressionTest {
         assertTrue("Rating call should start", ratingCallStarted.await(2, TimeUnit.SECONDS))
         job.cancel()
         assertTrue("Cancelling search must cancel obsolete OkHttp rating call", ratingCallCancelled.await(2, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun imdbOnlyAddonItem_resolvesViaFindAndCachesNegativeNoRating(): Unit = runBlocking {
+        val (tmdb, paths) = buildClient { path ->
+            when {
+                path.endsWith("/find/tt1000001") -> 200 to """
+                    { "movie_results": [ { "id": 701, "title": "Addon Kids Movie" } ], "tv_results": [] }
+                """.trimIndent()
+                path.endsWith("/movie/701/release_dates") -> 200 to """
+                    { "results": [ { "iso_3166_1": "US", "release_dates": [ { "certification": "G" } ] } ] }
+                """.trimIndent()
+                path.endsWith("/find/tt1000002") -> 200 to """
+                    { "movie_results": [ { "id": 702, "title": "Addon Unrated Movie" } ], "tv_results": [] }
+                """.trimIndent()
+                path.endsWith("/movie/702/release_dates") -> 200 to """{ "results": [] }"""
+                else -> 404 to "{}"
+            }
+        }
+
+        val addonItems = listOf(
+            com.quern.app.domain.model.MediaItem(
+                id = "tt1000001",
+                title = "Addon Kids Movie",
+                type = MediaType.MOVIE,
+                imdbId = "tt1000001",
+                genres = listOf("Animation")
+            ),
+            com.quern.app.domain.model.MediaItem(
+                id = "tt1000002",
+                title = "Addon Unrated Movie",
+                type = MediaType.MOVIE,
+                imdbId = "tt1000002",
+                genres = listOf("Drama")
+            )
+        )
+
+        // First pass: resolves both via /find + /release_dates
+        val first = tmdb.enrichMissingAgeRatingsForKids(addonItems, maxLookups = 40, allowNetwork = true)
+        val firstSafe = com.quern.app.data.DiscoveryAndLanguageHelper.filterForKids(first, isKidsProfile = true)
+        assertEquals(listOf("tt1000001"), firstSafe.map { it.id })
+        assertEquals("G", firstSafe.first().ageRating)
+        assertEquals(2, paths.count { it.contains("/find/") })
+        assertEquals(2, paths.count { it.contains("/release_dates") })
+
+        // Second pass: both positive (G) and negative ("no rating") are served from cache with ZERO network calls
+        paths.clear()
+        val second = tmdb.enrichMissingAgeRatingsForKids(addonItems, maxLookups = 40, allowNetwork = true)
+        val secondSafe = com.quern.app.data.DiscoveryAndLanguageHelper.filterForKids(second, isKidsProfile = true)
+        assertEquals(listOf("tt1000001"), secondSafe.map { it.id })
+        assertEquals(0, paths.size)
     }
 }

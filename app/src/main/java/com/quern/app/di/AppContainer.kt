@@ -95,7 +95,8 @@ class AppContainer(
         context = context.applicationContext
     )
 
-    val tmdbClient = TmdbClient(httpClient, json, vault)
+    val kidsRatingCacheStore = com.quern.app.data.local.KidsRatingCacheStore(context.applicationContext)
+    val tmdbClient = TmdbClient(httpClient, json, vault, ratingCache = kidsRatingCacheStore)
     val traktClient = TraktClient(httpClient, json, vault)
     val pluginRepositoryManager = PluginRepositoryManager(database, settingsStore)
     val pluginStreamRunner = PluginStreamRunner(context.applicationContext, database.pluginDao())

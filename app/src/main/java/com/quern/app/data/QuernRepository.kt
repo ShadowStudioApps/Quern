@@ -162,6 +162,14 @@ class QuernRepository(
     suspend fun cleanupSuspectSourceMemory(): Int =
         cleanupSuspectSourceMemoryEntries(sourceMemoryDao)
 
+    fun clearCodecMemory() {
+        codecMemoryStore?.clear()
+    }
+
+    fun clearKidsRatingCache() {
+        tmdbClient.clearKidsRatingCache()
+    }
+
     private fun sourceMemoryTitleId(title: MediaItem): String =
         hashSourceMemoryId("${title.type.name}:${title.imdbId ?: title.id}")
 
@@ -408,12 +416,14 @@ class QuernRepository(
         }
 
         coroutineScope {
-            val allRows = fetchHomeRowBatch(firstTasks, isKidsProfile).toMutableList()
+            val rawFirst = fetchHomeRowBatch(firstTasks, isKidsProfile)
+            val allRows = (if (isKidsProfile) applyCachedKidsRatings(rawFirst) else rawFirst).toMutableList()
             Log.i("QuernCatalogs", "First Home batch in ${SystemClock.elapsedRealtime() - started} ms (n=${allRows.size})")
             onRowsUpdated(PosterArtworkResolver.enrichCatalogRows(allRows), remainingChunks.isEmpty())
 
             remainingChunks.forEachIndexed { index, chunk ->
-                val batch = fetchHomeRowBatch(chunk, isKidsProfile)
+                val rawBatch = fetchHomeRowBatch(chunk, isKidsProfile)
+                val batch = if (isKidsProfile) applyCachedKidsRatings(rawBatch) else rawBatch
                 val isComplete = index == remainingChunks.lastIndex
                 if (batch.isNotEmpty() || isComplete) {
                     allRows.addAll(batch)
@@ -425,7 +435,27 @@ class QuernRepository(
         }
     }
 
-    suspend fun searchAddonTitles(query: String): List<MediaItem> = addonRepository.searchCatalogs(query)
+    private suspend fun applyCachedKidsRatings(rows: List<CatalogRow>): List<CatalogRow> =
+        rows.map { row ->
+            if (row.id.startsWith("collection_")) row
+            else row.copy(
+                items = tmdbClient.enrichMissingAgeRatingsForKids(
+                    items = row.items,
+                    maxLookups = 0,
+                    allowNetwork = false
+                )
+            )
+        }
+
+    suspend fun searchAddonTitles(query: String, isKidsProfile: Boolean = false): List<MediaItem> {
+        val raw = addonRepository.searchCatalogs(query)
+        if (!isKidsProfile) return raw
+        return tmdbClient.enrichMissingAgeRatingsForKids(
+            items = raw,
+            maxLookups = TmdbClient.MAX_KIDS_SEARCH_LOOKUPS,
+            allowNetwork = true
+        )
+    }
 
     suspend fun searchEverywhere(query: String, isKidsProfile: Boolean = false): List<MediaItem> = coroutineScope {
         if (query.isBlank()) return@coroutineScope emptyList()
@@ -433,10 +463,18 @@ class QuernRepository(
         val tmdbTask = async { tmdbClient.searchForProfile(query, isKidsProfile) }
         val addonTask = async { addonRepository.searchCatalogs(query) }
 
-        PosterArtworkResolver.enrichMediaItems(
-            (serverTask.await() + tmdbTask.await() + addonTask.await())
-                .distinctBy { "${it.origin}_${it.type}_${it.id}" }
-        )
+        val merged = (serverTask.await() + tmdbTask.await() + addonTask.await())
+            .distinctBy { "${it.origin}_${it.type}_${it.id}" }
+        val withRatings = if (isKidsProfile) {
+            tmdbClient.enrichMissingAgeRatingsForKids(
+                items = merged,
+                maxLookups = TmdbClient.MAX_KIDS_SEARCH_LOOKUPS,
+                allowNetwork = true
+            )
+        } else {
+            merged
+        }
+        PosterArtworkResolver.enrichMediaItems(withRatings)
     }
 
     private val heroMetaCache = ConcurrentHashMap<String, MediaItem>()

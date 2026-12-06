@@ -4,6 +4,8 @@ import com.quern.app.domain.model.CatalogRow
 import com.quern.app.domain.model.Episode
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaType
+import com.quern.app.domain.model.WatchProgress
+import com.quern.app.player.SeriesPlaybackPolicy
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -37,33 +39,52 @@ object DiscoveryAndLanguageHelper {
         UNRATED_OR_UNRECOGNIZED
     }
 
-    private val kidsExplicitFamilyGenres = setOf(
-        "family", "kids", "children",
-        "عائلي", "أطفال"
+    data class KidsSafetyDecision(
+        val allowed: Boolean,
+        val rawRating: String?,
+        val classification: AgeRatingClassification,
+        val usedGenreFallback: Boolean
     )
-    private val kidsBlockedGenres = setOf(
-        "horror", "thriller", "crime", "war", "western", "mystery", "adult", "erotic",
-        "رعب", "إثارة", "جريمة", "حرب"
-    )
+
     private val kidsHardBlockedGenres = setOf(
         "horror", "adult", "erotic", "رعب"
     )
+    private val kidsExplicitKidsGenres = setOf(
+        "kids", "أطفال"
+    )
+    private val kidsExplicitFamilyGenres = setOf(
+        "family", "عائلي"
+    )
+    private val kidsAnimationGenres = setOf(
+        "animation", "رسوم متحركة"
+    )
+    private val kidsFallbackDisallowedGenres = setOf(
+        "crime", "thriller", "war", "mystery", "جريمة", "إثارة", "حرب", "غموض"
+    )
 
     private val allowedKidsRatings = setOf(
-        "G", "PG", "TV-Y", "TVY", "TV-Y7", "TVY7", "TV-Y7-FV", "TVY7FV", "TV-G", "TVG", "TV-PG", "TVPG",
+        "G", "PG", "PG12", "PG-12", "R12", "R-12", "R12+",
+        "TV-Y", "TVY", "TV-Y7", "TVY7", "TV-Y7-FV", "TVY7FV", "TV-G", "TVG", "TV-PG", "TVPG",
         "U", "UC", "AL", "ALL", "E", "L", "KIDS", "FAMILY",
-        "0", "0+", "6", "6+", "7", "7+", "8", "8+", "9", "9+", "10", "10+", "11", "11+", "12", "12+", "12A",
+        "C", "C8", "K-12", "K12",
+        "0", "0+", "+0", "6", "6+", "+6", "7", "7+", "+7", "8", "8+", "+8",
+        "9", "9+", "+9", "10", "10+", "+10", "11", "11+", "+11", "12", "12+", "+12", "12A",
         "FSK 0", "FSK 6", "FSK 12", "FSK0", "FSK6", "FSK12"
     )
     private val blockedMatureRatings = setOf(
         "PG-13", "PG13", "R", "NC-17", "NC17", "X", "XXX", "AO", "ADULT",
         "TV-14", "TV14", "TV-MA", "TVMA",
-        "M", "MA", "MA15+", "MA 15+", "R15+", "R16", "R18", "R18+", "18A",
-        "13", "13+", "14", "14+", "15", "15+", "16", "16+", "17", "17+", "18", "18+",
+        "M", "MA", "MA15+", "MA 15+", "MA-15+", "MA-17", "MA17", "MA 17",
+        "R15", "R-15", "R15+", "R16", "R-16", "R18", "R-18", "R18+", "18A",
+        "K-16", "K16", "K-18", "K18",
+        "C13", "C16", "C18",
+        "18SG", "18SX", "NC16", "NC-16", "M18", "M-18",
+        "13", "13+", "+13", "14", "14+", "+14", "15", "15+", "+15",
+        "16", "16+", "+16", "17", "17+", "+17", "18", "18+", "+18",
         "FSK 16", "FSK 18", "FSK16", "FSK18"
     )
     private val countryPrefixPattern = Regex("""^[A-Z]{2,3}\s*[:\-]\s*""")
-    private val numericAgePattern = Regex("""^(?:FSK\s*|TV\s*-?\s*|PG\s*-?\s*)?(\d{1,2})\+?$""")
+    private val numericAgePattern = Regex("""^(?:FSK\s*|TV\s*-?\s*|PG\s*-?\s*|MA\s*-?\s*|NC\s*-?\s*|[RKCM]\s*-?\s*)?\+?(\d{1,2})\+?$""")
 
     fun classifyAgeRating(rawRating: String?): AgeRatingClassification {
         val cleaned = rawRating?.trim()?.takeIf { it.isNotEmpty() } ?: return AgeRatingClassification.UNRATED_OR_UNRECOGNIZED
@@ -131,18 +152,81 @@ object DiscoveryAndLanguageHelper {
         return normalized
     }
 
-    fun isKidsSafe(item: MediaItem): Boolean {
+    fun evaluateKidsSafety(item: MediaItem): KidsSafetyDecision {
+        val rawRating = item.ageRating?.trim()?.takeIf { it.isNotEmpty() }
+        val classification = classifyAgeRating(rawRating)
         val lowerGenres = item.genres.map { it.trim().lowercase(Locale.US) }
-        return when (classifyAgeRating(item.ageRating)) {
-            AgeRatingClassification.BLOCKED -> false
-            AgeRatingClassification.ALLOWED ->
-                lowerGenres.none { g -> kidsHardBlockedGenres.any { blocked -> g.contains(blocked) } }
-            AgeRatingClassification.UNRATED_OR_UNRECOGNIZED -> false
+        val hasHardBlocked = lowerGenres.any { g -> kidsHardBlockedGenres.any { blocked -> g.contains(blocked) } }
+        return when (classification) {
+            AgeRatingClassification.BLOCKED -> KidsSafetyDecision(
+                allowed = false,
+                rawRating = rawRating,
+                classification = classification,
+                usedGenreFallback = false
+            )
+            AgeRatingClassification.ALLOWED -> KidsSafetyDecision(
+                allowed = !hasHardBlocked,
+                rawRating = rawRating,
+                classification = classification,
+                usedGenreFallback = false
+            )
+            AgeRatingClassification.UNRATED_OR_UNRECOGNIZED -> {
+                // Never use genre fallback when a non-blank unrecognized rating was returned.
+                if (rawRating != null || hasHardBlocked) {
+                    return KidsSafetyDecision(
+                        allowed = false,
+                        rawRating = rawRating,
+                        classification = classification,
+                        usedGenreFallback = false
+                    )
+                }
+                val hasFallbackDisallowed = lowerGenres.any { g ->
+                    kidsFallbackDisallowedGenres.any { bad -> g.contains(bad) }
+                }
+                if (hasFallbackDisallowed) {
+                    return KidsSafetyDecision(
+                        allowed = false,
+                        rawRating = null,
+                        classification = classification,
+                        usedGenreFallback = false
+                    )
+                }
+                val hasKids = lowerGenres.any { g -> kidsExplicitKidsGenres.any { k -> g.contains(k) } }
+                val hasFamily = lowerGenres.any { g -> kidsExplicitFamilyGenres.any { f -> g.contains(f) } }
+                val hasAnimation = lowerGenres.any { g -> kidsAnimationGenres.any { a -> g.contains(a) } }
+                val fallbackAllowed = hasKids || (hasAnimation && hasFamily)
+                KidsSafetyDecision(
+                    allowed = fallbackAllowed,
+                    rawRating = null,
+                    classification = classification,
+                    usedGenreFallback = fallbackAllowed
+                )
+            }
         }
     }
 
+    fun isKidsSafe(item: MediaItem): Boolean = evaluateKidsSafety(item).allowed
+
     fun filterForKids(items: List<MediaItem>, isKidsProfile: Boolean): List<MediaItem> =
         if (!isKidsProfile) items else items.filter(::isKidsSafe)
+
+    /**
+     * Filters Continue Watching entries for Kids profiles using resolved metadata/ratings
+     * keyed by [SeriesPlaybackPolicy.continueWatchingCardKey].
+     * - Standard profiles see all history untouched.
+     * - Kids profiles hide unsafe or unverified entries without deleting stored history.
+     */
+    fun filterContinueWatchingForKids(
+        history: List<WatchProgress>,
+        isKidsProfile: Boolean,
+        resolvedItemsByCardKey: Map<String, MediaItem>
+    ): List<WatchProgress> {
+        if (!isKidsProfile) return history
+        return history.filter { wp ->
+            val resolved = resolvedItemsByCardKey[SeriesPlaybackPolicy.continueWatchingCardKey(wp)]
+            resolved != null && isKidsSafe(resolved)
+        }
+    }
 
     /**
      * Unified regular-search result resolution for both Standard and Kids profiles.

@@ -1,5 +1,6 @@
 package com.quern.app.data.metadata
 
+import com.quern.app.data.runSuspendCatching
 import com.quern.app.domain.model.MediaType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -19,7 +20,8 @@ data class DetectedSkipSegments(
     val introStartMs: Long? = null,
     val introEndMs: Long? = null,
     val outroStartMs: Long? = null,
-    val outroEndMs: Long? = null
+    val outroEndMs: Long? = null,
+    val isFallbackOutro: Boolean = false
 ) {
     val isEmpty: Boolean
         get() = recapStartMs == null && introStartMs == null && outroStartMs == null
@@ -88,7 +90,7 @@ class IntroDbClient(
                 "$BASE_URL/segments?imdb_id=$encodedImdb&season=$season&episode=$episode"
             }
             var shouldNegativeCache = false
-            val parsed = runCatching {
+            val parsed = runSuspendCatching {
                 val req = Request.Builder()
                     .url(url)
                     .header("Accept", "application/json")

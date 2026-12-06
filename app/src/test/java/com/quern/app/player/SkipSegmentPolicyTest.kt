@@ -358,6 +358,16 @@ class SkipSegmentPolicyTest {
         assertEquals(20_000L, fromManual.introStartMs)
         assertEquals(90_000L, fromManual.introEndMs)
 
+        // Safe Mode suppresses IntroDB lookup even when introDbLookupEnabled is true
+        val safeModeResult = SkipSegmentPolicy.fetchIntroDbSegmentsIfEnabled(
+            introDbLookupEnabled = !true && AppSettings().introDbLookupEnabled
+        ) {
+            callCount.incrementAndGet()
+            DetectedSkipSegments(introStartMs = 15_000L, introEndMs = 95_000L)
+        }
+        assertEquals(0, callCount.get())
+        assertNull(safeModeResult)
+
         // Enabling the opt-in flag invokes the fetcher once and returns its segments
         val enabledResult = SkipSegmentPolicy.fetchIntroDbSegmentsIfEnabled(
             introDbLookupEnabled = true
@@ -542,5 +552,118 @@ class SkipSegmentPolicyTest {
         )
         assertNull(rejectedSeriesMark.introStartMs)
         assertNull(rejectedSeriesMark.introEndMs)
+    }
+
+    @Test
+    fun computeSegmentMarkerFractionsSkipsEdgesDedupsIgnoresFallbackAndIncludesManualIntro() {
+        val dur = 1_000_000L
+
+        // 1. All real segments with recapEnd == introStart (deduped) and introStart == 0 skipped when at edge
+        val fullSegments = DetectedSkipSegments(
+            recapStartMs = 0L,
+            recapEndMs = 100_000L,
+            introStartMs = 100_000L, // duplicates recapEndMs -> deduped
+            introEndMs = 200_000L,
+            outroStartMs = 900_000L,
+            outroEndMs = dur,
+            isFallbackOutro = false
+        )
+        assertEquals(
+            listOf(0.1f, 0.2f, 0.9f),
+            SkipSegmentPolicy.computeSegmentMarkerFractions(dur, fullSegments)
+        )
+
+        // 2. Boundary at 0 or at duration is skipped
+        val edgeSegments = DetectedSkipSegments(
+            introStartMs = 0L,
+            introEndMs = 150_000L,
+            outroStartMs = dur,
+            outroEndMs = dur,
+            isFallbackOutro = false
+        )
+        assertEquals(
+            listOf(0.15f),
+            SkipSegmentPolicy.computeSegmentMarkerFractions(dur, edgeSegments)
+        )
+
+        // 3. Fallback-only outro produces NO markers
+        val fallbackOnly = SkipSegmentPolicy.resolveEffectiveSegments(
+            requestIntroStartMs = null,
+            requestIntroEndMs = null,
+            requestOutroStartMs = null,
+            requestOutroEndMs = null,
+            chapterSegments = null,
+            introDbSegments = null,
+            mediaType = MediaType.SERIES,
+            durationMs = 2_400_000L,
+            hasNextEpisode = true
+        )
+        assertTrue(fallbackOnly.isFallbackOutro)
+        assertEquals(emptyList<Float>(), SkipSegmentPolicy.computeSegmentMarkerFractions(2_400_000L, fallbackOnly))
+
+        // 4. Manual saved intro produces real markers while fallback outro is still excluded
+        val manualWithFallback = SkipSegmentPolicy.resolveEffectiveSegments(
+            requestIntroStartMs = null,
+            requestIntroEndMs = null,
+            requestOutroStartMs = null,
+            requestOutroEndMs = null,
+            chapterSegments = null,
+            introDbSegments = null,
+            mediaType = MediaType.SERIES,
+            durationMs = 2_000_000L,
+            episodeIntroTimings = SeriesSkipTimings(introStartMs = 100_000L, introEndMs = 200_000L),
+            hasNextEpisode = true
+        )
+        assertTrue(manualWithFallback.isFallbackOutro)
+        assertEquals(
+            listOf(0.05f, 0.10f),
+            SkipSegmentPolicy.computeSegmentMarkerFractions(2_000_000L, manualWithFallback)
+        )
+    }
+
+    @Test
+    fun resolveSegmentLabelMapsPositionAndHidesWhenNoRealSegmentsExist() {
+        val segments = DetectedSkipSegments(
+            recapStartMs = 0L,
+            recapEndMs = 45_000L,
+            introStartMs = 60_000L,
+            introEndMs = 150_000L,
+            outroStartMs = 2_200_000L,
+            outroEndMs = 2_400_000L,
+            isFallbackOutro = false
+        )
+        assertEquals(SkipSegmentPolicy.PlayerSegmentLabel.RECAP, SkipSegmentPolicy.resolveSegmentLabel(20_000L, segments))
+        assertEquals(SkipSegmentPolicy.PlayerSegmentLabel.MAIN, SkipSegmentPolicy.resolveSegmentLabel(50_000L, segments))
+        assertEquals(SkipSegmentPolicy.PlayerSegmentLabel.INTRO, SkipSegmentPolicy.resolveSegmentLabel(90_000L, segments))
+        assertEquals(SkipSegmentPolicy.PlayerSegmentLabel.MAIN, SkipSegmentPolicy.resolveSegmentLabel(1_000_000L, segments))
+        assertEquals(SkipSegmentPolicy.PlayerSegmentLabel.CREDITS, SkipSegmentPolicy.resolveSegmentLabel(2_250_000L, segments))
+
+        // No real segments -> null
+        assertNull(SkipSegmentPolicy.resolveSegmentLabel(100_000L, DetectedSkipSegments()))
+
+        // Fallback-only outro -> null
+        val fallbackOnly = DetectedSkipSegments(
+            outroStartMs = 2_280_000L,
+            outroEndMs = 2_400_000L,
+            isFallbackOutro = true
+        )
+        assertNull(SkipSegmentPolicy.resolveSegmentLabel(2_300_000L, fallbackOnly))
+
+        // Real intro + fallback outro -> MAIN (not CREDITS) inside fallback outro
+        val realIntroWithFallbackOutro = DetectedSkipSegments(
+            introStartMs = 10_000L,
+            introEndMs = 90_000L,
+            outroStartMs = 2_280_000L,
+            outroEndMs = 2_400_000L,
+            isFallbackOutro = true
+        )
+        assertEquals(
+            SkipSegmentPolicy.PlayerSegmentLabel.INTRO,
+            SkipSegmentPolicy.resolveSegmentLabel(30_000L, realIntroWithFallbackOutro)
+        )
+        assertEquals(
+            SkipSegmentPolicy.PlayerSegmentLabel.MAIN,
+            SkipSegmentPolicy.resolveSegmentLabel(2_300_000L, realIntroWithFallbackOutro)
+        )
     }
 }

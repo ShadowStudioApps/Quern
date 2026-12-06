@@ -74,14 +74,14 @@ class DiscoveryAndLanguageHelperTest {
             title = "Unrated Festival Film",
             type = MediaType.MOVIE,
             ageRating = "NR",
-            genres = listOf("Family")
+            genres = listOf("Drama")
         )
         val unrecognizedRating = MediaItem(
             id = "synth_unknown",
             title = "Unknown Cert Film",
             type = MediaType.MOVIE,
             ageRating = "CUSTOM-XYZ",
-            genres = listOf("Family")
+            genres = listOf("Animation")
         )
 
         val fixtures = listOf(
@@ -162,6 +162,71 @@ class DiscoveryAndLanguageHelperTest {
         assertEquals(
             DiscoveryAndLanguageHelper.AgeRatingClassification.UNRATED_OR_UNRECOGNIZED,
             DiscoveryAndLanguageHelper.classifyAgeRating(null)
+        )
+    }
+
+    @Test
+    fun strictGenreFallbackRequiresAnimationAndFamilyOrKidsAlone() {
+        // Family alone (English or Arabic) is no longer enough when unrated
+        assertFalse(
+            DiscoveryAndLanguageHelper.isKidsSafe(
+                MediaItem(id = "f1", title = "Family Movie", type = MediaType.MOVIE, ageRating = null, genres = listOf("Family"))
+            )
+        )
+        assertFalse(
+            DiscoveryAndLanguageHelper.isKidsSafe(
+                MediaItem(id = "f3", title = "فيلم عائلي", type = MediaType.MOVIE, ageRating = null, genres = listOf("عائلي"))
+            )
+        )
+        // Animation + Family or Kids / أطفال alone -> allowed when unrated
+        assertTrue(
+            DiscoveryAndLanguageHelper.isKidsSafe(
+                MediaItem(id = "af1", title = "Animated Family", type = MediaType.MOVIE, ageRating = null, genres = listOf("Animation", "Family"))
+            )
+        )
+        assertTrue(
+            DiscoveryAndLanguageHelper.isKidsSafe(
+                MediaItem(id = "f2", title = "Kids Series", type = MediaType.SERIES, ageRating = null, genres = listOf("Kids"))
+            )
+        )
+        assertTrue(
+            DiscoveryAndLanguageHelper.isKidsSafe(
+                MediaItem(id = "f4", title = "مسلسل أطفال", type = MediaType.SERIES, ageRating = null, genres = listOf("أطفال"))
+            )
+        )
+
+        // Animation alone (or Animation + Comedy) is NOT enough
+        assertFalse(
+            DiscoveryAndLanguageHelper.isKidsSafe(
+                MediaItem(id = "a1", title = "Anime Only", type = MediaType.SERIES, ageRating = null, genres = listOf("Animation"))
+            )
+        )
+        assertFalse(
+            DiscoveryAndLanguageHelper.isKidsSafe(
+                MediaItem(id = "a2", title = "Animated Sitcom", type = MediaType.SERIES, ageRating = null, genres = listOf("Animation", "Comedy"))
+            )
+        )
+
+        // Animation + Family + disallowed genres (Crime / Thriller / War / Mystery / Horror) -> rejected
+        for (bad in listOf("Crime", "Thriller", "War", "Mystery", "Horror")) {
+            assertFalse(
+                "Expected Animation + Family + $bad to be rejected",
+                DiscoveryAndLanguageHelper.isKidsSafe(
+                    MediaItem(id = "bad_$bad", title = "Mixed", type = MediaType.MOVIE, ageRating = null, genres = listOf("Animation", "Family", bad))
+                )
+            )
+        }
+
+        // Blocked age rating ALWAYS wins over Animation / Family / Kids genres
+        assertFalse(
+            DiscoveryAndLanguageHelper.isKidsSafe(
+                MediaItem(id = "r_fam", title = "Mature Family", type = MediaType.MOVIE, ageRating = "R", genres = listOf("Animation", "Family", "Kids"))
+            )
+        )
+        assertFalse(
+            DiscoveryAndLanguageHelper.isKidsSafe(
+                MediaItem(id = "pg13_fam", title = "Teen Family", type = MediaType.MOVIE, ageRating = "PG-13", genres = listOf("Animation", "Family"))
+            )
         )
     }
 

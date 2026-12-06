@@ -129,6 +129,13 @@ class SeriesSkipStore(context: Context) {
         save(seriesKey, SeriesSkipTimings())
     }
 
+    fun clearAll() {
+        synchronized(lock) {
+            cache.clear()
+            prefs.edit().clear().apply()
+        }
+    }
+
     private fun load(): LinkedHashMap<String, SeriesSkipTimings> {
         val raw = prefs.getString(KEY_MAP_JSON, null) ?: return LinkedHashMap()
         val parsed = runCatching { json.decodeFromString<Map<String, SeriesSkipTimings>>(raw) }

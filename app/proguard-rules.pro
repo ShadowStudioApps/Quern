@@ -43,6 +43,7 @@
 -keep class androidx.media3.** { *; }
 -keep class org.jellyfin.media3.** { *; }
 -keep class com.quern.app.data.local.** { *; }
+-keep class com.quern.app.data.metadata.** { *; }
 
 # quickjs-kt (plugin sandbox): libquickjs.so looks these classes up by name over JNI.
 # Without them, R8 renames kotlin.Unit and every plugin fails with

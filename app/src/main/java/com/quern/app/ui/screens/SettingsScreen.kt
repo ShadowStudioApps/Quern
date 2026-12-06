@@ -139,6 +139,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -1556,44 +1557,46 @@ private fun AppearanceSectionPane(
                     HelpTextLine(qString(R.string.home_hide_unreleased_help))
 
                     val notifContext = LocalContext.current
-                    var notifPermissionDeniedNotice by remember { mutableStateOf(false) }
-                    val hasPostNotifPermission = Build.VERSION.SDK_INT < ReleaseAlertHelper.ANDROID_13_SDK_INT ||
-                        notifContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-                    val notifPermissionLauncher = rememberLauncherForActivityResult(
-                        contract = ActivityResultContracts.RequestPermission()
-                    ) { granted ->
-                        if (granted) {
-                            notifPermissionDeniedNotice = false
-                            onUpdateSettings { it.copy(releaseAlertsEnabled = true) }
-                        } else {
-                            notifPermissionDeniedNotice = true
-                            onUpdateSettings { it.copy(releaseAlertsEnabled = false) }
-                        }
-                    }
-                    SettingToggleRow(
-                        label = qString(R.string.home_release_alerts_label),
-                        checked = settings.releaseAlertsEnabled,
-                        onCheckedChange = { enable ->
-                            if (!enable) {
+                    if (!isTvHardware(notifContext)) {
+                        var notifPermissionDeniedNotice by remember { mutableStateOf(false) }
+                        val hasPostNotifPermission = Build.VERSION.SDK_INT < ReleaseAlertHelper.ANDROID_13_SDK_INT ||
+                            notifContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                        val notifPermissionLauncher = rememberLauncherForActivityResult(
+                            contract = ActivityResultContracts.RequestPermission()
+                        ) { granted ->
+                            if (granted) {
                                 notifPermissionDeniedNotice = false
-                                onUpdateSettings { it.copy(releaseAlertsEnabled = false) }
+                                onUpdateSettings { it.copy(releaseAlertsEnabled = true) }
                             } else {
-                                val hasPermNow = Build.VERSION.SDK_INT < ReleaseAlertHelper.ANDROID_13_SDK_INT ||
-                                    notifContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-                                when (ReleaseAlertHelper.decideOptInAction(Build.VERSION.SDK_INT, hasPermNow)) {
-                                    ReleaseAlertHelper.NotificationPermissionRequestDecision.REQUEST_RUNTIME_PERMISSION ->
-                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    ReleaseAlertHelper.NotificationPermissionRequestDecision.ENABLE_IMMEDIATELY -> {
-                                        notifPermissionDeniedNotice = false
-                                        onUpdateSettings { it.copy(releaseAlertsEnabled = true) }
+                                notifPermissionDeniedNotice = true
+                                onUpdateSettings { it.copy(releaseAlertsEnabled = false) }
+                            }
+                        }
+                        SettingToggleRow(
+                            label = qString(R.string.home_release_alerts_label),
+                            checked = settings.releaseAlertsEnabled,
+                            onCheckedChange = { enable ->
+                                if (!enable) {
+                                    notifPermissionDeniedNotice = false
+                                    onUpdateSettings { it.copy(releaseAlertsEnabled = false) }
+                                } else {
+                                    val hasPermNow = Build.VERSION.SDK_INT < ReleaseAlertHelper.ANDROID_13_SDK_INT ||
+                                        notifContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                                    when (ReleaseAlertHelper.decideOptInAction(Build.VERSION.SDK_INT, hasPermNow)) {
+                                        ReleaseAlertHelper.NotificationPermissionRequestDecision.REQUEST_RUNTIME_PERMISSION ->
+                                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        ReleaseAlertHelper.NotificationPermissionRequestDecision.ENABLE_IMMEDIATELY -> {
+                                            notifPermissionDeniedNotice = false
+                                            onUpdateSettings { it.copy(releaseAlertsEnabled = true) }
+                                        }
                                     }
                                 }
                             }
+                        )
+                        HelpTextLine(qString(R.string.home_release_alerts_help))
+                        if (notifPermissionDeniedNotice || (settings.releaseAlertsEnabled && !hasPostNotifPermission)) {
+                            HelpTextLine(qString(R.string.home_release_alerts_permission_denied))
                         }
-                    )
-                    HelpTextLine(qString(R.string.home_release_alerts_help))
-                    if (notifPermissionDeniedNotice || (settings.releaseAlertsEnabled && !hasPostNotifPermission)) {
-                        HelpTextLine(qString(R.string.home_release_alerts_permission_denied))
                     }
                 }
             }
@@ -3762,26 +3765,7 @@ private fun SettingsSubPageContent(
                         onUpdateSettings = onUpdateSettings
                     )
                 }
-                rememberedSettingsItem(screenMemory, SettingsGroup.PROFILE, "profile_kids_mode", 2) {
-                    val activeProf = settings.activeProfile
-                    SettingSectionCard(title = qString(R.string.profile_kids_mode_label)) {
-                        SettingToggleRow(
-                            label = qString(R.string.profile_kids_mode_label),
-                            checked = activeProf.isKids,
-                            onCheckedChange = { enabled ->
-                                onUpdateSettings { curr ->
-                                    curr.copy(
-                                        profiles = curr.profiles.map { p ->
-                                            if (p.id == curr.activeProfileId) p.copy(isKids = enabled) else p
-                                        }
-                                    )
-                                }
-                            }
-                        )
-                        HelpTextLine(qString(R.string.profile_kids_mode_help))
-                    }
-                }
-                rememberedSettingsItem(screenMemory, SettingsGroup.PROFILE, "clear_profile_history", 3) {
+                rememberedSettingsItem(screenMemory, SettingsGroup.PROFILE, "clear_profile_history", 2) {
                     ClearProfileHistoryCard(settings.activeProfile, onClearProfileHistory)
                 }
             }
@@ -4481,10 +4465,10 @@ private fun ProfilesManagerSection(
     if (showCreateDialog) {
         CreateProfileDialog(
             onDismiss = { showCreateDialog = false },
-            onCreate = { name, colorHex, pin, avatarKey, avatarUrl ->
+            onCreate = { name, colorHex, pin, avatarKey, avatarUrl, isKids ->
                 showCreateDialog = false
                 profileScope.launch {
-                    val newProfile = buildNewProfile(name, colorHex, pin, avatarKey, avatarUrl)
+                    val newProfile = buildNewProfile(name, colorHex, pin, avatarKey, avatarUrl, isKids)
                     onUpdateSettings { st ->
                         st.addAndActivateProfile(newProfile)
                     }
@@ -4889,7 +4873,8 @@ internal suspend fun buildNewProfile(
     colorHex: Long,
     pin: String,
     avatarKey: String?,
-    avatarUrl: String? = null
+    avatarUrl: String? = null,
+    isKids: Boolean = false
 ): UserProfile {
     val hashedPin = pin.takeIf { it.length == 4 }?.let { PinHasher.hashPinAsync(it) }
     return UserProfile(
@@ -4898,20 +4883,37 @@ internal suspend fun buildNewProfile(
         avatarColorHex = colorHex,
         pinCode = hashedPin,
         avatarKey = avatarKey,
-        avatarUrl = avatarUrl
+        avatarUrl = avatarUrl,
+        isKids = isKids
     )
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun CreateProfileDialog(
     onDismiss: () -> Unit,
-    onCreate: (String, Long, String, String?, String?) -> Unit
+    onCreate: (String, Long, String, String?, String?, Boolean) -> Unit
 ) {
     val palette = LocalQuernPalette.current
     val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val isTvDevice = isTvHardware(LocalContext.current)
+    val density = LocalDensity.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+    val nameFieldRequester = remember { FocusRequester() }
+    val kidsToggleRequester = remember { FocusRequester() }
     val firstColorRequester = remember { FocusRequester() }
+    val pinFieldRequester = remember { FocusRequester() }
+    val createButtonRequester = remember { FocusRequester() }
+    val cancelButtonRequester = remember { FocusRequester() }
     var name by remember { mutableStateOf("") }
+    var isKids by remember { mutableStateOf(false) }
     var pin by remember { mutableStateOf("") }
+    var editingName by remember { mutableStateOf(false) }
+    var editingPin by remember { mutableStateOf(false) }
+    var nameFieldFocused by remember { mutableStateOf(false) }
+    var pinFieldFocused by remember { mutableStateOf(false) }
     var avatarKey by remember { mutableStateOf<String?>(null) }
     var avatarUrl by remember { mutableStateOf<String?>(null) }
     val avatarColors = listOf(
@@ -4924,8 +4926,52 @@ internal fun CreateProfileDialog(
     )
     var selectedColor by remember { mutableStateOf(avatarColors.first()) }
 
+    LaunchedEffect(isTvDevice) {
+        if (isTvDevice) {
+            withFrameNanos { }
+            runCatching { nameFieldRequester.requestFocus() }
+        }
+    }
+    LaunchedEffect(isImeVisible) {
+        if (isTvDevice && !isImeVisible) {
+            editingName = false
+            editingPin = false
+        }
+    }
+    LaunchedEffect(editingName) {
+        if (isTvDevice && editingName) {
+            withFrameNanos { }
+            keyboard?.show()
+        }
+    }
+    LaunchedEffect(editingPin) {
+        if (isTvDevice && editingPin) {
+            withFrameNanos { }
+            keyboard?.show()
+        }
+    }
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (isTvDevice && (editingName || editingPin || isImeVisible)) {
+                val returnToPin = editingPin || pinFieldFocused
+                val returnToName = editingName || nameFieldFocused
+                editingName = false
+                editingPin = false
+                keyboard?.hide()
+                when {
+                    returnToPin -> runCatching { pinFieldRequester.requestFocus() }
+                    returnToName -> runCatching { nameFieldRequester.requestFocus() }
+                }
+            } else {
+                onDismiss()
+            }
+        },
+        modifier = Modifier
+            .focusGroup()
+            .focusProperties {
+                exit = { FocusRequester.Cancel }
+            },
         containerColor = palette.surfaceElevated,
         title = {
             Text(
@@ -4944,10 +4990,19 @@ internal fun CreateProfileDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
+                    readOnly = isTvDevice && !editingName,
                     label = { Text(qString(R.string.profile_name_label)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                    keyboardActions = KeyboardActions(onNext = { firstColorRequester.requestFocus() }),
+                    keyboardActions = KeyboardActions(
+                        onNext = {
+                            if (isTvDevice) {
+                                editingName = false
+                                keyboard?.hide()
+                            }
+                            kidsToggleRequester.requestFocus()
+                        }
+                    ),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = palette.focusRing,
                         unfocusedBorderColor = palette.border,
@@ -4956,15 +5011,58 @@ internal fun CreateProfileDialog(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .focusRequester(nameFieldRequester)
+                        .onFocusChanged { state ->
+                            nameFieldFocused = state.isFocused
+                            if (!state.isFocused) editingName = false
+                        }
+                        .focusProperties {
+                            up = FocusRequester.Cancel
+                            left = FocusRequester.Cancel
+                            right = FocusRequester.Cancel
+                            down = kidsToggleRequester
+                        }
                         .onPreviewKeyEvent { event ->
-                            if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
-                                firstColorRequester.requestFocus()
-                                true
-                            } else {
-                                false
+                            when {
+                                isTvDevice && !editingName &&
+                                    (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
+                                    if (event.type == KeyEventType.KeyUp) editingName = true
+                                    true
+                                }
+                                isTvDevice && (editingName || isImeVisible) &&
+                                    (event.key == Key.Back || event.key == Key.Escape) -> {
+                                    if (event.type == KeyEventType.KeyDown) {
+                                        editingName = false
+                                        keyboard?.hide()
+                                        nameFieldRequester.requestFocus()
+                                    }
+                                    true
+                                }
+                                event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown -> {
+                                    editingName = false
+                                    keyboard?.hide()
+                                    kidsToggleRequester.requestFocus()
+                                    true
+                                }
+                                else -> false
                             }
                         }
                 )
+
+                SettingToggleRow(
+                    label = qString(R.string.profile_kids_mode_label),
+                    checked = isKids,
+                    modifier = Modifier
+                        .focusRequester(kidsToggleRequester)
+                        .focusProperties {
+                            up = nameFieldRequester
+                            down = firstColorRequester
+                            left = FocusRequester.Cancel
+                            right = FocusRequester.Cancel
+                        },
+                    onCheckedChange = { isKids = it }
+                )
+                HelpTextLine(qString(R.string.profile_create_kids_help))
 
                 Text(
                     text = qString(R.string.profile_avatar_color),
@@ -4979,7 +5077,25 @@ internal fun CreateProfileDialog(
                         Box(
                             modifier = Modifier
                                 .then(compactTouchTarget()).size(36.dp)
-                                .then(if (idx == 0) Modifier.focusRequester(firstColorRequester) else Modifier)
+                                .then(
+                                    if (idx == 0) {
+                                        Modifier
+                                            .focusRequester(firstColorRequester)
+                                            .focusProperties {
+                                                up = kidsToggleRequester
+                                                left = if (isRtl) FocusRequester.Default else FocusRequester.Cancel
+                                                right = if (isRtl) FocusRequester.Cancel else FocusRequester.Default
+                                            }
+                                    } else if (idx == avatarColors.lastIndex) {
+                                        Modifier.focusProperties {
+                                            up = kidsToggleRequester
+                                            left = if (isRtl) FocusRequester.Cancel else FocusRequester.Default
+                                            right = if (isRtl) FocusRequester.Default else FocusRequester.Cancel
+                                        }
+                                    } else {
+                                        Modifier.focusProperties { up = kidsToggleRequester }
+                                    }
+                                )
                                 .clip(CircleShape)
                                 .background(Color(hex))
                                 .border(
@@ -5032,11 +5148,26 @@ internal fun CreateProfileDialog(
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { input -> pin = input.filter { it.isDigit() }.take(4) },
+                    readOnly = isTvDevice && !editingPin,
                     label = { Text(qString(R.string.profile_pin_optional)) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { focusManager.moveFocus(FocusDirection.Down) }),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.NumberPassword,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (isTvDevice) {
+                                editingPin = false
+                                keyboard?.hide()
+                                pinFieldRequester.requestFocus()
+                            } else {
+                                keyboard?.hide()
+                                createButtonRequester.requestFocus()
+                            }
+                        }
+                    ),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = palette.focusRing,
                         unfocusedBorderColor = palette.border,
@@ -5045,21 +5176,48 @@ internal fun CreateProfileDialog(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .focusRequester(pinFieldRequester)
+                        .onFocusChanged { state ->
+                            pinFieldFocused = state.isFocused
+                            if (!state.isFocused) editingPin = false
+                        }
+                        .focusProperties {
+                            down = createButtonRequester
+                            left = FocusRequester.Cancel
+                            right = FocusRequester.Cancel
+                        }
                         .onPreviewKeyEvent { event ->
-                            if (event.type == KeyEventType.KeyDown) {
-                                when (event.key) {
-                                    Key.DirectionDown -> {
-                                        focusManager.moveFocus(FocusDirection.Down)
-                                        true
-                                    }
-                                    Key.DirectionUp -> {
-                                        focusManager.moveFocus(FocusDirection.Up)
-                                        true
-                                    }
-                                    else -> false
+                            when {
+                                isTvDevice && !editingPin &&
+                                    (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
+                                    if (event.type == KeyEventType.KeyUp) editingPin = true
+                                    true
                                 }
-                            } else {
-                                false
+                                isTvDevice && (editingPin || isImeVisible) &&
+                                    (event.key == Key.Back || event.key == Key.Escape) -> {
+                                    if (event.type == KeyEventType.KeyDown) {
+                                        editingPin = false
+                                        keyboard?.hide()
+                                        pinFieldRequester.requestFocus()
+                                    }
+                                    true
+                                }
+                                event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown -> {
+                                    editingPin = false
+                                    keyboard?.hide()
+                                    createButtonRequester.requestFocus()
+                                    true
+                                }
+                                event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp -> {
+                                    editingPin = false
+                                    keyboard?.hide()
+                                    focusManager.moveFocus(FocusDirection.Up)
+                                    true
+                                }
+                                event.type == KeyEventType.KeyDown &&
+                                    (event.key == Key.DirectionLeft || event.key == Key.DirectionRight) ->
+                                    (!editingPin && isTvDevice) || pin.isEmpty()
+                                else -> false
                             }
                         }
                 )
@@ -5069,13 +5227,35 @@ internal fun CreateProfileDialog(
             SelectablePillOption(
                 label = qString(R.string.profile_create_btn),
                 selected = true,
+                modifier = Modifier
+                    .focusRequester(createButtonRequester)
+                    .focusProperties {
+                        up = pinFieldRequester
+                        down = FocusRequester.Cancel
+                        left = if (isRtl) FocusRequester.Cancel else cancelButtonRequester
+                        right = if (isRtl) cancelButtonRequester else FocusRequester.Cancel
+                        start = cancelButtonRequester
+                        end = FocusRequester.Cancel
+                    },
                 onClick = {
-                    if (name.isNotBlank()) onCreate(name, selectedColor, pin, avatarKey, avatarUrl)
+                    if (name.isNotBlank()) onCreate(name, selectedColor, pin, avatarKey, avatarUrl, isKids)
                 }
             )
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .focusRequester(cancelButtonRequester)
+                    .focusProperties {
+                        up = pinFieldRequester
+                        down = FocusRequester.Cancel
+                        left = if (isRtl) createButtonRequester else FocusRequester.Cancel
+                        right = if (isRtl) FocusRequester.Cancel else createButtonRequester
+                        start = FocusRequester.Cancel
+                        end = createButtonRequester
+                    }
+            ) {
                 Text(qString(R.string.common_cancel), color = LumaTextSecondary)
             }
         }

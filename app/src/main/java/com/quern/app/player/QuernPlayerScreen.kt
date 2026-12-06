@@ -84,6 +84,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -460,7 +461,8 @@ fun QuernPlayerScreen(
 
     val anyModalOpen = showAudioDialog || showSubtitleDialog || showSpeedDialog ||
         showEngineDialog || showSwitchSourceDialog || showSubtitleSyncBar ||
-        showStillWatchingDialog || showWatchTogetherDialog || manualIntroPositionMs != null
+        showStillWatchingDialog || showWatchTogetherDialog || showEndOfSeasonCard ||
+        manualIntroPositionMs != null
 
     var detectedRecapStartMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
     var detectedRecapEndMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
@@ -470,7 +472,7 @@ fun QuernPlayerScreen(
     var detectedOutroEndMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
     var autoSkipSegments by remember(request.sessionId) { mutableStateOf<DetectedSkipSegments?>(null) }
 
-    LaunchedEffect(request.sessionId, settings.introDbLookupEnabled) {
+    LaunchedEffect(request.sessionId, settings.introDbLookupEnabled, request.imdbId, request.episodeId) {
         autoSkipSegments = SkipSegmentPolicy.fetchIntroDbSegmentsIfEnabled(settings.introDbLookupEnabled) {
             runCatching { onFetchAutoSkipSegments() }.getOrNull()
         }
@@ -554,7 +556,9 @@ fun QuernPlayerScreen(
             countdownRemaining = settings.nextEpisodeCountdownSec.coerceAtLeast(3)
             while (countdownRemaining > 0 && showNextEpisodeCard && !finishEpisodeAndStop && !nextEpisodeCancelled) {
                 delay(1000L)
-                countdownRemaining--
+                if (isPlaying) {
+                    countdownRemaining--
+                }
             }
             if (SkipSegmentPolicy.shouldAutoTriggerNextEpisode(
                     showNextEpisodeCard = showNextEpisodeCard,
@@ -576,6 +580,7 @@ fun QuernPlayerScreen(
     val skipRecapFocusRequester = remember { FocusRequester() }
     val skipIntroFocusRequester = remember { FocusRequester() }
     val nextEpisodePlayFocusRequester = remember { FocusRequester() }
+    val endOfSeasonBackFocusRequester = remember { FocusRequester() }
     val syncBarFocusRequester = remember { FocusRequester() }
     val seekBarFocusRequester = remember { FocusRequester() }
     val speedFocusRequester = remember { FocusRequester() }
@@ -1038,6 +1043,9 @@ fun QuernPlayerScreen(
         }
     }
 
+    val latestRequest by rememberUpdatedState(request)
+    val latestOutroStartMs by rememberUpdatedState(effectiveOutroStartMs)
+
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -1057,7 +1065,8 @@ fun QuernPlayerScreen(
                 } else if (playbackState == Player.STATE_ENDED) {
                     val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
                         ?: durationMs.coerceAtLeast(0L)
-                    if (request.mediaType == MediaType.SERIES) {
+                    val currentReq = latestRequest
+                    if (currentReq.mediaType == MediaType.SERIES) {
                         if (!isSwitchingSource && !shortDurationRejectedForAttempt && dur > 0L) {
                             onProgressUpdate(dur, dur, false)
                         }
@@ -1066,14 +1075,14 @@ fun QuernPlayerScreen(
                             exitPlayer(overridePosMs = dur, overrideDurMs = dur)
                         } else if (HomeFeaturesPolicy.shouldAutoPlayNextEpisode(
                                 autoPlaySettingEnabled = settings.autoPlayNext,
-                                hasNextEpisode = !request.nextEpisodeTitle.isNullOrBlank(),
+                                hasNextEpisode = !currentReq.nextEpisodeTitle.isNullOrBlank(),
                                 nextEpisodeCancelled = nextEpisodeCancelled,
                                 finishEpisodeAndStop = finishEpisodeAndStop
                             ) && !nextEpisodeTriggered
                         ) {
                             nextEpisodeTriggered = true
                             onPlayNextEpisode(true)
-                        } else if (request.nextEpisodeTitle.isNullOrBlank()) {
+                        } else if (currentReq.nextEpisodeTitle.isNullOrBlank()) {
                             showEndOfSeasonCard = true
                         }
                     } else if (!isSwitchingSource && !shortDurationRejectedForAttempt) {
@@ -1202,13 +1211,14 @@ fun QuernPlayerScreen(
                 if (!checkShortDurationRejection(rawDur)) {
                     currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                     durationMs = rawDur.coerceAtLeast(0L)
+                    val currentReq = latestRequest
                     if (!preloadedNextForAttempt && SeriesPlaybackPolicy.shouldPreloadNextEpisode(
-                            mediaType = request.mediaType,
-                            hasNextEpisode = !request.nextEpisodeTitle.isNullOrBlank(),
+                            mediaType = currentReq.mediaType,
+                            hasNextEpisode = !currentReq.nextEpisodeTitle.isNullOrBlank(),
                             alreadyPreloaded = preloadedNextForAttempt,
                             positionMs = currentPosMs,
                             durationMs = durationMs,
-                            outroStartMs = effectiveOutroStartMs
+                            outroStartMs = latestOutroStartMs
                         )
                     ) {
                         preloadedNextForAttempt = true
@@ -1423,20 +1433,22 @@ fun QuernPlayerScreen(
 
         // Full-Bleed Cinema Title-Card Starting Screen (first load) or lighter overlay on re-buffer / switch
         if ((isBuffering || !hasRenderedFirstFrame || isSwitchingSource) && errorMessage == null) {
+            val isFirstLoad = !hasRenderedFirstFrame && !isSwitchingSource
             val statusText = when {
                 isSwitchingSource -> switchingSourceText
-                else -> qString(R.string.player_starting_stream)
+                isFirstLoad -> qString(R.string.player_starting_stream)
+                else -> qString(R.string.player_buffering)
             }
             val spacedEpisodeCode = compactEpisodeCode?.replaceFirst("E", " E")
             QuernPlayerLoadingOverlay(
                 title = request.title,
                 backdropUrl = request.backdropUrl ?: request.posterUrl,
                 logoUrl = request.logoUrl,
-                showFullBackdrop = !hasRenderedFirstFrame && !isSwitchingSource,
-                subtitle = if (!spacedEpisodeCode.isNullOrBlank()) {
-                    "$spacedEpisodeCode · $statusText"
-                } else {
-                    statusText
+                showFullBackdrop = isFirstLoad,
+                subtitle = when {
+                    isFirstLoad && !spacedEpisodeCode.isNullOrBlank() -> "$spacedEpisodeCode · $statusText"
+                    isSwitchingSource && !spacedEpisodeCode.isNullOrBlank() -> "$spacedEpisodeCode · $statusText"
+                    else -> statusText
                 },
                 modifier = Modifier.fillMaxSize()
             )
@@ -1775,6 +1787,7 @@ fun QuernPlayerScreen(
                         PlayerPillButton(
                             label = qString(R.string.player_season_complete_back),
                             isPrimary = true,
+                            modifier = Modifier.focusRequester(endOfSeasonBackFocusRequester),
                             onClick = {
                                 showEndOfSeasonCard = false
                                 exitPlayer()
@@ -1791,6 +1804,12 @@ fun QuernPlayerScreen(
                         )
                     }
                 }
+            }
+        }
+        LaunchedEffect(showEndOfSeasonCard) {
+            if (showEndOfSeasonCard) {
+                withFrameNanos { }
+                runCatching { endOfSeasonBackFocusRequester.requestFocus() }
             }
         }
 
@@ -2076,6 +2095,31 @@ fun QuernPlayerScreen(
                         )
                     }
 
+                    // Segment label above seek bar (only when the title has real segments; follows scrub position).
+                    val segmentMarkerFractions = remember(durationMs, effectiveSegments) {
+                        SkipSegmentPolicy.computeSegmentMarkerFractions(durationMs, effectiveSegments)
+                    }
+                    val activeSegmentLabel = remember(currentPosMs, effectiveSegments) {
+                        SkipSegmentPolicy.resolveSegmentLabel(currentPosMs, effectiveSegments)
+                    }
+                    if (activeSegmentLabel != null) {
+                        val segmentLabelText = when (activeSegmentLabel) {
+                            SkipSegmentPolicy.PlayerSegmentLabel.RECAP -> qString(R.string.player_segment_recap)
+                            SkipSegmentPolicy.PlayerSegmentLabel.INTRO -> qString(R.string.player_segment_intro)
+                            SkipSegmentPolicy.PlayerSegmentLabel.CREDITS -> qString(R.string.player_segment_credits)
+                            SkipSegmentPolicy.PlayerSegmentLabel.MAIN -> qString(R.string.player_segment_main)
+                        }
+                        Text(
+                            text = segmentLabelText,
+                            color = PlayerEpisodeLabelTint,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
                     // Progress bar. Focusable on TV: UP from the buttons lands here, LEFT/RIGHT
                     // seek 10 s (30 s while the key is held), OK toggles play/pause.
                     val safeDuration = durationMs.coerceAtLeast(1L)
@@ -2174,6 +2218,26 @@ fun QuernPlayerScreen(
                                     strokeWidth = trackHeightPx,
                                     cap = StrokeCap.Round
                                 )
+                            }
+
+                            // Segment boundary ticks (2 dp background-coloured cuts across the track).
+                            if (segmentMarkerFractions.isNotEmpty()) {
+                                val tickWidthPx = 2.dp.toPx()
+                                val halfTrackPx = trackHeightPx / 2f
+                                for (fraction in segmentMarkerFractions) {
+                                    val markerX = if (isRtl) {
+                                        endPadPx - usableWidth * fraction
+                                    } else {
+                                        startPadPx + usableWidth * fraction
+                                    }
+                                    drawLine(
+                                        color = Color.Black.copy(alpha = 0.85f),
+                                        start = Offset(markerX, cy - halfTrackPx),
+                                        end = Offset(markerX, cy + halfTrackPx),
+                                        strokeWidth = tickWidthPx,
+                                        cap = StrokeCap.Butt
+                                    )
+                                }
                             }
 
                             // Scrubber thumb: #ffffff with soft white glow

@@ -235,4 +235,37 @@ class ReleaseAlertHelperTest {
             ReleaseAlertHelper.filterEligibleForToday(listOf(yesterdayItem), todayIso = today).isEmpty()
         )
     }
+
+    @Test
+    fun kidsFilteredRowsPreventMatureTitlesFromTriggeringReleasedTodayAlerts() {
+        val today = "2026-12-06"
+        val kidsMovie = MediaItem(
+            id = "kids_1",
+            title = "Family Adventure",
+            type = MediaType.MOVIE,
+            releaseDate = today,
+            ageRating = "PG",
+            genres = listOf("Family")
+        )
+        val matureMovie = MediaItem(
+            id = "adult_1",
+            title = "Midnight Thriller",
+            type = MediaType.MOVIE,
+            releaseDate = today,
+            ageRating = "R",
+            genres = listOf("Thriller")
+        )
+        val unratedMovie = MediaItem(
+            id = "unrated_1",
+            title = "Unknown Film",
+            type = MediaType.MOVIE,
+            releaseDate = today
+        )
+        val rows = listOf(
+            CatalogRow("addon_row", "New Releases", SourceOrigin.ADDON, listOf(kidsMovie, matureMovie, unratedMovie))
+        )
+        val kidsRows = DiscoveryAndLanguageHelper.filterRowsForKids(rows, isKidsProfile = true)
+        val released = ReleaseAlertHelper.findReleasedToday(rows = kidsRows, favorites = emptyList(), todayIso = today)
+        assertEquals(listOf("kids_1"), released.map { it.id })
+    }
 }

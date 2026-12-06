@@ -14,6 +14,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +36,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import com.quern.app.ui.theme.LocalQuernStrings
 import kotlinx.coroutines.launch
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -318,6 +320,22 @@ fun ProfilePickerScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            if (profile.isKids) {
+                                Spacer(Modifier.height(4.dp))
+                                Surface(
+                                    color = palette.accent.copy(alpha = 0.24f),
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.65f))
+                                ) {
+                                    Text(
+                                        text = qString(R.string.profile_kids_badge),
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -335,9 +353,9 @@ fun ProfilePickerScreen(
     if (showCreate) {
         CreateProfileDialog(
             onDismiss = { showCreate = false },
-            onCreate = { name, colorHex, pin, avatarKey, avatarUrl ->
+            onCreate = { name, colorHex, pin, avatarKey, avatarUrl, isKids ->
                 showCreate = false
-                scope.launch { onCreateProfile(buildNewProfile(name, colorHex, pin, avatarKey, avatarUrl)) }
+                scope.launch { onCreateProfile(buildNewProfile(name, colorHex, pin, avatarKey, avatarUrl, isKids)) }
             }
         )
     }

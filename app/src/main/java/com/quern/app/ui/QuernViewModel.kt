@@ -97,6 +97,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -304,6 +305,11 @@ class QuernViewModel(
                 .distinctUntilChanged()
                 .drop(1)
                 .collect { (profileId, isKids) ->
+                    clearWatchTogether()
+                    closeDetail()
+                    cancelKidsRatingResolution()
+                    resumeMetaJob?.cancel()
+                    resumeMetaJob = null
                     searchCoordinator.onProfileOrModeChanged(profileId, isKids)
                     refreshHome()
                 }
@@ -383,7 +389,18 @@ class QuernViewModel(
     }
 
     private fun onAccountDataCleared() {
+        closePlayer()
+        closeDetail()
+        cancelKidsRatingResolution()
+        clearWatchTogether()
         searchCoordinator.resetAll()
+        seriesPreferenceStore?.clearAll()
+        seriesSkipStore?.clearAll()
+        repository.clearCodecMemory()
+        repository.clearKidsRatingCache()
+        releaseNotifier?.clearDedupState()
+        _cloudItems.value = emptyList()
+        _readyTitleKeys.value = emptySet()
         val resetPending = syncEngine.hasPendingAccountReset()
         _tmdbConfig.value = if (resetPending) TmdbConfig() else repository.tmdbClient.getConfig()
         _traktState.value = if (resetPending) TraktAuthState() else repository.traktClient.getState()
@@ -559,11 +576,24 @@ class QuernViewModel(
     ) { list, resetPending -> if (resetPending) emptyList() else list }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private val _kidsContinueWatchingResolved = MutableStateFlow<Map<String, MediaItem>>(emptyMap())
+
     val continueWatching: StateFlow<List<WatchProgress>> = combine(
         repository.continueWatching,
-        syncEngine.accountResetPending
-    ) { list, resetPending -> if (resetPending) emptyList() else list }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        syncEngine.accountResetPending,
+        appSettings.map { it.activeProfile.isKids }.distinctUntilChanged(),
+        _kidsContinueWatchingResolved
+    ) { list, resetPending, isKids, resolvedByCardKey ->
+        if (resetPending) {
+            emptyList()
+        } else {
+            DiscoveryAndLanguageHelper.filterContinueWatchingForKids(
+                history = list,
+                isKidsProfile = isKids,
+                resolvedItemsByCardKey = resolvedByCardKey
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val watchedEpisodeIds: StateFlow<Set<String>> = combine(
         repository.watchedEpisodeIds,
@@ -633,6 +663,10 @@ class QuernViewModel(
     private val releaseNotifier: ReleaseNotifier? by lazy { appContext?.let(::ReleaseNotifier) }
 
     fun refreshReadyTitleKeys() {
+        if (isSafeMode) {
+            _readyTitleKeys.value = emptySet()
+            return
+        }
         viewModelScope.launch {
             val worked = runSuspendCatching { repository.getWorkedTitleIds() }.getOrDefault(emptySet())
             _readyTitleKeys.value = ReleaseAlertHelper.buildReadyTitleKeys(
@@ -644,6 +678,9 @@ class QuernViewModel(
 
     private val _isLoadingHome = MutableStateFlow(false)
     val isLoadingHome: StateFlow<Boolean> = _isLoadingHome.asStateFlow()
+
+    private val _isCheckingKidsRatings = MutableStateFlow(false)
+    val isCheckingKidsRatings: StateFlow<Boolean> = _isCheckingKidsRatings.asStateFlow()
 
     private val searchCoordinator = SearchSessionCoordinator(
         initialProfileId = settingsStore.settings.value.activeProfile.id,
@@ -712,11 +749,19 @@ class QuernViewModel(
     val isRefreshingAddons: StateFlow<Boolean> = _isRefreshingAddons.asStateFlow()
 
     private var homeJob: Job? = null
+    private var kidsHomeRatingJob: Job? = null
+    private val kidsHomeSessionBudget = java.util.concurrent.atomic.AtomicInteger(
+        com.quern.app.data.metadata.TmdbClient.MAX_KIDS_HOME_SESSION_LOOKUPS
+    )
+    private var kidsHomeCandidateRows: List<CatalogRow> = emptyList()
+    private var kidsHomeNextRowIndex: Int = 0
     private var detailJob: Job? = null
     private var streamsJob: Job? = null
     private var pluginStreamsJob: Job? = null
     private var bestSourceJob: Job? = null
     private var resumeMetaJob: Job? = null
+    private var playStreamJob: Job? = null
+    private var playNextJob: Job? = null
 
     private var lastScrobbleContentId: String? = null
     private var lastScrobbleAction: String? = null
@@ -753,6 +798,83 @@ class QuernViewModel(
                         metricsTracker.recordPlaybackStart(sessionId)
                     }
                 }
+        }
+        viewModelScope.launch {
+            combine(
+                repository.continueWatching,
+                appSettings.map { it.activeProfile.id to it.activeProfile.isKids }.distinctUntilChanged(),
+                syncEngine.accountResetPending
+            ) { history, profilePair, resetPending ->
+                Triple(history, profilePair.second, resetPending)
+            }.collectLatest { (history, isKids, resetPending) ->
+                if (resetPending || !isKids || history.isEmpty()) {
+                    _kidsContinueWatchingResolved.value = emptyMap()
+                    return@collectLatest
+                }
+                val catalogById = buildMap<String, MediaItem> {
+                    _homeRows.value.forEach { row ->
+                        row.items.forEach { item ->
+                            putIfAbsent(item.id, item)
+                            item.imdbId?.let { putIfAbsent(it, item) }
+                        }
+                    }
+                }
+                val latestCards = SeriesPlaybackPolicy.latestContinueWatchingCards(history)
+                val keyedCandidates = latestCards.map { wp ->
+                    val cardKey = SeriesPlaybackPolicy.continueWatchingCardKey(wp)
+                    val titleId = SeriesPlaybackPolicy.continueWatchingTitleId(wp)
+                    val base = SeriesPlaybackPolicy.continueWatchingDetailItem(wp)
+                    val matched = catalogById[titleId] ?: base.imdbId?.let { catalogById[it] }
+                    val candidate = if (matched != null) {
+                        base.copy(
+                            ageRating = matched.ageRating ?: base.ageRating,
+                            genres = if (matched.genres.isNotEmpty()) matched.genres else base.genres,
+                            tmdbId = matched.tmdbId ?: base.tmdbId,
+                            imdbId = matched.imdbId ?: base.imdbId
+                        )
+                    } else {
+                        base
+                    }
+                    cardKey to candidate
+                }
+
+                // Step 1: Apply persisted Kids rating cache immediately (0 network calls).
+                val cachedList = repository.tmdbClient.enrichMissingAgeRatingsForKids(
+                    items = keyedCandidates.map { it.second },
+                    maxLookups = 0,
+                    allowNetwork = false
+                )
+                if (!isActive || !appSettings.value.activeProfile.isKids) return@collectLatest
+                val cachedMap = LinkedHashMap<String, MediaItem>(keyedCandidates.size)
+                keyedCandidates.forEachIndexed { idx, (cardKey, _) ->
+                    cachedMap[cardKey] = cachedList[idx]
+                }
+                _kidsContinueWatchingResolved.value = cachedMap
+
+                // Step 2: Resolve any remaining uncached items via TMDB when online & configured.
+                if (isSafeMode || !repository.tmdbClient.getConfig().isConfigured) return@collectLatest
+                val unresolvedPairs = keyedCandidates.mapIndexedNotNull { idx, (cardKey, _) ->
+                    val item = cachedList[idx]
+                    if (item.ageRating.isNullOrBlank()) {
+                        cardKey to item
+                    } else {
+                        null
+                    }
+                }
+                if (unresolvedPairs.isEmpty()) return@collectLatest
+
+                val networkList = repository.tmdbClient.enrichMissingAgeRatingsForKids(
+                    items = unresolvedPairs.map { it.second },
+                    maxLookups = com.quern.app.data.metadata.TmdbClient.MAX_KIDS_CONTINUE_WATCHING_LOOKUPS,
+                    allowNetwork = true
+                )
+                if (!isActive || !appSettings.value.activeProfile.isKids) return@collectLatest
+                val mergedMap = LinkedHashMap(cachedMap)
+                unresolvedPairs.forEachIndexed { idx, (cardKey, _) ->
+                    mergedMap[cardKey] = networkList[idx]
+                }
+                _kidsContinueWatchingResolved.value = mergedMap
+            }
         }
     }
 
@@ -885,6 +1007,7 @@ class QuernViewModel(
      * its outro marker (or 90% progress). Never creates a second ExoPlayer.
      */
     fun preloadNextEpisodeForCurrentPlayback() {
+        if (isSafeMode) return
         val state = _detailState.value
         val detail = state.detail ?: return
         val currentEp = state.selectedEpisode ?: return
@@ -962,6 +1085,8 @@ class QuernViewModel(
         detailJob = null
         streamsJob?.cancel()
         streamsJob = null
+        playStreamJob?.cancel()
+        playStreamJob = null
         releasePluginSandbox()
     }
 
@@ -1004,6 +1129,7 @@ class QuernViewModel(
         if (removed.isNotEmpty()) {
             viewModelScope.launch {
                 removed.forEach { pid ->
+                    seriesPreferenceStore?.clearProfile(pid)
                     runSuspendCatching { repository.deleteProfileData(pid) }
                 }
             }
@@ -1020,7 +1146,7 @@ class QuernViewModel(
         alertsEnabled: Boolean = settingsStore.settings.value.releaseAlertsEnabled,
         todayIso: String = ReleaseAlertHelper.todayIsoDate()
     ) {
-        if (!alertsEnabled) return
+        if (!alertsEnabled || isSafeMode) return
         val cachedItems = _homeRows.value
             .firstOrNull { it.id == ReleaseAlertHelper.RELEASED_TODAY_ROW_ID }
             ?.items
@@ -1077,8 +1203,103 @@ class QuernViewModel(
     suspend fun resolveHeroMeta(item: MediaItem): MediaItem =
         repository.resolveHeroMeta(item)
 
+    fun pauseKidsRatingResolution() {
+        kidsHomeRatingJob?.cancel()
+        kidsHomeRatingJob = null
+        _isCheckingKidsRatings.value = false
+    }
+
+    fun cancelKidsRatingResolution() {
+        kidsHomeRatingJob?.cancel()
+        kidsHomeRatingJob = null
+        _isCheckingKidsRatings.value = false
+        kidsHomeCandidateRows = emptyList()
+        kidsHomeNextRowIndex = 0
+        kidsHomeSessionBudget.set(com.quern.app.data.metadata.TmdbClient.MAX_KIDS_HOME_SESSION_LOOKUPS)
+    }
+
+    fun resumeKidsRatingResolution() {
+        if (isSafeMode || !appSettings.value.activeProfile.isKids) {
+            cancelKidsRatingResolution()
+            return
+        }
+        if (!repository.tmdbClient.getConfig().isConfigured) return
+        if (kidsHomeRatingJob?.isActive == true) return
+        if (kidsHomeNextRowIndex >= kidsHomeCandidateRows.size || kidsHomeSessionBudget.get() <= 0) return
+
+        val rowsToCheck = kidsHomeCandidateRows
+        kidsHomeRatingJob = viewModelScope.launch {
+            _isCheckingKidsRatings.value = true
+            try {
+                while (kidsHomeNextRowIndex < rowsToCheck.size) {
+                    if (!isActive || !appSettings.value.activeProfile.isKids || isSafeMode) break
+                    val budgetLeft = kidsHomeSessionBudget.get()
+                    if (budgetLeft <= 0) break
+
+                    val row = rowsToCheck[kidsHomeNextRowIndex]
+                    val hadInitialRating = row.items.associate { "${it.type}_${it.id}" to !it.ageRating.isNullOrBlank() }
+                    val unknownItems = row.items.filter { it.ageRating.isNullOrBlank() }
+                    if (unknownItems.isEmpty()) {
+                        logKidsHomeDecisions(row.title, row.items, hadInitialRating)
+                        kidsHomeNextRowIndex++
+                        continue
+                    }
+
+                    val enrichedUnknown = repository.tmdbClient.enrichMissingAgeRatingsForKids(
+                        items = unknownItems,
+                        maxLookups = budgetLeft,
+                        allowNetwork = true,
+                        onNetworkLookupConsumed = { kidsHomeSessionBudget.decrementAndGet() }
+                    )
+                    if (!isActive || !appSettings.value.activeProfile.isKids || isSafeMode) break
+
+                    val enrichedById = enrichedUnknown.associateBy { "${it.type}_${it.id}" }
+                    val resolvedRowItems = row.items.map { item -> enrichedById["${item.type}_${item.id}"] ?: item }
+                    logKidsHomeDecisions(row.title, resolvedRowItems, hadInitialRating)
+                    val updatedRows = _homeRows.value.map { existingRow ->
+                        if (existingRow.id != row.id) {
+                            existingRow
+                        } else {
+                            existingRow.copy(items = existingRow.items.map { item -> enrichedById["${item.type}_${item.id}"] ?: item })
+                        }
+                    }
+                    val kidsSafeRows = DiscoveryAndLanguageHelper.filterRowsForKids(
+                        updatedRows.filterNot { it.id == ReleaseAlertHelper.RELEASED_TODAY_ROW_ID },
+                        isKidsProfile = true
+                    )
+                    val releasedToday = ReleaseAlertHelper.findReleasedToday(
+                        rows = kidsSafeRows,
+                        favorites = favorites.value
+                    )
+                    val baseWithoutToday = updatedRows.filterNot { it.id == ReleaseAlertHelper.RELEASED_TODAY_ROW_ID }
+                    _homeRows.value = if (releasedToday.isNotEmpty()) {
+                        val todayRow = CatalogRow(
+                            id = ReleaseAlertHelper.RELEASED_TODAY_ROW_ID,
+                            title = localizedMessage(R.string.home_released_today_title),
+                            origin = SourceOrigin.TMDB,
+                            items = releasedToday
+                        )
+                        listOf(todayRow) + baseWithoutToday
+                    } else {
+                        baseWithoutToday
+                    }
+                    if (!isSafeMode && releasedToday.isNotEmpty()) {
+                        releaseNotifier?.notifyIfNeeded(
+                            alertsEnabled = appSettings.value.releaseAlertsEnabled,
+                            items = releasedToday
+                        )
+                    }
+                    kidsHomeNextRowIndex++
+                }
+            } finally {
+                _isCheckingKidsRatings.value = false
+            }
+        }
+    }
+
     fun refreshHome() {
         homeJob?.cancel()
+        cancelKidsRatingResolution()
         homeJob = viewModelScope.launch {
             if (syncEngine.hasPendingAccountReset() && !syncEngine.finishPendingAccountReset()) {
                 _homeRows.value = emptyList()
@@ -1087,14 +1308,16 @@ class QuernViewModel(
             }
             _isLoadingHome.value = true
             try {
+                val isKidsHome = appSettings.value.activeProfile.isKids
                 repository.loadHomeCatalogsProgressive(
                     hiddenCatalogKeys = appSettings.value.hiddenCatalogKeys,
                     homeRowOrder = appSettings.value.homeRowOrder,
                     skipBackgroundBatches = isSafeMode,
-                    isKidsProfile = appSettings.value.activeProfile.isKids
+                    isKidsProfile = isKidsHome
                 ) { rows, isComplete ->
+                    val releaseCandidateRows = DiscoveryAndLanguageHelper.filterRowsForKids(rows, isKidsHome)
                     val releasedToday = ReleaseAlertHelper.findReleasedToday(
-                        rows = rows,
+                        rows = releaseCandidateRows,
                         favorites = favorites.value
                     )
                     val withReleasedToday = if (releasedToday.isNotEmpty()) {
@@ -1110,7 +1333,7 @@ class QuernViewModel(
                         rows
                     }
                     _homeRows.value = withReleasedToday
-                    if (isComplete && releasedToday.isNotEmpty()) {
+                    if (isComplete && !isSafeMode && releasedToday.isNotEmpty()) {
                         releaseNotifier?.notifyIfNeeded(
                             alertsEnabled = appSettings.value.releaseAlertsEnabled,
                             items = releasedToday
@@ -1118,6 +1341,9 @@ class QuernViewModel(
                     }
                     if (isComplete) {
                         refreshReadyTitleKeys()
+                        if (isKidsHome && !isSafeMode && repository.tmdbClient.getConfig().isConfigured) {
+                            startProgressiveKidsRatingResolution(rows)
+                        }
                     }
                     if (rows.isNotEmpty()) {
                         metricsTracker.recordHomeFirstRowLoaded()
@@ -1138,6 +1364,42 @@ class QuernViewModel(
         }
     }
 
+    private fun logKidsHomeDecisions(
+        rowTitle: String,
+        items: List<MediaItem>,
+        hadInitialRatingByKey: Map<String, Boolean>
+    ) {
+        if (!BuildConfig.DEBUG) return
+        items.forEach { item ->
+            val decision = DiscoveryAndLanguageHelper.evaluateKidsSafety(item)
+            val hadInitial = hadInitialRatingByKey["${item.type}_${item.id}"] == true
+            val source = repository.tmdbClient.debugRatingSourceFor(item, hadInitial)
+            android.util.Log.d(
+                "QuernKids",
+                "row=$rowTitle id=${item.id} tmdbId=${item.tmdbId ?: "-"} source=$source " +
+                    "rawRating=${decision.rawRating ?: "null"} classification=${decision.classification.name} " +
+                    "genreFallback=${decision.usedGenreFallback} allowed=${decision.allowed}"
+            )
+        }
+    }
+
+    /**
+     * Resolves missing age ratings for Kids Home rows in effective Home order (first visible rows first)
+     * with bounded concurrency and a 400-lookup session budget. Survives navigation via pause/resume.
+     */
+    private fun startProgressiveKidsRatingResolution(initialRows: List<CatalogRow>) {
+        cancelKidsRatingResolution()
+        if (isSafeMode || !appSettings.value.activeProfile.isKids) return
+        val rowsToCheck = initialRows.filterNot {
+            it.id.startsWith("collection_") || it.id == ReleaseAlertHelper.RELEASED_TODAY_ROW_ID
+        }
+        if (rowsToCheck.isEmpty()) return
+        kidsHomeCandidateRows = rowsToCheck
+        kidsHomeNextRowIndex = 0
+        kidsHomeSessionBudget.set(com.quern.app.data.metadata.TmdbClient.MAX_KIDS_HOME_SESSION_LOOKUPS)
+        resumeKidsRatingResolution()
+    }
+
     fun openCastResults(name: String, personId: Int?) {
         searchCoordinator.openActorSearch(
             scope = viewModelScope,
@@ -1148,7 +1410,7 @@ class QuernViewModel(
                 repository.tmdbClient.personTitlesForProfile(actorName, actorId, isKids)
             },
             fetchAddonFallback = { actorName ->
-                repository.searchAddonTitles(actorName)
+                repository.searchAddonTitles(actorName, isKidsProfile = settingsStore.settings.value.activeProfile.isKids)
             }
         )
     }
@@ -1507,7 +1769,8 @@ class QuernViewModel(
         cancelNextEpisodePreload()
         consecutiveAutoPlayedEpisodes = 0
 
-        viewModelScope.launch {
+        playStreamJob?.cancel()
+        playStreamJob = viewModelScope.launch {
             try {
                 val playable = if (stream.isDirectlyPlayable) {
                     stream
@@ -1733,7 +1996,8 @@ class QuernViewModel(
         }
         cancelNextEpisodePreload()
 
-        viewModelScope.launch {
+        playNextJob?.cancel()
+        playNextJob = viewModelScope.launch {
             if (prepared != null && prepared.playable.isDirectlyPlayable) {
                 _detailState.value = state.copy(
                     selectedSeason = nextEp.seasonNumber,
@@ -1951,6 +2215,8 @@ class QuernViewModel(
     fun closePlayer() {
         resumeMetaJob?.cancel()
         resumeMetaJob = null
+        playNextJob?.cancel()
+        playNextJob = null
         cancelNextEpisodePreload()
         consecutiveAutoPlayedEpisodes = 0
         val finishedContentId = _activePlayback.value?.contentId
@@ -1982,6 +2248,8 @@ class QuernViewModel(
         }
         val streamUrl = progress.lastStreamUrl?.takeIf { it.isNotBlank() } ?: return false
         val isWebDav = progress.contentId.startsWith("dav:")
+        cancelNextEpisodePreload()
+        consecutiveAutoPlayedEpisodes = 0
         val webDavHeaders = if (isWebDav) {
             val serverId = progress.contentId.split(":").getOrNull(1)
             val server = mediaServers.value.firstOrNull { it.id == serverId } ?: return false

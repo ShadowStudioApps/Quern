@@ -5,6 +5,10 @@ import com.quern.app.data.arrOrNull
 import com.quern.app.data.asJsonObjectOrNull
 import com.quern.app.data.doubleOrNull
 import com.quern.app.data.intOrNull
+import com.quern.app.data.local.CacheLookup
+import com.quern.app.data.local.CachedTmdbRef
+import com.quern.app.data.local.InMemoryKidsRatingCache
+import com.quern.app.data.local.KidsRatingCache
 import com.quern.app.data.local.SecureVault
 import com.quern.app.data.objOrNull
 import com.quern.app.data.runSuspendCatching
@@ -59,10 +63,16 @@ class TmdbClient(
     private val json: Json,
     private val vault: SecureVault?,
     private val configOverride: (() -> TmdbConfig)? = null,
-    private val ratingLookupTimeoutMs: Long = KIDS_RATING_TIMEOUT_MS
+    private val ratingLookupTimeoutMs: Long = KIDS_RATING_TIMEOUT_MS,
+    private val ratingCache: KidsRatingCache = InMemoryKidsRatingCache()
 ) {
     private val logoCache = ConcurrentHashMap<String, String>()
-    private val certificationCache = ConcurrentHashMap<String, String>()
+    private val debugRatingSources = ConcurrentHashMap<String, String>()
+
+    fun clearKidsRatingCache() {
+        ratingCache.clearAll()
+        debugRatingSources.clear()
+    }
 
     fun getConfig(): TmdbConfig = configOverride?.invoke() ?: TmdbConfig(
         apiKey = vault?.getString(KEY_API).orEmpty(),
@@ -154,8 +164,7 @@ class TmdbClient(
         val effectiveItems = if (!isKidsProfile) {
             rawItems
         } else {
-            val enriched = enrichMissingAgeRatingsForKids(rawItems)
-            com.quern.app.data.DiscoveryAndLanguageHelper.filterForKids(enriched, isKidsProfile = true)
+            enrichMissingAgeRatingsForKids(rawItems, maxLookups = 0, allowNetwork = false)
         }
         effectiveItems.takeIf { it.isNotEmpty() }?.let { items ->
             CatalogRow(spec.key, spec.fullRowTitle, SourceOrigin.TMDB, items)
@@ -173,16 +182,99 @@ class TmdbClient(
     }
 
     /**
+     * Resolves a TMDB ID and media type for an IMDb-only item via `/find/{imdb_id}?external_source=imdb_id`.
+     * Enforces [ratingLookupTimeoutMs] on the OkHttp [Call] and caches both hits and definitive misses.
+     */
+    suspend fun findTmdbIdByImdb(
+        imdbId: String,
+        preferredType: MediaType,
+        onNetworkLookupConsumed: (() -> Unit)? = null
+    ): CachedTmdbRef? = withContext(Dispatchers.IO) {
+        val cleanImdb = extractImdbId(imdbId) ?: return@withContext null
+        ratingCache.ensureLoaded()
+        when (val cached = ratingCache.lookupImdbToTmdb(cleanImdb)) {
+            is CacheLookup.Hit -> return@withContext cached.value
+            CacheLookup.Miss -> Unit
+        }
+        val cfg = getConfig()
+        if (!cfg.isConfigured) return@withContext null
+        onNetworkLookupConsumed?.invoke()
+
+        val encodedImdb = URLEncoder.encode(cleanImdb, "UTF-8")
+        val req = buildRequest("/find/$encodedImdb?external_source=imdb_id", cfg.apiKey, cfg.language)
+        val call = httpClient.newCall(req)
+        call.timeout().timeout(ratingLookupTimeoutMs, TimeUnit.MILLISECONDS)
+
+        val outcome = runSuspendCatching {
+            suspendCancellableCoroutine<Pair<CachedTmdbRef?, Boolean>> { cont ->
+                cont.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (cont.isActive) cont.resume(null to false)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        val result = response.use { resp ->
+                            if (!resp.isSuccessful) {
+                                null to false
+                            } else {
+                                val obj = runCatching {
+                                    json.parseToJsonElement(resp.body?.string().orEmpty()).asJsonObjectOrNull()
+                                }.getOrNull()
+                                if (obj == null) {
+                                    null to false
+                                } else {
+                                    val movieId = obj.arrOrNull("movie_results")
+                                        ?.firstOrNull()?.asJsonObjectOrNull()?.intOrNull("id")
+                                        ?.takeIf { it > 0 }
+                                    val tvId = obj.arrOrNull("tv_results")
+                                        ?.firstOrNull()?.asJsonObjectOrNull()?.intOrNull("id")
+                                        ?.takeIf { it > 0 }
+                                    val ref = if (preferredType == MediaType.SERIES) {
+                                        tvId?.let { CachedTmdbRef(MediaType.SERIES, it) }
+                                            ?: movieId?.let { CachedTmdbRef(MediaType.MOVIE, it) }
+                                    } else {
+                                        movieId?.let { CachedTmdbRef(MediaType.MOVIE, it) }
+                                            ?: tvId?.let { CachedTmdbRef(MediaType.SERIES, it) }
+                                    }
+                                    ref to true
+                                }
+                            }
+                        }
+                        if (cont.isActive) cont.resume(result)
+                    }
+                })
+            }
+        }.getOrNull() ?: (null to false)
+
+        val (resolved, cacheable) = outcome
+        if (cacheable) {
+            ratingCache.putImdbToTmdb(cleanImdb, resolved)
+        }
+        resolved
+    }
+
+    /**
      * Resolves a title's age certification from TMDB's `/movie/{id}/release_dates` or
      * `/tv/{id}/content_ratings` endpoint. Enforces [ratingLookupTimeoutMs] directly on the
      * OkHttp [Call] and cancels the underlying call when the coroutine is cancelled.
-     * Definitive HTTP 200 responses are cached in memory; transient errors/timeouts are not.
+     * Definitive HTTP 200 responses (including "no rating") are persisted in [ratingCache];
+     * transient errors/timeouts are not cached.
      */
-    suspend fun fetchAgeRating(tmdbId: Int, type: MediaType): String? = withContext(Dispatchers.IO) {
+    suspend fun fetchAgeRating(
+        tmdbId: Int,
+        type: MediaType,
+        onNetworkLookupConsumed: (() -> Unit)? = null
+    ): String? = withContext(Dispatchers.IO) {
+        if (tmdbId <= 0) return@withContext null
+        ratingCache.ensureLoaded()
+        when (val cached = ratingCache.lookupRating(type, tmdbId)) {
+            is CacheLookup.Hit -> return@withContext cached.value
+            CacheLookup.Miss -> Unit
+        }
         val cfg = getConfig()
-        if (!cfg.isConfigured || tmdbId <= 0) return@withContext null
-        val cacheKey = "${type.stremioValue}_$tmdbId"
-        certificationCache[cacheKey]?.let { return@withContext it.ifBlank { null } }
+        if (!cfg.isConfigured) return@withContext null
+        onNetworkLookupConsumed?.invoke()
 
         val path = if (type == MediaType.SERIES) {
             "/tv/$tmdbId/content_ratings"
@@ -212,10 +304,13 @@ class TmdbClient(
                                 if (obj == null) {
                                     null to false
                                 } else {
-                                    val cert = if (type == MediaType.SERIES) {
-                                        extractTvContentRatingFromResults(obj.arrOrNull("results"))
+                                    val (cert, source) = if (type == MediaType.SERIES) {
+                                        extractTvContentRatingFromResultsWithSource(obj.arrOrNull("results"))
                                     } else {
-                                        extractMovieCertificationFromResults(obj.arrOrNull("results"))
+                                        extractMovieCertificationFromResultsWithSource(obj.arrOrNull("results"))
+                                    }
+                                    if (com.quern.app.BuildConfig.DEBUG) {
+                                        debugRatingSources["${type.stremioValue}:$tmdbId"] = source
                                     }
                                     cert to true
                                 }
@@ -229,61 +324,144 @@ class TmdbClient(
 
         val (resolved, cacheable) = outcome
         if (cacheable) {
-            if (certificationCache.size > MAX_CERT_CACHE_SIZE) certificationCache.clear()
-            certificationCache[cacheKey] = resolved.orEmpty()
+            ratingCache.putRating(type, tmdbId, resolved)
         }
         resolved
     }
 
     /**
-     * Resolves missing age ratings for Kids profile candidates using bounded, cached TMDB lookups.
-     * Never called for standard profiles. Unresolved items retain `ageRating = null` and remain hidden
-     * under the fail-closed unavailable-rating policy.
+     * Unified Kids age-rating resolver for Home, Search, Actor Credits, and Released Today.
+     * - Applies persisted cache immediately (even when [allowNetwork] is false or Safe Mode is active).
+     * - When [allowNetwork] is true, resolves missing ratings for both TMDB-ID items and IMDb-only
+     *   items (via `/find/{imdb_id}` -> certification) with bounded concurrency (6) and [maxLookups] budget.
+     * - Never called for standard profiles.
      */
     suspend fun enrichMissingAgeRatingsForKids(
         items: List<MediaItem>,
-        maxLookups: Int = MAX_KIDS_RATING_LOOKUPS
+        maxLookups: Int = MAX_KIDS_SEARCH_LOOKUPS,
+        allowNetwork: Boolean = true,
+        onNetworkLookupConsumed: (() -> Unit)? = null
     ): List<MediaItem> = coroutineScope {
-        if (items.isEmpty() || !getConfig().isConfigured || maxLookups <= 0) return@coroutineScope items
-        val lookupBudget = maxLookups.coerceAtMost(MAX_KIDS_RATING_LOOKUPS)
-        val semaphore = Semaphore(KIDS_RATING_CONCURRENCY)
-        val candidateIds = LinkedHashSet<Pair<MediaType, Int>>()
+        if (items.isEmpty()) return@coroutineScope items
+        ratingCache.ensureLoaded()
 
-        for (item in items) {
-            if (candidateIds.size >= lookupBudget) break
-            if (!item.ageRating.isNullOrBlank()) continue
-            val tmdbId = item.tmdbId ?: continue
-            if (tmdbId <= 0) continue
-            candidateIds += item.type to tmdbId
+        // Step 1: Apply persisted local cache immediately (0 network calls).
+        val cacheApplied = items.map { item -> applyCachedRating(item) }
+        if (!allowNetwork || !getConfig().isConfigured || maxLookups <= 0) {
+            return@coroutineScope cacheApplied
         }
-        if (candidateIds.isEmpty()) return@coroutineScope items
 
-        val resolvedByKey = candidateIds.map { (type, tmdbId) ->
-            async {
-                val rating = semaphore.withPermit {
-                    withTimeoutOrNull(ratingLookupTimeoutMs) {
-                        fetchAgeRating(tmdbId, type)
+        // Step 2: Collect distinct uncached candidates needing network lookups.
+        val remainingBudget = java.util.concurrent.atomic.AtomicInteger(maxLookups)
+        val directCandidates = LinkedHashSet<Pair<MediaType, Int>>()
+        val imdbCandidates = LinkedHashSet<Pair<MediaType, String>>()
+
+        for (item in cacheApplied) {
+            if (!item.ageRating.isNullOrBlank()) continue
+            val tmdbId = item.tmdbId?.takeIf { it > 0 }
+            if (tmdbId != null) {
+                if (ratingCache.lookupRating(item.type, tmdbId) is CacheLookup.Miss) {
+                    directCandidates += item.type to tmdbId
+                }
+            } else {
+                val imdbId = extractImdbId(item.imdbId, item.id) ?: continue
+                when (val mapped = ratingCache.lookupImdbToTmdb(imdbId)) {
+                    is CacheLookup.Miss -> imdbCandidates += item.type to imdbId
+                    is CacheLookup.Hit -> {
+                        val ref = mapped.value
+                        if (ref != null && ratingCache.lookupRating(ref.type, ref.tmdbId) is CacheLookup.Miss) {
+                            directCandidates += ref.type to ref.tmdbId
+                        }
                     }
                 }
-                (type to tmdbId) to rating
-            }
-        }.awaitAll().toMap()
-
-        items.map { item ->
-            if (!item.ageRating.isNullOrBlank()) {
-                item
-            } else {
-                val tmdbId = item.tmdbId
-                val fetched = if (tmdbId != null) resolvedByKey[item.type to tmdbId] else null
-                if (fetched != null) item.copy(ageRating = fetched) else item
             }
         }
+        if (directCandidates.isEmpty() && imdbCandidates.isEmpty()) {
+            return@coroutineScope cacheApplied
+        }
+
+        val semaphore = Semaphore(KIDS_RATING_CONCURRENCY)
+        fun tryConsumeBudget(): Boolean {
+            while (true) {
+                val cur = remainingBudget.get()
+                if (cur <= 0) return false
+                if (remainingBudget.compareAndSet(cur, cur - 1)) {
+                    onNetworkLookupConsumed?.invoke()
+                    return true
+                }
+            }
+        }
+
+        val directJobs = directCandidates.map { (type, tmdbId) ->
+            async {
+                semaphore.withPermit {
+                    if (ratingCache.lookupRating(type, tmdbId) is CacheLookup.Miss && tryConsumeBudget()) {
+                        withTimeoutOrNull(ratingLookupTimeoutMs) {
+                            fetchAgeRating(tmdbId, type)
+                        }
+                    }
+                }
+            }
+        }
+
+        val imdbJobs = imdbCandidates.map { (preferredType, imdbId) ->
+            async {
+                semaphore.withPermit {
+                    val ref = when (val cached = ratingCache.lookupImdbToTmdb(imdbId)) {
+                        is CacheLookup.Hit -> cached.value
+                        CacheLookup.Miss -> {
+                            if (!tryConsumeBudget()) return@withPermit
+                            withTimeoutOrNull(ratingLookupTimeoutMs) {
+                                findTmdbIdByImdb(imdbId, preferredType)
+                            }
+                        }
+                    } ?: return@withPermit
+                    if (ratingCache.lookupRating(ref.type, ref.tmdbId) is CacheLookup.Miss && tryConsumeBudget()) {
+                        withTimeoutOrNull(ratingLookupTimeoutMs) {
+                            fetchAgeRating(ref.tmdbId, ref.type)
+                        }
+                    }
+                }
+            }
+        }
+
+        (directJobs + imdbJobs).awaitAll()
+        ratingCache.flush()
+        cacheApplied.map { item -> applyCachedRating(item) }
+    }
+
+    private fun applyCachedRating(item: MediaItem): MediaItem {
+        if (!item.ageRating.isNullOrBlank()) return item
+        val directId = item.tmdbId?.takeIf { it > 0 }
+        if (directId != null) {
+            val hit = ratingCache.lookupRating(item.type, directId) as? CacheLookup.Hit
+            val rating = hit?.value?.takeIf { it.isNotBlank() }
+            return if (rating != null) item.copy(ageRating = rating) else item
+        }
+        val imdbId = extractImdbId(item.imdbId, item.id) ?: return item
+        val refHit = ratingCache.lookupImdbToTmdb(imdbId) as? CacheLookup.Hit ?: return item
+        val ref = refHit.value ?: return item
+        val ratingHit = ratingCache.lookupRating(ref.type, ref.tmdbId) as? CacheLookup.Hit
+        val rating = ratingHit?.value?.takeIf { it.isNotBlank() }
+        return if (rating != null) {
+            item.copy(ageRating = rating, tmdbId = ref.tmdbId)
+        } else {
+            item.copy(tmdbId = ref.tmdbId)
+        }
+    }
+
+    private fun extractImdbId(vararg candidates: String?): String? {
+        for (raw in candidates) {
+            val clean = raw?.trim()?.substringBefore(":")?.lowercase(Locale.US) ?: continue
+            if (IMDB_ID_REGEX.matches(clean)) return clean
+        }
+        return null
     }
 
     suspend fun searchForProfile(query: String, isKidsProfile: Boolean): List<MediaItem> {
         val raw = search(query)
         if (!isKidsProfile) return raw
-        val enriched = enrichMissingAgeRatingsForKids(raw)
+        val enriched = enrichMissingAgeRatingsForKids(raw, maxLookups = MAX_KIDS_SEARCH_LOOKUPS)
         return com.quern.app.data.DiscoveryAndLanguageHelper.filterForKids(enriched, isKidsProfile = true)
     }
 
@@ -294,7 +472,7 @@ class TmdbClient(
     ): Pair<String, List<MediaItem>>? {
         val person = personTitles(name, personId) ?: return null
         if (!isKidsProfile) return person
-        val enriched = enrichMissingAgeRatingsForKids(person.second)
+        val enriched = enrichMissingAgeRatingsForKids(person.second, maxLookups = MAX_KIDS_SEARCH_LOOKUPS)
         val filtered = com.quern.app.data.DiscoveryAndLanguageHelper.filterForKids(enriched, isKidsProfile = true)
         return person.first to filtered
     }
@@ -579,23 +757,72 @@ class TmdbClient(
         }
     }
 
-    private fun extractTvContentRatingFromResults(results: JsonArray?): String? {
-        val entries = results?.mapNotNull { it.asJsonObjectOrNull() }.orEmpty()
-        val preferred = entries.firstOrNull { it.strOrNull("iso_3166_1").equals("US", ignoreCase = true) }
-            ?: entries.firstOrNull { !it.strOrNull("rating").isNullOrBlank() }
-        return preferred?.strOrNull("rating")?.trim()?.takeIf { it.isNotEmpty() }
+    internal fun debugRatingSourceFor(item: MediaItem, hadInitialRating: Boolean): String {
+        if (hadInitialRating) return "item"
+        val directId = item.tmdbId?.takeIf { it > 0 }
+        if (directId != null) {
+            debugRatingSources["${item.type.stremioValue}:$directId"]?.let { return it }
+        } else {
+            val imdbId = extractImdbId(item.imdbId, item.id)
+            if (imdbId != null) {
+                val cachedRef = (ratingCache.lookupImdbToTmdb(imdbId) as? CacheLookup.Hit)?.value
+                if (cachedRef != null) {
+                    debugRatingSources["${cachedRef.type.stremioValue}:${cachedRef.tmdbId}"]?.let { return it }
+                }
+            }
+        }
+        return if (item.ageRating.isNullOrBlank()) "none" else "strictest-country"
     }
 
-    private fun extractMovieCertificationFromResults(results: JsonArray?): String? {
+    internal fun extractTvContentRatingFromResults(results: JsonArray?): String? =
+        extractTvContentRatingFromResultsWithSource(results).first
+
+    internal fun extractMovieCertificationFromResults(results: JsonArray?): String? =
+        extractMovieCertificationFromResultsWithSource(results).first
+
+    private fun extractTvContentRatingFromResultsWithSource(results: JsonArray?): Pair<String?, String> {
+        val entries = results?.mapNotNull { it.asJsonObjectOrNull() }.orEmpty()
+        val usRating = entries
+            .firstOrNull { it.strOrNull("iso_3166_1").equals("US", ignoreCase = true) }
+            ?.strOrNull("rating")?.trim()?.takeIf { it.isNotEmpty() }
+        if (usRating != null) return usRating to "US"
+
+        val nonBlankRatings = entries
+            .mapNotNull { it.strOrNull("rating")?.trim()?.takeIf { r -> r.isNotEmpty() } }
+        val strictest = pickStrictestRating(nonBlankRatings)
+        return strictest to if (strictest != null) "strictest-country" else "none"
+    }
+
+    private fun extractMovieCertificationFromResultsWithSource(results: JsonArray?): Pair<String?, String> {
         val countries = results?.mapNotNull { it.asJsonObjectOrNull() }.orEmpty()
-        val ordered = listOfNotNull(
-            countries.firstOrNull { it.strOrNull("iso_3166_1").equals("US", ignoreCase = true) }
-        ) + countries
-        return ordered.firstNotNullOfOrNull { country ->
+        val usRating = countries
+            .firstOrNull { it.strOrNull("iso_3166_1").equals("US", ignoreCase = true) }
+            ?.arrOrNull("release_dates")
+            ?.mapNotNull { it.asJsonObjectOrNull()?.strOrNull("certification")?.trim() }
+            ?.firstOrNull { it.isNotEmpty() }
+        if (usRating != null) return usRating to "US"
+
+        val allNonBlank = countries.flatMap { country ->
             country.arrOrNull("release_dates")
                 ?.mapNotNull { it.asJsonObjectOrNull()?.strOrNull("certification")?.trim() }
-                ?.firstOrNull { it.isNotEmpty() }
+                ?.filter { it.isNotEmpty() }
+                .orEmpty()
         }
+        val strictest = pickStrictestRating(allNonBlank)
+        return strictest to if (strictest != null) "strictest-country" else "none"
+    }
+
+    private fun pickStrictestRating(ratings: List<String>): String? {
+        var firstAllowed: String? = null
+        for (rating in ratings) {
+            when (com.quern.app.data.DiscoveryAndLanguageHelper.classifyAgeRating(rating)) {
+                com.quern.app.data.DiscoveryAndLanguageHelper.AgeRatingClassification.BLOCKED -> return rating
+                com.quern.app.data.DiscoveryAndLanguageHelper.AgeRatingClassification.ALLOWED ->
+                    if (firstAllowed == null) firstAllowed = rating
+                com.quern.app.data.DiscoveryAndLanguageHelper.AgeRatingClassification.UNRATED_OR_UNRECOGNIZED -> Unit
+            }
+        }
+        return firstAllowed
     }
 
     private fun buildRequest(path: String, apiKey: String, language: String): Request {
@@ -619,9 +846,12 @@ class TmdbClient(
         private const val IMG_BACKDROP = "https://image.tmdb.org/t/p/w1280"
         private const val KEY_API = "tmdb_api_key"
         private const val KEY_LANG = "tmdb_lang"
-        internal const val MAX_KIDS_RATING_LOOKUPS = 20
+        internal const val MAX_KIDS_SEARCH_LOOKUPS = 40
+        internal const val MAX_KIDS_CONTINUE_WATCHING_LOOKUPS = 30
+        internal const val MAX_KIDS_HOME_SESSION_LOOKUPS = 400
         private const val KIDS_RATING_CONCURRENCY = 6
         private const val KIDS_RATING_TIMEOUT_MS = 4_000L
+        private val IMDB_ID_REGEX = Regex("""^tt\d+$""")
         private const val MAX_CERT_CACHE_SIZE = 300
 
         private val TMDB_GENRE_NAMES = mapOf(

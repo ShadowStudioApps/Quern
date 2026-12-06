@@ -91,18 +91,24 @@ object SkipSegmentPolicy {
             ?: seriesIntroTimings?.takeIf {
                 mediaType == MediaType.SERIES && isValidSeriesIntroMark(it.introStartMs, it.introEndMs, durationMs)
             }?.let { requireNotNull(it.introStartMs) to requireNotNull(it.introEndMs) }
-        val outro = firstValidOutro(
+        val realOutro = firstValidOutro(
             listOf(
                 requestOutroStartMs to requestOutroEndMs,
                 chapterSegments?.outroStartMs to chapterSegments?.outroEndMs,
                 introDbSegments?.outroStartMs to introDbSegments?.outroEndMs
             ),
             durationMs = durationMs
-        ) ?: fallbackOutroWindow(
-            mediaType = mediaType,
-            durationMs = durationMs,
-            hasNextEpisode = hasNextEpisode
         )
+        val fallbackOutro = if (realOutro == null) {
+            fallbackOutroWindow(
+                mediaType = mediaType,
+                durationMs = durationMs,
+                hasNextEpisode = hasNextEpisode
+            )
+        } else {
+            null
+        }
+        val outro = realOutro ?: fallbackOutro
 
         return DetectedSkipSegments(
             recapStartMs = recap?.first,
@@ -110,8 +116,87 @@ object SkipSegmentPolicy {
             introStartMs = intro?.first,
             introEndMs = intro?.second,
             outroStartMs = outro?.first,
-            outroEndMs = outro?.second
+            outroEndMs = outro?.second,
+            isFallbackOutro = realOutro == null && fallbackOutro != null
         )
+    }
+
+    enum class PlayerSegmentLabel {
+        RECAP,
+        INTRO,
+        CREDITS,
+        MAIN
+    }
+
+    /**
+     * Returns true when [segments] contains at least one real (non-fallback) segment.
+     */
+    fun hasRealSegments(segments: DetectedSkipSegments): Boolean {
+        val hasRecap = segments.recapStartMs != null && segments.recapEndMs != null &&
+            segments.recapEndMs > segments.recapStartMs
+        val hasIntro = segments.introStartMs != null && segments.introEndMs != null &&
+            segments.introEndMs > segments.introStartMs
+        val hasRealOutro = !segments.isFallbackOutro && segments.outroStartMs != null &&
+            (segments.outroEndMs == null || segments.outroEndMs > segments.outroStartMs)
+        return hasRecap || hasIntro || hasRealOutro
+    }
+
+    /**
+     * Maps ([durationMs], [segments]) to sorted, deduplicated seek-bar marker fractions in (0f, 1f).
+     * Includes recap end, intro start, intro end, and real outro start.
+     * Skips boundaries at/outside 0 or [durationMs] and ignores fallback-estimated outro windows.
+     */
+    fun computeSegmentMarkerFractions(
+        durationMs: Long,
+        segments: DetectedSkipSegments
+    ): List<Float> {
+        if (durationMs <= 0L) return emptyList()
+        val boundariesMs = ArrayList<Long>(4)
+        if (segments.recapStartMs != null && segments.recapEndMs != null &&
+            segments.recapEndMs > segments.recapStartMs
+        ) {
+            boundariesMs += segments.recapEndMs
+        }
+        if (segments.introStartMs != null && segments.introEndMs != null &&
+            segments.introEndMs > segments.introStartMs
+        ) {
+            boundariesMs += segments.introStartMs
+            boundariesMs += segments.introEndMs
+        }
+        if (!segments.isFallbackOutro && segments.outroStartMs != null &&
+            (segments.outroEndMs == null || segments.outroEndMs > segments.outroStartMs)
+        ) {
+            boundariesMs += segments.outroStartMs
+        }
+        return boundariesMs
+            .asSequence()
+            .filter { it in 1L until durationMs }
+            .distinct()
+            .sorted()
+            .map { (it.toDouble() / durationMs.toDouble()).toFloat().coerceIn(0f, 1f) }
+            .distinct()
+            .toList()
+    }
+
+    /**
+     * Resolves the active segment label for [positionMs] when the title has at least one real segment.
+     * Returns null when there are no real segments (including when only a fallback outro exists).
+     */
+    fun resolveSegmentLabel(
+        positionMs: Long,
+        segments: DetectedSkipSegments
+    ): PlayerSegmentLabel? {
+        if (!hasRealSegments(segments)) return null
+        if (isInRange(positionMs, segments.recapStartMs, segments.recapEndMs)) {
+            return PlayerSegmentLabel.RECAP
+        }
+        if (isInRange(positionMs, segments.introStartMs, segments.introEndMs)) {
+            return PlayerSegmentLabel.INTRO
+        }
+        if (!segments.isFallbackOutro && isInOutroWindow(positionMs, segments.outroStartMs, segments.outroEndMs)) {
+            return PlayerSegmentLabel.CREDITS
+        }
+        return PlayerSegmentLabel.MAIN
     }
 
     /**

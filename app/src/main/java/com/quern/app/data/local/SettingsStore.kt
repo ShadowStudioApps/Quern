@@ -300,16 +300,11 @@ class SettingsStore(context: Context) {
                     ?.let { runCatching { AudioLanguage.valueOf(it) }.getOrNull() }
                     ?: curr.audioLanguage,
                 skipIntroEnabled = bool("skipIntroEnabled") ?: curr.skipIntroEnabled,
-                introDbLookupEnabled = bool("introDbLookupEnabled") ?: curr.introDbLookupEnabled,
                 skipOutroEnabled = bool("skipOutroEnabled") ?: curr.skipOutroEnabled,
                 autoPlayNext = bool("autoPlayNext") ?: curr.autoPlayNext,
                 nextEpisodeCountdownSec = int("nextEpisodeCountdownSec")
                     ?.coerceIn(3, 30)
                     ?: curr.nextEpisodeCountdownSec,
-                stillWatchingEnabled = bool("stillWatchingEnabled") ?: curr.stillWatchingEnabled,
-                stillWatchingEpisodes = int("stillWatchingEpisodes")
-                    ?.takeIf { it in listOf(2, 3, 4) }
-                    ?: curr.stillWatchingEpisodes,
                 updateChannel = str("updateChannel")
                     ?.let { runCatching { UpdateChannel.valueOf(it) }.getOrNull() }
                     ?: curr.updateChannel,
@@ -789,6 +784,8 @@ class SettingsStore(context: Context) {
             "screenScalePercent",
             "matchFrameRate",
             "introDbLookupEnabled",
+            "stillWatchingEnabled",
+            "stillWatchingEpisodes",
             "pluginsEnabled",
             "amoledPureBlack"
         )

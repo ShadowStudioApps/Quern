@@ -17,10 +17,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,12 +56,18 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -857,12 +866,27 @@ internal fun CustomHttpsImageUrlCard(
                     }
                 }
             } else {
+                val isTvDevice = isTvHardware(LocalContext.current)
+                val inlineKeyboard = LocalSoftwareKeyboardController.current
+                val inlineImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                val inlineFieldRequester = remember { FocusRequester() }
+                var editingInlineUrl by remember { mutableStateOf(false) }
+                LaunchedEffect(inlineImeVisible) {
+                    if (isTvDevice && !inlineImeVisible) editingInlineUrl = false
+                }
+                LaunchedEffect(editingInlineUrl) {
+                    if (isTvDevice && editingInlineUrl) {
+                        withFrameNanos { }
+                        inlineKeyboard?.show()
+                    }
+                }
                 OutlinedTextField(
                     value = draft,
                     onValueChange = {
                         draft = it
                         showError = false
                     },
+                    readOnly = isTvDevice && !editingInlineUrl,
                     placeholder = {
                         Text(
                             text = qString(placeholderRes),
@@ -878,6 +902,10 @@ internal fun CustomHttpsImageUrlCard(
                     ),
                     keyboardActions = KeyboardActions(
                         onDone = {
+                            if (isTvDevice) {
+                                editingInlineUrl = false
+                                inlineKeyboard?.hide()
+                            }
                             val normalized = normalizeCustomAvatarUrl(draft)
                             if (draft.isBlank()) {
                                 showError = false
@@ -896,7 +924,29 @@ internal fun CustomHttpsImageUrlCard(
                         focusedTextColor = Color.White,
                         unfocusedTextColor = Color.White
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(inlineFieldRequester)
+                        .onFocusChanged { if (!it.isFocused) editingInlineUrl = false }
+                        .onPreviewKeyEvent { event ->
+                            when {
+                                isTvDevice && !editingInlineUrl &&
+                                    (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
+                                    if (event.type == KeyEventType.KeyUp) editingInlineUrl = true
+                                    true
+                                }
+                                isTvDevice && (editingInlineUrl || inlineImeVisible) &&
+                                    (event.key == Key.Back || event.key == Key.Escape) -> {
+                                    if (event.type == KeyEventType.KeyDown) {
+                                        editingInlineUrl = false
+                                        inlineKeyboard?.hide()
+                                        inlineFieldRequester.requestFocus()
+                                    }
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
                 )
                 if (showError) {
                     Text(
@@ -940,8 +990,29 @@ internal fun CustomHttpsImageUrlCard(
     if (showTvInputDialog) {
         val focusManager = LocalFocusManager.current
         val keyboard = LocalSoftwareKeyboardController.current
+        val isTvDevice = isTvHardware(LocalContext.current)
+        val dialogImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val dialogUrlRequester = remember { FocusRequester() }
+        var editingDialogUrl by remember { mutableStateOf(false) }
+        LaunchedEffect(dialogImeVisible) {
+            if (isTvDevice && !dialogImeVisible) editingDialogUrl = false
+        }
+        LaunchedEffect(editingDialogUrl) {
+            if (isTvDevice && editingDialogUrl) {
+                withFrameNanos { }
+                keyboard?.show()
+            }
+        }
         QuernAlertDialog(
-            onDismissRequest = { showTvInputDialog = false },
+            onDismissRequest = {
+                if (isTvDevice && (editingDialogUrl || dialogImeVisible)) {
+                    editingDialogUrl = false
+                    keyboard?.hide()
+                    runCatching { dialogUrlRequester.requestFocus() }
+                } else {
+                    showTvInputDialog = false
+                }
+            },
             containerColor = palette.surfaceElevated,
             title = {
                 Text(
@@ -958,6 +1029,7 @@ internal fun CustomHttpsImageUrlCard(
                             draft = it
                             showError = false
                         },
+                        readOnly = isTvDevice && !editingDialogUrl,
                         placeholder = {
                             Text(
                                 text = qString(placeholderRes),
@@ -972,8 +1044,11 @@ internal fun CustomHttpsImageUrlCard(
                             imeAction = ImeAction.Done
                         ),
                         keyboardActions = KeyboardActions(onDone = {
+                            editingDialogUrl = false
                             keyboard?.hide()
-                            if (!focusManager.moveFocus(FocusDirection.Down)) {
+                            if (isTvDevice) {
+                                dialogUrlRequester.requestFocus()
+                            } else if (!focusManager.moveFocus(FocusDirection.Down)) {
                                 focusManager.moveFocus(FocusDirection.Next)
                             }
                         }),
@@ -983,7 +1058,30 @@ internal fun CustomHttpsImageUrlCard(
                             focusedTextColor = Color.White,
                             unfocusedTextColor = Color.White
                         ),
-                        modifier = Modifier.fillMaxWidth().tvTextFieldFocusEscape()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(dialogUrlRequester)
+                            .onFocusChanged { if (!it.isFocused) editingDialogUrl = false }
+                            .onPreviewKeyEvent { event ->
+                                when {
+                                    isTvDevice && !editingDialogUrl &&
+                                        (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
+                                        if (event.type == KeyEventType.KeyUp) editingDialogUrl = true
+                                        true
+                                    }
+                                    isTvDevice && (editingDialogUrl || dialogImeVisible) &&
+                                        (event.key == Key.Back || event.key == Key.Escape) -> {
+                                        if (event.type == KeyEventType.KeyDown) {
+                                            editingDialogUrl = false
+                                            keyboard?.hide()
+                                            dialogUrlRequester.requestFocus()
+                                        }
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            }
+                            .tvTextFieldFocusEscape()
                     )
                     if (showError) {
                         Text(

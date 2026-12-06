@@ -19,6 +19,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.border
@@ -549,7 +550,9 @@ fun QuernApp(
                 onSaveSeriesAudio = { lang, label -> viewModel.saveSeriesAudioPreference(lang, label) },
                 onSaveSeriesSubtitle = { disabled, lang, label -> viewModel.saveSeriesSubtitlePreference(disabled, lang, label) },
                 onFetchAutoSkipSegments = {
-                    SkipSegmentPolicy.fetchIntroDbSegmentsIfEnabled(settings.introDbLookupEnabled) {
+                    SkipSegmentPolicy.fetchIntroDbSegmentsIfEnabled(
+                        !viewModel.isSafeMode && settings.introDbLookupEnabled
+                    ) {
                         val (season, episode) = IntroDbClient.parseSeasonEpisode(
                             episodeId = playback.episodeId,
                             contentId = playback.contentId,
@@ -691,6 +694,14 @@ fun QuernApp(
                             if (folder == null) {
                                 val homeRows by viewModel.homeRows.collectAsState()
                                 val isLoadingHome by viewModel.isLoadingHome.collectAsState()
+                                val isCheckingKidsRatings by viewModel.isCheckingKidsRatings.collectAsState()
+                                val tmdbConfig by viewModel.tmdbConfig.collectAsState()
+                                LaunchedEffect(Unit) {
+                                    viewModel.resumeKidsRatingResolution()
+                                }
+                                DisposableEffect(Unit) {
+                                    onDispose { viewModel.pauseKidsRatingResolution() }
+                                }
                                 val continueWatching by viewModel.continueWatching.collectAsState()
                                 val companionSession by viewModel.companionSession.collectAsState()
                                 val debridStatuses by viewModel.debridStatuses.collectAsState()
@@ -713,6 +724,8 @@ fun QuernApp(
                                     isTv = isTv,
                                     readyTitleKeys = readyTitleKeys,
                                     isKidsProfile = settings.activeProfile.isKids,
+                                    isCheckingKidsRatings = isCheckingKidsRatings,
+                                    isTmdbConfigured = tmdbConfig.isConfigured,
                                     onItemClick = { item ->
                                         if (item.id.startsWith("folder_") && item.origin == com.quern.app.domain.model.SourceOrigin.DIRECT) {
                                             collectionSet.asSequence().flatMap { it.folders.asSequence() }
@@ -1669,13 +1682,33 @@ fun QuernTvNavigationRail(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = qString(R.string.profile_picker_title),
-                            color = if (profileFocused) palette.onAccent.copy(alpha = 0.78f) else palette.accent.copy(alpha = 0.85f),
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (activeProfile.isKids) {
+                            Spacer(Modifier.height(2.dp))
+                            Surface(
+                                color = if (profileFocused) palette.onAccent.copy(alpha = 0.16f) else palette.accent.copy(alpha = 0.24f),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (profileFocused) palette.onAccent.copy(alpha = 0.45f) else palette.accent.copy(alpha = 0.65f)
+                                )
+                            ) {
+                                Text(
+                                    text = qString(R.string.profile_kids_badge),
+                                    color = profileTint,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = qString(R.string.profile_picker_title),
+                                color = if (profileFocused) palette.onAccent.copy(alpha = 0.78f) else palette.accent.copy(alpha = 0.85f),
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

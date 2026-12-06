@@ -139,12 +139,27 @@ class SeriesPreferenceStore(context: Context) {
         prefs.edit().remove(KEY_PREFIX + SeriesPreferencePolicy.storageKey(profileId, key)).apply()
     }
 
+    fun clearProfile(profileId: String) {
+        val cleanProfile = profileId.trim().ifEmpty { return }
+        val prefix = "$KEY_PREFIX$cleanProfile::"
+        val editor = prefs.edit()
+        prefs.all.keys.forEach { key ->
+            if (key.startsWith(prefix)) editor.remove(key)
+        }
+        editor.apply()
+    }
+
+    fun clearAll() {
+        prefs.edit().clear().apply()
+    }
+
     private fun persist(profileId: String, seriesKey: String, pref: SeriesPreference) {
         val fullKey = KEY_PREFIX + SeriesPreferencePolicy.storageKey(profileId, seriesKey)
         if (pref.isEmpty) {
             prefs.edit().remove(fullKey).apply()
         } else {
-            prefs.edit().putString(fullKey, json.encodeToString(pref)).apply()
+            val encoded = runCatching { json.encodeToString(pref) }.getOrNull() ?: return
+            prefs.edit().putString(fullKey, encoded).apply()
         }
     }
 

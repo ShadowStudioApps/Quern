@@ -1446,10 +1446,13 @@ fun LumaMediaCarouselRow(
                             onDispose { onFirstItemAttachedChanged(false) }
                         }
                     }
-                    val readyBadgeLabel = if (readyTitleKeys.isNotEmpty() && ReleaseAlertHelper.isItemReady(item, readyTitleKeys)) {
-                        qString(R.string.badge_ready)
-                    } else null
-                    val fallbackPosterUrl = fallbackPosterLookup?.invoke(item)
+                    val isReady = remember(item.id, item.imdbId, item.title, readyTitleKeys) {
+                        readyTitleKeys.isNotEmpty() && ReleaseAlertHelper.isItemReady(item, readyTitleKeys)
+                    }
+                    val readyBadgeLabel = if (isReady) qString(R.string.badge_ready) else null
+                    val fallbackPosterUrl = remember(item.id, item.posterUrl, fallbackPosterLookup) {
+                        fallbackPosterLookup?.invoke(item)
+                    }
                     LumaPosterCard(
                         item = item,
                         cardSize = cardSize,
