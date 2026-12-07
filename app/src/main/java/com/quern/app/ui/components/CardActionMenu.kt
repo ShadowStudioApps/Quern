@@ -2,11 +2,14 @@ package com.quern.app.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -184,6 +187,7 @@ fun CardActionMenuDialog(
             }
         },
         confirmButton = {
+            val isCompact = LocalQuernLayout.current == QuernLayoutClass.COMPACT
             var closeFocused by remember { mutableStateOf(false) }
             Surface(
                 color = if (closeFocused) palette.accent else Color.White.copy(alpha = 0.14f),
@@ -193,19 +197,22 @@ fun CardActionMenuDialog(
                     color = if (closeFocused) palette.focusRing else Color.White.copy(alpha = 0.22f)
                 ),
                 modifier = Modifier
+                    .then(if (isCompact) Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp) else Modifier)
                     .clip(RoundedCornerShape(999.dp))
                     .tvClickable(
                         onFocusChangedState = { closeFocused = it },
                         onClick = onDismiss
                     )
             ) {
-                Text(
-                    text = qString(R.string.common_close),
-                    color = if (closeFocused) palette.onAccent else Color.White,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = qString(R.string.common_close),
+                        color = if (closeFocused) palette.onAccent else Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
             }
         }
     )
@@ -220,6 +227,7 @@ private fun CardMenuActionRow(
     onClick: () -> Unit
 ) {
     val palette = LocalQuernPalette.current
+    val isCompact = LocalQuernLayout.current == QuernLayoutClass.COMPACT
     var focused by remember { mutableStateOf(false) }
     Surface(
         color = if (focused) palette.accent else palette.surface,
@@ -230,6 +238,7 @@ private fun CardMenuActionRow(
         ),
         modifier = modifier
             .fillMaxWidth()
+            .then(if (isCompact) Modifier.heightIn(min = 48.dp) else Modifier)
             .clip(RoundedCornerShape(10.dp))
             .tvClickable(
                 onFocusChangedState = { focused = it },

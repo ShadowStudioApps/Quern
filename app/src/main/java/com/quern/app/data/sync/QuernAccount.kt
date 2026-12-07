@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -266,8 +267,8 @@ class QuernAccount(
             if (e.reason == AccountError.WRONG_CREDENTIALS) clearSession()
             throw e
         }
-        val newToken = root["access_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
-        val newRefresh = root["refresh_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val newToken = (root["access_token"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val newRefresh = (root["refresh_token"] as? JsonPrimitive)?.contentOrNull.orEmpty()
         if (newToken.isBlank()) throw AccountException(AccountError.SERVER, "Refresh returned no token")
         val tokens = buildMap {
             put(KEY_ACCESS_TOKEN, newToken)
@@ -279,13 +280,14 @@ class QuernAccount(
 
     private suspend fun saveSession(root: JsonObject, email: String, authSecret: String, encKey: ByteArray) = withContext(Dispatchers.IO) {
         try {
-            val token = root["access_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            val refresh = root["refresh_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            val userId = root["user"]?.jsonObject?.get("id")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val token = (root["access_token"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+            val refresh = (root["refresh_token"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+            val userObj = root["user"] as? JsonObject
+            val userId = (userObj?.get("id") as? JsonPrimitive)?.contentOrNull.orEmpty()
             if (token.isBlank() || refresh.isBlank() || userId.isBlank()) {
                 throw AccountException(AccountError.SERVER, "Incomplete session")
             }
-            val signedInAt = root["user"]?.jsonObject?.get("last_sign_in_at")?.jsonPrimitive?.contentOrNull
+            val signedInAt = (userObj?.get("last_sign_in_at") as? JsonPrimitive)?.contentOrNull
             refreshLock.withLock {
                 vault.commitStrings(mapOf(
                     KEY_ACCESS_TOKEN to token,
@@ -369,10 +371,10 @@ class QuernAccount(
 
     private fun serverError(code: Int, body: String): AccountException {
         val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-        val errorCode = obj?.get("error_code")?.jsonPrimitive?.contentOrNull.orEmpty()
-        val message = obj?.get("msg")?.jsonPrimitive?.contentOrNull
-            ?: obj?.get("error_description")?.jsonPrimitive?.contentOrNull
-            ?: obj?.get("message")?.jsonPrimitive?.contentOrNull
+        val errorCode = (obj?.get("error_code") as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val message = (obj?.get("msg") as? JsonPrimitive)?.contentOrNull
+            ?: (obj?.get("error_description") as? JsonPrimitive)?.contentOrNull
+            ?: (obj?.get("message") as? JsonPrimitive)?.contentOrNull
             ?: "HTTP $code"
         val reason = when {
             code == 429 || errorCode.contains("rate_limit") -> AccountError.RATE_LIMITED

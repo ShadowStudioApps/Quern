@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -407,6 +408,11 @@ internal fun QuernAccountCard(account: AccountUi) {
     }
 
     if (confirmDelete) {
+        val cancelDeleteFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            runCatching { cancelDeleteFocus.requestFocus() }
+        }
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             containerColor = palette.surfaceElevated,
@@ -419,7 +425,10 @@ internal fun QuernAccountCard(account: AccountUi) {
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) {
+                TextButton(
+                    onClick = { confirmDelete = false },
+                    modifier = Modifier.focusRequester(cancelDeleteFocus)
+                ) {
                     Text(qString(R.string.common_cancel), color = LumaTextSecondary)
                 }
             }

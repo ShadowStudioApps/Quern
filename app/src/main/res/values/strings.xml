@@ -788,4 +788,28 @@
     <string name="diagnostic_report_download_phone">Download via phone</string>
     <string name="diagnostic_report_view_text">View report</string>
     <string name="diagnostic_report_companion_title">Download diagnostic report</string>
+
+    <!-- v1.14 localized messages & labels -->
+    <string name="detail_no_streams_hint">No streams found yet. Add a stream addon or link a Debrid service or media server in Settings → Addons &amp; Catalogs or Integrations.</string>
+    <string name="toast_debrid_connected">%1$s connected (%2$s)</string>
+    <string name="toast_debrid_disconnected">%1$s disconnected</string>
+    <string name="toast_debrid_active_fallback">Active</string>
+    <string name="toast_trakt_connected">Trakt connected as %1$s</string>
+    <string name="toast_trakt_user_fallback">User</string>
+    <string name="player_playback_failed_code">Playback failed (%1$s)</string>
+    <string name="player_up_next_in">UP NEXT IN %1$ds</string>
+    <string name="player_up_next">UP NEXT</string>
+    <string name="player_track_numbered">Track %1$d</string>
+    <string name="hero_view_details">View Details</string>
+    <string name="addons_catalogs_count_badge">%1$d/%2$d Catalogs</string>
+    <string name="plugins_err_load_repo">Failed to load repository</string>
+    <string name="plugins_err_update_failed">Update failed</string>
+    <string name="plugins_err_invalid_manifest">Invalid repository manifest</string>
+    <string name="plugins_err_save_repo">Failed to save repository</string>
+    <string name="plugins_type_movie">Movie</string>
+    <string name="plugins_type_series">Series</string>
+    <string name="settings_poster_sample_title">Sample Title</string>
+    <string name="settings_about_tagline">Client-only Native Android &amp; Android TV Media Player</string>
+    <string name="profiles_pin_migrating">Securing profile PINs…</string>
+    <string name="profiles_pin_migration_failed">A legacy profile PIN could not be upgraded. Select the profile to retry or reset its PIN.</string>
 </resources>

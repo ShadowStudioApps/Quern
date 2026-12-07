@@ -140,7 +140,7 @@ class SeriesPreferenceStore(context: Context) {
     }
 
     fun clearProfile(profileId: String) {
-        val cleanProfile = profileId.trim().ifEmpty { return }
+        val cleanProfile = profileId.trim().lowercase().ifEmpty { return }
         val prefix = "$KEY_PREFIX$cleanProfile::"
         val editor = prefs.edit()
         prefs.all.keys.forEach { key ->

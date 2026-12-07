@@ -33,6 +33,22 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
+-keep,includedescriptorclasses class com.quern.app.data.plugins.**$$serializer { *; }
+-keepclassmembers class com.quern.app.data.plugins.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.quern.app.data.plugins.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+-keep,includedescriptorclasses class com.quern.app.data.stability.**$$serializer { *; }
+-keepclassmembers class com.quern.app.data.stability.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.quern.app.data.stability.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
 # OkHttp / Media3 / Room safe rules
 -dontwarn okhttp3.**
 -dontwarn okio.**

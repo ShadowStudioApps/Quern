@@ -34,7 +34,7 @@ class StremioAddonClient(
     fun normalizeManifestUrl(rawUrl: String): Pair<String, String> {
         var cleaned = rawUrl.trim()
         if (cleaned.startsWith("stremio://", ignoreCase = true)) {
-            cleaned = "https://" + cleaned.removePrefix("stremio://").removePrefix("STREMIO://")
+            cleaned = "https://" + cleaned.substring("stremio://".length)
         }
         if (!cleaned.startsWith("http://", ignoreCase = true) && !cleaned.startsWith("https://", ignoreCase = true)) {
             cleaned = "https://$cleaned"

@@ -25,6 +25,7 @@ interface StabilityKeyValueStore {
     fun getBoolean(key: String, default: Boolean): Boolean
     fun getString(key: String): String?
     fun putSync(block: MutableMap<String, Any?>.() -> Unit)
+    fun putAsync(block: MutableMap<String, Any?>.() -> Unit) = putSync(block)
 }
 
 class SharedPrefsStabilityStore(private val prefs: SharedPreferences) : StabilityKeyValueStore {
@@ -32,7 +33,7 @@ class SharedPrefsStabilityStore(private val prefs: SharedPreferences) : Stabilit
     override fun getBoolean(key: String, default: Boolean): Boolean = prefs.getBoolean(key, default)
     override fun getString(key: String): String? = prefs.getString(key, null)
 
-    override fun putSync(block: MutableMap<String, Any?>.() -> Unit) {
+    private fun buildEditor(block: MutableMap<String, Any?>.() -> Unit): SharedPreferences.Editor {
         val updates = linkedMapOf<String, Any?>()
         updates.block()
         val editor = prefs.edit()
@@ -45,8 +46,17 @@ class SharedPrefsStabilityStore(private val prefs: SharedPreferences) : Stabilit
                 is String -> editor.putString(k, v)
             }
         }
+        return editor
+    }
+
+    override fun putSync(block: MutableMap<String, Any?>.() -> Unit) {
         // commit() so state survives immediate process termination in UncaughtExceptionHandler.
-        editor.commit()
+        buildEditor(block).commit()
+    }
+
+    override fun putAsync(block: MutableMap<String, Any?>.() -> Unit) {
+        // apply() avoids blocking the main thread on frequent navigation state updates.
+        buildEditor(block).apply()
     }
 
     companion object {
@@ -135,7 +145,7 @@ class SafeModeController(
     fun updateCurrentTab(tabName: String) {
         if (currentTabName == tabName) return
         currentTabName = tabName
-        store.putSync { put(KEY_LAST_TAB, tabName) }
+        store.putAsync { put(KEY_LAST_TAB, tabName) }
     }
 
     /** Records whether Details is currently open (id + type only) and whether the user is actively on Details. */
@@ -146,7 +156,7 @@ class SafeModeController(
         openDetailId = if (hasDetail) id else null
         openDetailType = if (hasDetail) type else null
         inDetailsNow = inDetails
-        store.putSync {
+        store.putAsync {
             put(KEY_LAST_DETAIL_ID, openDetailId)
             put(KEY_LAST_DETAIL_TYPE, openDetailType)
         }

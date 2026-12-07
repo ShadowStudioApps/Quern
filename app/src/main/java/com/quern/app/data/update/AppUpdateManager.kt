@@ -285,7 +285,7 @@ class AppUpdateManager(
      * Downloads the release APK into `cacheDir/updates/` with live progress, then opens Android's
      * system installer via [FileProvider]. Never installs silently or in the background.
      */
-    fun downloadAndInstall(activityContext: Context) {
+    fun downloadAndInstall(@Suppress("UNUSED_PARAMETER") activityContext: Context = context) {
         val release = _state.value.available ?: return
         if (_state.value.downloadState is UpdateDownloadState.Downloading) return
 
@@ -322,7 +322,7 @@ class AppUpdateManager(
             if (alreadyDownloaded) {
                 try {
                     withContext(Dispatchers.Main) {
-                        launchInstallerOrExplain(activityContext, targetFile)
+                        launchInstallerOrExplain(targetFile)
                     }
                 } finally {
                     withContext(NonCancellable) {
@@ -405,7 +405,7 @@ class AppUpdateManager(
             }
 
             withContext(Dispatchers.Main) {
-                launchInstallerOrExplain(activityContext, targetFile)
+                launchInstallerOrExplain(targetFile)
             }
         }
     }
@@ -426,7 +426,7 @@ class AppUpdateManager(
         }
     }
 
-    private fun launchInstallerOrExplain(activityContext: Context, apkFile: File) {
+    private fun launchInstallerOrExplain(apkFile: File) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !context.packageManager.canRequestPackageInstalls()
         ) {
@@ -443,7 +443,7 @@ class AppUpdateManager(
                 setDataAndType(uri, APK_MIME)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            activityContext.startActivity(intent)
+            context.startActivity(intent)
             true
         }.getOrElse {
             Log.w(TAG, "Failed to launch system installer: ${it.javaClass.simpleName}")

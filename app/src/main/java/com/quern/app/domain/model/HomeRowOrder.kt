@@ -141,7 +141,7 @@ fun buildDefaultHomeRowDescriptors(
         rows += serverHomeRowDescriptor(server)
     }
 
-    if (tmdbConfig.isConfigured) {
+    if (tmdbConfig.hasUserKey) {
         TMDB_HOME_ROW_SPECS.forEach { spec ->
             rows += HomeRowDescriptor(
                 key = spec.key,

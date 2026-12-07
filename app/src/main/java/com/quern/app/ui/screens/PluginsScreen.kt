@@ -12,9 +12,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,8 +37,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
@@ -78,7 +83,9 @@ import com.quern.app.ui.theme.LumaTextSecondary
 import com.quern.app.ui.theme.qString
 import com.quern.app.data.plugins.PendingPluginDisclosure
 import java.net.URI
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal val LocalPlugins = staticCompositionLocalOf<PluginsUi?> { null }
 
@@ -121,8 +128,8 @@ internal fun PluginsEditor(
     val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
 
-    var showAddDialog by remember { mutableStateOf(false) }
-    var repoUrlInput by remember { mutableStateOf("") }
+    var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    var repoUrlInput by rememberSaveable { mutableStateOf("") }
     var addError by remember { mutableStateOf<String?>(null) }
     var isFetching by remember { mutableStateOf(false) }
     var pendingDisclosure by remember { mutableStateOf<PendingPluginRepoPreview?>(null) }
@@ -137,6 +144,12 @@ internal fun PluginsEditor(
     val addedMsg = qString(R.string.plugins_repo_added)
     val updatedMsg = qString(R.string.plugins_repo_updated)
     val removedMsg = qString(R.string.plugins_repo_removed)
+    val loadRepoErrMsg = qString(R.string.plugins_err_load_repo)
+    val updateFailedErrMsg = qString(R.string.plugins_err_update_failed)
+    val invalidManifestErrMsg = qString(R.string.plugins_err_invalid_manifest)
+    val saveRepoErrMsg = qString(R.string.plugins_err_save_repo)
+    val movieTypeLabel = qString(R.string.plugins_type_movie)
+    val seriesTypeLabel = qString(R.string.plugins_type_series)
 
     // When the TV companion receives a repository URL from the phone, fetch & open disclosure.
     LaunchedEffect(ui.pendingCompanionUrl) {
@@ -148,7 +161,7 @@ internal fun PluginsEditor(
         isFetching = false
         res.fold(
             onSuccess = { preview -> pendingDisclosure = preview },
-            onFailure = { err -> ui.onShowToast(err.message ?: "Failed to load repository") }
+            onFailure = { err -> ui.onShowToast(err.message ?: loadRepoErrMsg) }
         )
     }
 
@@ -156,9 +169,10 @@ internal fun PluginsEditor(
         ui.plugins.groupBy { it.repoId }
     }
 
+    val navBarBottom = if (isCompact) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = if (isCompact) 96.dp else 32.dp),
+        contentPadding = PaddingValues(bottom = if (isCompact) navBarBottom + 104.dp else 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         ui.pendingDisclosures.forEach { (id, url, revision) ->
@@ -371,7 +385,7 @@ internal fun PluginsEditor(
                                             }
                                         },
                                         onFailure = { err ->
-                                            ui.onShowToast(err.message ?: "Update failed")
+                                            ui.onShowToast(err.message ?: updateFailedErrMsg)
                                         }
                                     )
                                 }
@@ -415,7 +429,7 @@ internal fun PluginsEditor(
                                         fontWeight = FontWeight.Medium
                                     )
                                     val typesLabel = plugin.supportedTypes.joinToString(" · ") {
-                                        if (it == MediaType.SERIES) "Series" else "Movie"
+                                        if (it == MediaType.SERIES) seriesTypeLabel else movieTypeLabel
                                     }
                                     val hostsLabel = plugin.declaredHosts.joinToString(", ")
                                     Text(
@@ -559,7 +573,7 @@ internal fun PluginsEditor(
                                     pendingDisclosure = preview
                                 },
                                 onFailure = { err ->
-                                    addError = err.message ?: "Invalid repository manifest"
+                                    addError = err.message ?: invalidManifestErrMsg
                                 }
                             )
                         }
@@ -632,7 +646,7 @@ internal fun PluginsEditor(
                                 ui.onShowToast(if (approved.existingRepoId != null) updatedMsg else addedMsg)
                             },
                             onFailure = { err ->
-                                ui.onShowToast(err.message ?: "Failed to save repository")
+                                ui.onShowToast(err.message ?: saveRepoErrMsg)
                             }
                         )
                     }
@@ -709,9 +723,12 @@ internal fun PluginsEditor(
             val trimmed = base.trimEnd('/')
             "$trimmed/?tab=addons"
         }
-        val qrBitmap = remember(qrUrl) {
-            qrUrl?.let { renderPluginQrBitmap(it, 320) }
+        val qrBitmapState by produceState<Bitmap?>(initialValue = null, key1 = qrUrl) {
+            value = qrUrl?.let { url ->
+                withContext(Dispatchers.Default) { renderPluginQrBitmap(url, 320) }
+            }
         }
+        val qrBitmap = qrBitmapState
         QuernAlertDialog(
             onDismissRequest = { showCompanionQr = false },
             title = {

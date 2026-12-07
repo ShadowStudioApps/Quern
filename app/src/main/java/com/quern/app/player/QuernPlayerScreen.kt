@@ -399,6 +399,7 @@ fun QuernPlayerScreen(
     var shortDurationRejectedForAttempt by remember(request.sessionId) { mutableStateOf(false) }
     var accumulatedPlayMsForAttempt by remember(request.sessionId) { mutableLongStateOf(0L) }
     var failoverJob by remember(request.sessionId) { mutableStateOf<Job?>(null) }
+    var manualResolveJob by remember(request.sessionId) { mutableStateOf<Job?>(null) }
 
     var errorMessage by remember(request.sessionId) { mutableStateOf<String?>(null) }
     var targetResumePosMs by remember(request.sessionId) { mutableLongStateOf(request.startPositionMs) }
@@ -455,9 +456,10 @@ fun QuernPlayerScreen(
         mutableIntStateOf(settings.nextEpisodeCountdownSec)
     }
 
-    val anyModalOpen = showAudioDialog || showSubtitleDialog || showSpeedDialog ||
-        showEngineDialog || showSwitchSourceDialog || showSubtitleSyncBar ||
+    val anyDialogOpen = showAudioDialog || showSubtitleDialog || showSpeedDialog ||
+        showEngineDialog || showSwitchSourceDialog ||
         showStillWatchingDialog || showWatchTogetherDialog || showEndOfSeasonCard
+    val anyModalOpen = anyDialogOpen || showSubtitleSyncBar
 
     var detectedRecapStartMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
     var detectedRecapEndMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
@@ -597,6 +599,8 @@ fun QuernPlayerScreen(
     val subtitlesFocusRequester = remember { FocusRequester() }
     val audioFocusRequester = remember { FocusRequester() }
     val engineFocusRequester = remember { FocusRequester() }
+    val watchTogetherFocusRequester = remember { FocusRequester() }
+    val errorPrimaryFocusRequester = remember { FocusRequester() }
     // HUD button that opened the current dialog; focus goes back to it when the dialog closes.
     var dialogReturnFocus by remember { mutableStateOf<FocusRequester?>(null) }
     var pendingDialogReturn by remember { mutableStateOf(false) }
@@ -719,6 +723,8 @@ fun QuernPlayerScreen(
         if (hasExitedPlayer) return
         hasExitedPlayer = true
         failoverJob?.cancel()
+        manualResolveJob?.cancel()
+        manualResolveJob = null
         val livePos = exoPlayer.currentPosition.coerceAtLeast(0L)
         val finalDur = (overrideDurMs
             ?: exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
@@ -1041,7 +1047,7 @@ fun QuernPlayerScreen(
                 val dur = exoPlayer.duration.coerceAtLeast(0L)
                 exoPlayer.playWhenReady = false
                 exoPlayer.pause()
-                if (!isSwitchingSource && (hasRenderedFirstFrame || pos > 0L || targetResumePosMs == 0L)) {
+                if (!isSwitchingSource && !shortDurationRejectedForAttempt && (hasRenderedFirstFrame || pos > 0L || targetResumePosMs == 0L)) {
                     onProgressUpdate(pos, dur, false)
                 }
             }
@@ -1060,7 +1066,7 @@ fun QuernPlayerScreen(
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                if (!isSwitchingSource && (hasRenderedFirstFrame || pos > 0L || targetResumePosMs == 0L)) {
+                if (!isSwitchingSource && !shortDurationRejectedForAttempt && (hasRenderedFirstFrame || pos > 0L || targetResumePosMs == 0L)) {
                     onProgressUpdate(pos, exoPlayer.duration.coerceAtLeast(0L), playing)
                 }
             }
@@ -1188,7 +1194,8 @@ fun QuernPlayerScreen(
                 val failingSource = activeStream
                 val isEarlyError = !hasRenderedFirstFrame ||
                     (firstFrameAtMs > 0L && (SystemClock.elapsedRealtime() - firstFrameAtMs) <= EARLY_ERROR_WINDOW_MS)
-                val errText = error.localizedMessage ?: "Playback failed (${error.errorCodeName})"
+                val errText = error.localizedMessage
+                    ?: context.getString(R.string.player_playback_failed_code, error.errorCodeName)
                 handleSourceFailure(
                     failingSource = failingSource,
                     errText = errText,
@@ -1199,6 +1206,8 @@ fun QuernPlayerScreen(
         exoPlayer.addListener(listener)
         onDispose {
             failoverJob?.cancel()
+            manualResolveJob?.cancel()
+            manualResolveJob = null
             if (!hasExitedPlayer) {
                 val livePos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val finalPos = if (hasRenderedFirstFrame && livePos > 0L) livePos else targetResumePosMs
@@ -1258,14 +1267,26 @@ fun QuernPlayerScreen(
     }
 
     // Smart TV Remote Focus Management:
+    // - When Playback Error overlay shows -> focus primary error action (Switch Source / External Player)
     // - When Subtitle Sync Bar opens -> focus sync controls
     // - When Controls HUD opens -> focus Play/Pause so user can navigate ALL HUD buttons (Subtitles, Sync, Audio, Skip, etc.)
     // - When Controls HUD hides -> focus Skip Recap / Skip Intro / Next Episode card if visible, else root box
-    LaunchedEffect(controlsVisible, showSubtitleSyncBar, showSkipRecap, showSkipIntro, showNextEpisodeCard) {
-        if (anyModalOpen || pendingDialogReturn) return@LaunchedEffect
+    LaunchedEffect(
+        controlsVisible,
+        showSubtitleSyncBar,
+        showSkipRecap,
+        showSkipIntro,
+        showNextEpisodeCard,
+        errorMessage,
+        anyDialogOpen,
+        windowInfo.isWindowFocused
+    ) {
+        if (anyDialogOpen || pendingDialogReturn || !windowInfo.isWindowFocused) return@LaunchedEffect
+        withFrameNanos { }
         delay(60L)
-        if (anyModalOpen || pendingDialogReturn) return@LaunchedEffect
+        if (anyDialogOpen || pendingDialogReturn) return@LaunchedEffect
         when {
+            errorMessage != null -> runCatching { errorPrimaryFocusRequester.requestFocus() }
             showSubtitleSyncBar -> runCatching { syncBarFocusRequester.requestFocus() }
             controlsVisible -> runCatching { playPauseFocusRequester.requestFocus() }
             showSkipRecap -> runCatching { skipRecapFocusRequester.requestFocus() }
@@ -1284,12 +1305,16 @@ fun QuernPlayerScreen(
         if (anyModalOpen) return@LaunchedEffect
         val target = dialogReturnFocus ?: playPauseFocusRequester
         when {
+            errorMessage != null -> runCatching { errorPrimaryFocusRequester.requestFocus() }
             controlsVisible -> {
                 hudInteraction++
                 runCatching { target.requestFocus() }
                     .onFailure { runCatching { playPauseFocusRequester.requestFocus() } }
             }
-            !showSkipIntro -> runCatching { rootFocusRequester.requestFocus() }
+            showSkipRecap -> runCatching { skipRecapFocusRequester.requestFocus() }
+            showSkipIntro -> runCatching { skipIntroFocusRequester.requestFocus() }
+            showNextEpisodeCard -> runCatching { nextEpisodePlayFocusRequester.requestFocus() }
+            else -> runCatching { rootFocusRequester.requestFocus() }
         }
         dialogReturnFocus = null
         pendingDialogReturn = false
@@ -1330,10 +1355,10 @@ fun QuernPlayerScreen(
                     }
                 }
 
-                // When HUD controls or dialogs or subtitle sync bar are visible:
+                // When HUD controls, dialogs, subtitle sync bar, or playback error overlay are visible:
                 // DO NOT intercept DPAD_LEFT / RIGHT / UP / DOWN / CENTER!
-                // Let the TV remote navigate & click every single HUD button freely!
-                if (controlsVisible || anyModalOpen) {
+                // Let the TV remote navigate & click every single button freely!
+                if (controlsVisible || anyModalOpen || errorMessage != null) {
                     return@onPreviewKeyEvent false
                 }
 
@@ -1661,7 +1686,11 @@ fun QuernPlayerScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = if (settings.autoPlayNext) "UP NEXT IN ${countdownRemaining}s" else "UP NEXT",
+                        text = if (settings.autoPlayNext) {
+                            qString(R.string.player_up_next_in, countdownRemaining)
+                        } else {
+                            qString(R.string.player_up_next)
+                        },
                         color = LumaCyan,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Black,
@@ -1891,6 +1920,7 @@ fun QuernPlayerScreen(
                     }
 
                     Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1943,16 +1973,18 @@ fun QuernPlayerScreen(
                         textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(18.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         if (request.availableSources.isNotEmpty()) {
                             PlayerPillButton(
                                 label = qString(R.string.player_switch_source),
                                 isPrimary = true,
+                                modifier = Modifier.focusRequester(errorPrimaryFocusRequester),
                                 onClick = {
-                                    if (controlsVisible) {
-                                        dialogReturnFocus = engineFocusRequester
-                                        pendingDialogReturn = true
-                                    }
+                                    dialogReturnFocus = errorPrimaryFocusRequester
+                                    pendingDialogReturn = true
                                     switchDialogNotice = null
                                     showSwitchSourceDialog = true
                                 }
@@ -1961,6 +1993,11 @@ fun QuernPlayerScreen(
                         PlayerPillButton(
                             label = if (isAr) "فتح بمشغل خارجي" else "Open in External Player",
                             isPrimary = request.availableSources.isEmpty(),
+                            modifier = if (request.availableSources.isEmpty()) {
+                                Modifier.focusRequester(errorPrimaryFocusRequester)
+                            } else {
+                                Modifier
+                            },
                             onClick = {
                                 when (
                                     val res = ExternalPlayerHelper.launchExternalPlayer(
@@ -2142,12 +2179,14 @@ fun QuernPlayerScreen(
                     // seek 10 s (30 s while the key is held), OK toggles play/pause.
                     val safeDuration = durationMs.coerceAtLeast(1L)
                     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+                    val isCompactSeekBar = LocalQuernLayout.current == QuernLayoutClass.COMPACT
+                    val seekBarHeight = if (isCompactSeekBar) 48.dp else 22.dp
                     var seekBarFocused by remember { mutableStateOf(false) }
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(22.dp)
+                            .height(seekBarHeight)
                             .focusRequester(seekBarFocusRequester)
                             .onFocusChanged { seekBarFocused = it.isFocused }
                             .onKeyEvent { ev ->
@@ -2286,7 +2325,7 @@ fun QuernPlayerScreen(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(22.dp)
+                                .height(seekBarHeight)
                                 .focusProperties { canFocus = false }
                         )
                     }
@@ -2414,7 +2453,10 @@ fun QuernPlayerScreen(
                                 icon = Icons.Default.Group,
                                 contentDescription = qString(R.string.player_watch_together_title),
                                 highlighted = watchTogetherProfileIds.isNotEmpty(),
+                                modifier = Modifier.focusRequester(watchTogetherFocusRequester),
                                 onClick = {
+                                    dialogReturnFocus = watchTogetherFocusRequester
+                                    pendingDialogReturn = true
                                     showWatchTogetherDialog = true
                                 }
                             )
@@ -2549,31 +2591,43 @@ fun QuernPlayerScreen(
                     return@SwitchSourceDialog
                 }
                 if (resolvingManualSourceId != null) return@SwitchSourceDialog
-                scope.launch {
+                manualResolveJob?.cancel()
+                manualResolveJob = scope.launch {
+                    val myJob = coroutineContext[kotlinx.coroutines.Job]
                     failoverJob?.cancel()
                     resolvingManualSourceId = candidate.id
                     switchDialogNotice = null
-                    val resolved = if (candidate.isDirectlyPlayable) {
-                        candidate
-                    } else {
-                        onResolveStream(candidate)
-                    }
-                    resolvingManualSourceId = null
-                    if (resolved != null && resolved.isDirectlyPlayable) {
-                        showSwitchSourceDialog = false
-                        switchToResolvedStream(
-                            next = resolved,
-                            isAutoFailover = false,
-                            resetAutoBudget = true
-                        )
-                    } else {
-                        failedSourceIds = failedSourceIds + candidate.id
-                        onRecordSourceResult(candidate, false)
-                        switchDialogNotice = resolveFailedText
+                    try {
+                        val resolved = if (candidate.isDirectlyPlayable) {
+                            candidate
+                        } else {
+                            onResolveStream(candidate)
+                        }
+                        if (manualResolveJob !== myJob) return@launch
+                        resolvingManualSourceId = null
+                        if (resolved != null && resolved.isDirectlyPlayable) {
+                            showSwitchSourceDialog = false
+                            switchToResolvedStream(
+                                next = resolved,
+                                isAutoFailover = false,
+                                resetAutoBudget = true
+                            )
+                        } else {
+                            failedSourceIds = failedSourceIds + candidate.id
+                            onRecordSourceResult(candidate, false)
+                            switchDialogNotice = resolveFailedText
+                        }
+                    } finally {
+                        if (manualResolveJob === myJob) {
+                            resolvingManualSourceId = null
+                            manualResolveJob = null
+                        }
                     }
                 }
             },
             onDismiss = {
+                manualResolveJob?.cancel()
+                manualResolveJob = null
                 resolvingManualSourceId = null
                 switchDialogNotice = null
                 showSwitchSourceDialog = false
@@ -2646,7 +2700,10 @@ fun QuernPlayerScreen(
     }
 
     if (showAudioDialog) {
-        val options = remember(exoPlayer.currentTracks) { extractTrackOptions(exoPlayer.currentTracks, C.TRACK_TYPE_AUDIO) }
+        val trackLabelFormatter: (Int) -> String = { context.getString(R.string.player_track_numbered, it) }
+        val options = remember(exoPlayer.currentTracks) {
+            extractTrackOptions(exoPlayer.currentTracks, C.TRACK_TYPE_AUDIO, trackLabelFormatter)
+        }
         TrackPickerDialog(
             title = if (isAr) "مسارات الصوت" else "Audio Tracks",
             options = options,
@@ -2671,7 +2728,9 @@ fun QuernPlayerScreen(
     if (showSubtitleDialog) {
         val options = remember(exoPlayer.currentTracks) {
             listOf(TrackOption(if (isAr) "إيقاف الترجمة (Off)" else "Off (Disable Subtitles)", null, -1, false)) +
-                extractTrackOptions(exoPlayer.currentTracks, C.TRACK_TYPE_TEXT)
+                extractTrackOptions(exoPlayer.currentTracks, C.TRACK_TYPE_TEXT) {
+                    context.getString(R.string.player_track_numbered, it)
+                }
         }
         TrackPickerDialog(
             title = if (isAr) "الترجمة (Subtitles)" else "Subtitles",
@@ -3327,14 +3386,18 @@ private fun findMatchingTrack(
 }
 
 @OptIn(UnstableApi::class)
-private fun extractTrackOptions(tracks: Tracks, trackType: Int): List<TrackOption> {
+private fun extractTrackOptions(
+    tracks: Tracks,
+    trackType: Int,
+    trackLabelFormatter: (Int) -> String = { "Track $it" }
+): List<TrackOption> {
     val result = mutableListOf<TrackOption>()
     for (group in tracks.groups) {
         if (group.type != trackType) continue
         for (i in 0 until group.length) {
             val format = group.getTrackFormat(i)
             val label = buildString {
-                append(format.label ?: format.language?.uppercase() ?: "Track ${result.size + 1}")
+                append(format.label ?: format.language?.uppercase() ?: trackLabelFormatter(result.size + 1))
                 if (format.channelCount > 0) append(" (${format.channelCount}ch)")
             }
             result += TrackOption(

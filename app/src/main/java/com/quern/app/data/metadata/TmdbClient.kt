@@ -110,6 +110,7 @@ class TmdbClient(
             val id = imdbId?.takeIf { it.startsWith("tt") } ?: return@run null
             resolveTmdbIdFromImdb(id, type, cfg)
         } ?: run {
+            if (logoCache.size >= 200) logoCache.clear()
             logoCache[cacheKey] = ""
             return@withContext null
         }
@@ -136,6 +137,7 @@ class TmdbClient(
             }
         }.getOrNull()
 
+        if (logoCache.size >= 200) logoCache.clear()
         logoCache[cacheKey] = found.orEmpty()
         found
     }

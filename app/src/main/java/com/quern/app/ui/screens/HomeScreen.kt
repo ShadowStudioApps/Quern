@@ -1051,8 +1051,8 @@ private fun HomeUpdateBanner(
         var updateFocused by remember { mutableStateOf(false) }
         var whatsNewFocused by remember { mutableStateOf(false) }
         var laterFocused by remember { mutableStateOf(false) }
-        val pillVertPad = if (isCompact) 9.dp else 5.dp
-        val pillHeightMod = if (isCompact) Modifier.heightIn(min = 38.dp) else Modifier
+        val pillVertPad = if (isCompact) 10.dp else 5.dp
+        val pillHeightMod = if (isCompact) Modifier.heightIn(min = 48.dp) else Modifier
 
         Surface(
             color = if (updateFocused) palette.focusRing else palette.accent,

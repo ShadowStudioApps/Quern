@@ -161,8 +161,9 @@ class LocalMetricsTracker(
     }
 
     private fun loadFromDisk() {
+        val target = file ?: return
+        runCatching { diskWriteExecutor.submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS) }
         synchronized(lock) {
-            val target = file ?: return
             if (!target.isFile) return
             runCatching {
                 val raw = target.readText(Charsets.UTF_8)
@@ -179,9 +180,8 @@ class LocalMetricsTracker(
 
     private fun saveToDiskLocked() {
         val target = file ?: return
-        runCatching {
-            target.parentFile?.mkdirs()
-            val encoded = json.encodeToString(
+        val encoded = runCatching {
+            json.encodeToString(
                 MetricsSnapshot(
                     playbackStarts = playbackStarts,
                     playbackFailures = playbackFailures,
@@ -189,11 +189,16 @@ class LocalMetricsTracker(
                     events = events.toList()
                 )
             )
-            val tmp = File(target.parentFile, "${target.name}.tmp")
-            tmp.writeText(encoded, Charsets.UTF_8)
-            if (!tmp.renameTo(target)) {
-                target.writeText(encoded, Charsets.UTF_8)
-                tmp.delete()
+        }.getOrNull() ?: return
+        diskWriteExecutor.execute {
+            runCatching {
+                target.parentFile?.mkdirs()
+                val tmp = File(target.parentFile, "${target.name}.tmp")
+                tmp.writeText(encoded, Charsets.UTF_8)
+                if (!tmp.renameTo(target)) {
+                    target.writeText(encoded, Charsets.UTF_8)
+                    tmp.delete()
+                }
             }
         }
     }
@@ -201,5 +206,8 @@ class LocalMetricsTracker(
     companion object {
         const val MAX_EVENTS = 50
         const val FILE_NAME = "metrics.json"
+        private val diskWriteExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "quern-metrics-io").apply { isDaemon = true }
+        }
     }
 }

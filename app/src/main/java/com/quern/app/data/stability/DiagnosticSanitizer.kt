@@ -68,10 +68,10 @@ object DiagnosticSanitizer {
 
     // Real-Debrid (52-char uppercase alnum), AllDebrid / Premiumize / generic opaque tokens (>=16 chars with letters+digits, or >=24 hex)
     private val upperAlnumKeyRegex = Regex(
-        """\b(?=[A-Z0-9]{16,}\b)(?:(?=.*\d)[A-Z0-9]{16,}|[A-Z0-9]{24,})\b"""
+        """\b(?=[A-Z0-9]{16,}\b)(?:(?=[A-Z0-9]*\d)[A-Z0-9]{16,}|[A-Z0-9]{24,})\b"""
     )
     private val mixedAlnumTokenRegex = Regex(
-        """\b(?=[A-Za-z0-9_-]{16,}\b)(?=.*\d)(?=.*[A-Za-z])[A-Za-z0-9_-]{16,}\b"""
+        """\b(?=[A-Za-z0-9_-]{16,}\b)(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{16,}\b"""
     )
     private val longHexRegex = Regex(
         """\b[0-9a-fA-F]{24,}\b"""

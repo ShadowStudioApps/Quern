@@ -43,9 +43,7 @@ import okhttp3.Request
 class PluginStreamRunner(
     private val context: Context?,
     private val pluginDao: PluginDao?,
-    private val runtimeFactory: () -> PluginJsRuntime = {
-        IsolatedQuickJsPluginRuntime(requireNotNull(context) { "Context required for default runtime" })
-    },
+    private val runtimeFactory: (() -> PluginJsRuntime)? = null,
     private val closeExecutor: (() -> Unit) -> Unit = { task ->
         sandboxCloseScope.launch { task() }
     }
@@ -185,7 +183,10 @@ class PluginStreamRunner(
     internal fun getOrCreateRuntime(expectedGeneration: Long): PluginJsRuntime? {
         return synchronized(runtimeLock) {
             if (runGeneration.get() != expectedGeneration) return null
-            runtime ?: runtimeFactory().also { runtime = it }
+            runtime ?: (runtimeFactory?.invoke() ?: IsolatedQuickJsPluginRuntime(
+                context = requireNotNull(context) { "Context required for default runtime" },
+                callFactory = publicScriptClient
+            )).also { runtime = it }
         }
     }
 

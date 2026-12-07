@@ -190,9 +190,25 @@ class QuernRepository(
         }
     }
 
-    private val progressMemoryCache = ConcurrentHashMap<String, WatchProgress>()
+    private val progressCacheLock = Any()
+    @Volatile
+    private var progressMemoryCache: Map<String, WatchProgress> = emptyMap()
     // Session detail cache (capped at 200) for fast A -> B -> BACK returns; never caches personal servers.
     private val detailMemoryCache = ConcurrentHashMap<String, MediaDetail>()
+
+    private fun putProgressCache(contentId: String, progress: WatchProgress) {
+        synchronized(progressCacheLock) {
+            progressMemoryCache = progressMemoryCache + (contentId to progress)
+        }
+    }
+
+    private fun removeProgressCache(contentId: String) {
+        synchronized(progressCacheLock) {
+            if (contentId in progressMemoryCache) {
+                progressMemoryCache = progressMemoryCache - contentId
+            }
+        }
+    }
 
     fun getCachedWatchProgress(contentId: String): WatchProgress? =
         progressMemoryCache[contentId]
@@ -200,7 +216,7 @@ class QuernRepository(
     @OptIn(ExperimentalCoroutinesApi::class)
     val watchedMovieIds: Flow<Set<String>> = profileId.flatMapLatest { pid ->
         historyDao.observeAllForProfile(pid).map { rows ->
-            progressMemoryCache.clear()
+            val nextCache = HashMap<String, WatchProgress>(rows.size)
             val watchedMovies = HashSet<String>()
             for (row in rows) {
                 val wp = WatchProgress(
@@ -216,10 +232,13 @@ class QuernRepository(
                     lastStreamUrl = row.lastStreamUrl,
                     updatedAt = row.updatedAt
                 )
-                progressMemoryCache[row.contentId] = wp
+                nextCache[row.contentId] = wp
                 if (wp.type == MediaType.MOVIE && WatchedPolicy.isRecordWatched(row.positionMs, row.durationMs)) {
                     watchedMovies.add(row.contentId)
                 }
+            }
+            synchronized(progressCacheLock) {
+                progressMemoryCache = nextCache
             }
             watchedMovies.toSet()
         }
@@ -334,7 +353,7 @@ class QuernRepository(
                 historyDao.upsert(entity)
             }
         }
-        progressMemoryCache[progress.contentId] = progress.copy(updatedAt = now)
+        putProgressCache(progress.contentId, progress.copy(updatedAt = now))
     }
 
     suspend fun markMovieWatched(item: MediaItem) {
@@ -365,15 +384,18 @@ class QuernRepository(
                         updatedAt = now
                     )
                 )
-                progressMemoryCache[cid] = WatchProgress(
-                    contentId = cid,
-                    title = item.title,
-                    type = MediaType.MOVIE,
-                    posterUrl = item.posterUrl,
-                    backdropUrl = item.backdropUrl,
-                    positionMs = duration,
-                    durationMs = duration,
-                    updatedAt = now
+                putProgressCache(
+                    cid,
+                    WatchProgress(
+                        contentId = cid,
+                        title = item.title,
+                        type = MediaType.MOVIE,
+                        posterUrl = item.posterUrl,
+                        backdropUrl = item.backdropUrl,
+                        positionMs = duration,
+                        durationMs = duration,
+                        updatedAt = now
+                    )
                 )
             }
         }
@@ -391,7 +413,7 @@ class QuernRepository(
             for (cid in ids) {
                 historyDao.delete(pid, cid)
                 tombstoneDao.upsert(TombstoneEntity(KIND_PROGRESS, pid, cid, now))
-                progressMemoryCache.remove(cid)
+                removeProgressCache(cid)
             }
         }
     }
@@ -422,17 +444,20 @@ class QuernRepository(
                         updatedAt = ts
                     )
                 )
-                progressMemoryCache[ep.id] = WatchProgress(
-                    contentId = ep.id,
-                    title = item.title,
-                    type = MediaType.SERIES,
-                    posterUrl = item.posterUrl,
-                    backdropUrl = item.backdropUrl,
-                    positionMs = duration,
-                    durationMs = duration,
-                    episodeId = ep.id,
-                    episodeLabel = label,
-                    updatedAt = ts
+                putProgressCache(
+                    ep.id,
+                    WatchProgress(
+                        contentId = ep.id,
+                        title = item.title,
+                        type = MediaType.SERIES,
+                        posterUrl = item.posterUrl,
+                        backdropUrl = item.backdropUrl,
+                        positionMs = duration,
+                        durationMs = duration,
+                        episodeId = ep.id,
+                        episodeLabel = label,
+                        updatedAt = ts
+                    )
                 )
             }
         }
@@ -446,7 +471,7 @@ class QuernRepository(
             for (ep in episodes) {
                 historyDao.delete(pid, ep.id)
                 tombstoneDao.upsert(TombstoneEntity(KIND_PROGRESS, pid, ep.id, now))
-                progressMemoryCache.remove(ep.id)
+                removeProgressCache(ep.id)
             }
         }
     }
@@ -484,11 +509,14 @@ class QuernRepository(
                     updatedAt = now
                 )
             )
-            progressMemoryCache[progress.contentId] = progress.copy(
-                positionMs = duration,
-                durationMs = duration,
-                episodeId = epId,
-                updatedAt = now
+            putProgressCache(
+                progress.contentId,
+                progress.copy(
+                    positionMs = duration,
+                    durationMs = duration,
+                    episodeId = epId,
+                    updatedAt = now
+                )
             )
         }
     }
@@ -512,7 +540,7 @@ class QuernRepository(
                 for (cid in ids) {
                     historyDao.delete(pid, cid)
                     tombstoneDao.upsert(TombstoneEntity(KIND_PROGRESS, pid, cid, now))
-                    progressMemoryCache.remove(cid)
+                    removeProgressCache(cid)
                 }
             }
             return
@@ -541,7 +569,7 @@ class QuernRepository(
             for (cid in idsToRemove) {
                 historyDao.delete(pid, cid)
                 tombstoneDao.upsert(TombstoneEntity(KIND_PROGRESS, pid, cid, now))
-                progressMemoryCache.remove(cid)
+                removeProgressCache(cid)
             }
         }
     }

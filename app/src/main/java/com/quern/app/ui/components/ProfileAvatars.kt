@@ -1057,7 +1057,7 @@ internal fun CustomHttpsImageUrlCard(
                                     if (event.type == KeyEventType.KeyDown) {
                                         editingInlineUrl = false
                                         inlineKeyboard?.hide()
-                                        inlineFieldRequester.requestFocus()
+                                        runCatching { inlineFieldRequester.requestFocus() }
                                     }
                                     true
                                 }
@@ -1164,7 +1164,7 @@ internal fun CustomHttpsImageUrlCard(
                             editingDialogUrl = false
                             keyboard?.hide()
                             if (isTvDevice) {
-                                dialogUrlRequester.requestFocus()
+                                runCatching { dialogUrlRequester.requestFocus() }
                             } else if (!focusManager.moveFocus(FocusDirection.Down)) {
                                 focusManager.moveFocus(FocusDirection.Next)
                             }
@@ -1191,7 +1191,7 @@ internal fun CustomHttpsImageUrlCard(
                                         if (event.type == KeyEventType.KeyDown) {
                                             editingDialogUrl = false
                                             keyboard?.hide()
-                                            dialogUrlRequester.requestFocus()
+                                            runCatching { dialogUrlRequester.requestFocus() }
                                         }
                                         true
                                     }

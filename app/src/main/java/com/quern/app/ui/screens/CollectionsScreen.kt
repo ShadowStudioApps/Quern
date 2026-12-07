@@ -5,9 +5,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
@@ -66,20 +71,22 @@ private fun <T> List<T>.move(from: Int, direction: Int): List<T> {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CollectionsEditor(ui: CollectionsUi, anchorFocus: FocusRequester? = null) {
-    var opened by remember { mutableStateOf<String?>(null) }
-    var editingName by remember { mutableStateOf(false) }
-    var newCollection by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
+    var opened by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingName by rememberSaveable { mutableStateOf(false) }
+    var newCollection by rememberSaveable { mutableStateOf(false) }
+    var name by rememberSaveable { mutableStateOf("") }
     var deleting by remember { mutableStateOf<(() -> Unit)?>(null) }
-    var editingFolder by remember { mutableStateOf(false) }
+    var editingFolder by rememberSaveable { mutableStateOf(false) }
     var folder by remember { mutableStateOf<CollectionFolder?>(null) }
-    var transfer by remember { mutableStateOf<Boolean?>(null) }
-    var code by remember { mutableStateOf("") }
+    var transfer by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var code by rememberSaveable { mutableStateOf("") }
     val palette = LocalQuernPalette.current
     val clipboard = LocalClipboardManager.current
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val isTv = LocalQuernLayout.current == QuernLayoutClass.TV
+    val isCompact = LocalQuernLayout.current == QuernLayoutClass.COMPACT
+    val navBarBottom = if (isCompact) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
     val newCollectionFocus = remember { FocusRequester() }
     val newFolderFocus = remember { FocusRequester() }
     val selected = ui.items.firstOrNull { it.id == opened }
@@ -114,7 +121,11 @@ internal fun CollectionsEditor(ui: CollectionsUi, anchorFocus: FocusRequester? =
         ui.edit { all -> all.map { if (it.id == id) change(it) else it } }
     }
 
-    LazyColumn(Modifier.padding(horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(
+        modifier = Modifier.padding(horizontal = 6.dp),
+        contentPadding = if (isCompact) PaddingValues(bottom = navBarBottom + 104.dp) else PaddingValues(0.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         if (selected == null) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -406,8 +417,12 @@ private fun CollectionFolderDialog(ui: CollectionsUi, folder: CollectionFolder?,
     }
     LaunchedEffect(pendingSave) {
         pendingSave?.let { draft ->
-            val artwork = draft.image ?: ui.firstPoster(draft)
-            onSave(draft.copy(image = artwork))
+            try {
+                val artwork = draft.image ?: runCatching { ui.firstPoster(draft) }.getOrNull()
+                onSave(draft.copy(image = artwork))
+            } finally {
+                pendingSave = null
+            }
         }
     }
 

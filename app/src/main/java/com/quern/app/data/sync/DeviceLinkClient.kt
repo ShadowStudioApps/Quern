@@ -5,6 +5,7 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -210,10 +211,10 @@ object DeviceLinkClient {
                 if (!resp.isSuccessful) return@use RelayPollResult.NetworkError
                 val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
                     ?: return@use RelayPollResult.NetworkError
-                when (obj["status"]?.jsonPrimitive?.contentOrNull) {
+                when ((obj["status"] as? JsonPrimitive)?.contentOrNull) {
                     "pending" -> RelayPollResult.Pending
                     "approved" -> {
-                        val env = obj["envelope"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        val env = (obj["envelope"] as? JsonPrimitive)?.contentOrNull.orEmpty()
                         if (env.isNotBlank()) {
                             Log.i(TAG, "consumed")
                             RelayPollResult.Approved(env)
@@ -405,14 +406,14 @@ object DeviceLinkClient {
             httpClient.newCall(req).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
                 val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
-                val active = resp.isSuccessful && obj?.get("active")?.jsonPrimitive?.booleanOrNull == true
+                val active = resp.isSuccessful && (obj?.get("active") as? JsonPrimitive)?.booleanOrNull == true
                 if (!active) {
                     return@use Result.failure(IllegalStateException("inactive"))
                 }
-                val pk = obj["pk"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                val sessionId = obj["s"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val pk = (obj["pk"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                val sessionId = (obj["s"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
                 val deviceName = DeviceLinkCrypto.normalizeDeviceName(
-                    obj["deviceName"]?.jsonPrimitive?.contentOrNull
+                    (obj["deviceName"] as? JsonPrimitive)?.contentOrNull
                 )
                 if (sessionId.length !in 16..64 ||
                     runCatching { DeviceLinkCrypto.decodePublicKey(pk) }.isFailure
@@ -498,12 +499,12 @@ object DeviceLinkClient {
                 httpClient.newCall(req).execute().use { resp ->
                     val text = resp.body?.string().orEmpty()
                     val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
-                    val errorCode = obj?.get("error")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val errorCode = (obj?.get("error") as? JsonPrimitive)?.contentOrNull.orEmpty()
                     when {
-                        resp.isSuccessful && obj?.get("ok")?.jsonPrimitive?.booleanOrNull == true -> {
+                        resp.isSuccessful && (obj?.get("ok") as? JsonPrimitive)?.booleanOrNull == true -> {
                             Log.i(TAG, "consumed")
                             DeviceLinkSubmitResult.Success(
-                                obj["email"]?.jsonPrimitive?.contentOrNull ?: bundle.email
+                                (obj["email"] as? JsonPrimitive)?.contentOrNull ?: bundle.email
                             )
                         }
                         errorCode == "expired" || resp.code == 410 -> DeviceLinkSubmitResult.Expired

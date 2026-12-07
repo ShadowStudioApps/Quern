@@ -1,5 +1,7 @@
 package com.quern.app.ui.screens
 
+import com.quern.app.ui.components.LocalQuernLayout
+import com.quern.app.ui.components.QuernLayoutClass
 import com.quern.app.ui.components.compactTouchTarget
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -13,10 +15,14 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -122,7 +128,7 @@ fun AddonsScreen(
 ) {
     val palette = LocalQuernPalette.current
     val isTvDevice = isTvHardware(LocalContext.current)
-    var manifestUrlInput by remember { mutableStateOf("") }
+    var manifestUrlInput by rememberSaveable { mutableStateOf("") }
     var isInstalling by remember { mutableStateOf(false) }
     var showQrDialog by remember { mutableStateOf(false) }
     val qrBtnFocus = remember { FocusRequester() }
@@ -261,10 +267,12 @@ fun AddonsScreen(
                 onRefreshAddons = onRefreshAddons
             )
 
+            val isCompact = LocalQuernLayout.current == QuernLayoutClass.COMPACT
+            val navBarBottom = if (isCompact) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(bottom = 112.dp),
+                contentPadding = PaddingValues(bottom = if (isCompact) navBarBottom + 112.dp else 112.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (isTvDevice && showPhoneCompanion) {
@@ -367,7 +375,7 @@ private fun AddonUrlInstallerCard(
     qrBtnFocusRequester: FocusRequester? = null
 ) {
     val palette = LocalQuernPalette.current
-    var showUrlDialog by remember { mutableStateOf(false) }
+    var showUrlDialog by rememberSaveable { mutableStateOf(false) }
     val urlBoxFocus = remember { FocusRequester() }
     val urlBtnFocus = remember { FocusRequester() }
     var lastUrlOpener by remember { mutableStateOf<FocusRequester?>(null) }
@@ -729,7 +737,10 @@ private fun InstalledAddonCard(
                         val visibleCount = homeCatalogs.count { c ->
                             c.visibilityKey(addon.manifest.id) !in hiddenCatalogKeys
                         }
-                        LumaBadgeChip("$visibleCount/${homeCatalogs.size} Catalogs", palette.focusRing)
+                        LumaBadgeChip(
+                            qString(R.string.addons_catalogs_count_badge, visibleCount, homeCatalogs.size),
+                            palette.focusRing
+                        )
                     }
                 }
 

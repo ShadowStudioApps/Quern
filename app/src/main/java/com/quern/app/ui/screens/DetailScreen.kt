@@ -40,8 +40,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
@@ -283,26 +285,26 @@ fun DetailScreen(
         formatRuntimeReadable(detail.runtime)
     }
 
-    // Lightweight open-to-content perf telemetry (zero per-frame work).
+    // Lightweight open-to-content perf telemetry (zero per-frame work, debug builds only).
     val perfLoggedFlags = remember(state.sessionId) { BooleanArray(5) }
-    if (!perfLoggedFlags[0] && state.openedAtMs > 0L) {
+    if (BuildConfig.DEBUG && !perfLoggedFlags[0] && state.openedAtMs > 0L) {
         perfLoggedFlags[0] = true
         Log.d("QuernDetailPerf", "firstComposition=${SystemClock.elapsedRealtime() - state.openedAtMs}ms id=${item.id}")
     }
     LaunchedEffect(state.sessionId, state.isLoading) {
-        if (!state.isLoading && !perfLoggedFlags[2] && state.openedAtMs > 0L) {
+        if (BuildConfig.DEBUG && !state.isLoading && !perfLoggedFlags[2] && state.openedAtMs > 0L) {
             perfLoggedFlags[2] = true
             Log.d("QuernDetailPerf", "metaLoaded=${SystemClock.elapsedRealtime() - state.openedAtMs}ms id=${item.id}")
         }
     }
     LaunchedEffect(state.sessionId, detail.cast.size) {
-        if (detail.cast.isNotEmpty() && !perfLoggedFlags[3] && state.openedAtMs > 0L) {
+        if (BuildConfig.DEBUG && detail.cast.isNotEmpty() && !perfLoggedFlags[3] && state.openedAtMs > 0L) {
             perfLoggedFlags[3] = true
             Log.d("QuernDetailPerf", "castVisible=${SystemClock.elapsedRealtime() - state.openedAtMs}ms n=${detail.cast.size} id=${item.id}")
         }
     }
     LaunchedEffect(state.sessionId, detail.episodes.size) {
-        if (detail.episodes.isNotEmpty() && !perfLoggedFlags[4] && state.openedAtMs > 0L) {
+        if (BuildConfig.DEBUG && detail.episodes.isNotEmpty() && !perfLoggedFlags[4] && state.openedAtMs > 0L) {
             perfLoggedFlags[4] = true
             Log.d(
                 "QuernDetailPerf",
@@ -329,7 +331,7 @@ fun DetailScreen(
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
                     onSuccess = {
-                        if (!perfLoggedFlags[1] && state.openedAtMs > 0L) {
+                        if (BuildConfig.DEBUG && !perfLoggedFlags[1] && state.openedAtMs > 0L) {
                             perfLoggedFlags[1] = true
                             Log.d("QuernDetailPerf", "backdropVisible=${SystemClock.elapsedRealtime() - state.openedAtMs}ms id=${item.id}")
                         }
@@ -356,6 +358,7 @@ fun DetailScreen(
 
                 LaunchedEffect(filteredStreams.isNotEmpty()) {
                     if (isTv) {
+                        withFrameNanos { }
                         if (filteredStreams.isNotEmpty()) {
                             runCatching { firstStreamFocus.requestFocus() }
                         } else {
@@ -441,9 +444,17 @@ fun DetailScreen(
                                     }
 
                                     state.selectedEpisode?.let { ep ->
+                                        val safeSelectedEpTitle = SpoilerShieldPolicy.safeEpisodeTitle(
+                                            hideSpoilers = hideEpisodeSpoilers,
+                                            episodeId = ep.id,
+                                            episodeNumber = ep.episodeNumber,
+                                            originalTitle = ep.title,
+                                            watchedEpisodeIds = watchedEpisodeIds,
+                                            isArabic = isRtl
+                                        )
                                         Spacer(Modifier.height(8.dp))
                                         Text(
-                                            text = "S${ep.seasonNumber} E${ep.episodeNumber} • ${ep.title}",
+                                            text = "S${ep.seasonNumber} E${ep.episodeNumber} • $safeSelectedEpTitle",
                                             color = palette.focusRing,
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold,
@@ -1039,8 +1050,15 @@ fun DetailScreen(
                                                 if (event.type == KeyEventType.KeyDown) {
                                                     detailFocusScope.launch {
                                                         if (detailsListState.layoutInfo.visibleItemsInfo.none { it.key == "cast_section" }) {
-                                                            // Cast follows the top bar, hero and episode section.
-                                                            detailsListState.scrollToItem(3)
+                                                            // Derive Cast's index from the ordered section keys before it.
+                                                            val orderedKeys = listOfNotNull(
+                                                                "top_bar",
+                                                                "hero_section",
+                                                                "previously_on_card".takeIf { previouslyOn != null },
+                                                                "episodes_section",
+                                                                "cast_section"
+                                                            )
+                                                            detailsListState.scrollToItem(orderedKeys.indexOf("cast_section"))
                                                         }
                                                         if (castListState.firstVisibleItemIndex != 0) {
                                                             castListState.scrollToItem(0)
@@ -1729,8 +1747,17 @@ fun DetailScreen(
 
                     episodeMenuTarget?.let { targetEp ->
                         val epWatched = targetEp.id in watchedEpisodeIds
+                        val safeDialogEpTitle = SpoilerShieldPolicy.safeEpisodeTitle(
+                            hideSpoilers = hideEpisodeSpoilers,
+                            episodeId = targetEp.id,
+                            episodeNumber = targetEp.episodeNumber,
+                            originalTitle = targetEp.title,
+                            watchedEpisodeIds = watchedEpisodeIds,
+                            isArabic = isRtl
+                        )
                         EpisodeActionDialog(
                             episode = targetEp,
+                            displayTitle = safeDialogEpTitle,
                             isWatched = epWatched,
                             onOpenSources = {
                                 episodeMenuTarget = null
@@ -1958,7 +1985,10 @@ private fun DetailMoreMenuDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 DetailMenuOptionRow(
                     icon = Icons.AutoMirrored.Filled.List,
                     label = qString(R.string.detail_all_sources),
@@ -2066,6 +2096,7 @@ private fun DetailMoreMenuDialog(
 @Composable
 private fun EpisodeActionDialog(
     episode: Episode,
+    displayTitle: String = episode.title,
     isWatched: Boolean,
     onOpenSources: () -> Unit,
     onToggleWatched: () -> Unit,
@@ -2082,7 +2113,7 @@ private fun EpisodeActionDialog(
         containerColor = palette.surfaceElevated,
         title = {
             Text(
-                text = "S${episode.seasonNumber}E${episode.episodeNumber} · ${episode.title}",
+                text = "S${episode.seasonNumber}E${episode.episodeNumber} · $displayTitle",
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
                 maxLines = 2,
@@ -2090,7 +2121,10 @@ private fun EpisodeActionDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 DetailMenuOptionRow(
                     icon = if (isWatched) Icons.Default.VisibilityOff else Icons.Default.CheckCircle,
                     label = qString(if (isWatched) R.string.detail_mark_unwatched else R.string.detail_mark_watched),

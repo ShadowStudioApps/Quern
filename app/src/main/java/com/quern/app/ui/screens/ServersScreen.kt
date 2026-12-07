@@ -5,18 +5,25 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -33,7 +40,9 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.MovieFilter
 import androidx.compose.material.icons.filled.Sync
+import com.quern.app.ui.components.LocalQuernLayout
 import com.quern.app.ui.components.QuernAlertDialog as AlertDialog
+import com.quern.app.ui.components.QuernLayoutClass
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -50,6 +59,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,7 +128,7 @@ fun ServersScreen(
     listState: LazyListState = rememberLazyListState()
 ) {
     var selectedSection by remember(initialSection) { mutableIntStateOf(initialSection) }
-    var showAddServerDialog by remember { mutableStateOf(false) }
+    var showAddServerDialog by rememberSaveable { mutableStateOf(false) }
     var dialogInitialServerType by remember { mutableStateOf(MediaServerType.JELLYFIN) }
     val providerRequesters = remember { MediaServerType.entries.associateWith { FocusRequester() } }
     DialogFocusReturnEffect(
@@ -131,6 +141,8 @@ fun ServersScreen(
     val syncCount = (if (tmdbConfig.isConfigured) 1 else 0) + (if (traktState.isAuthenticated) 1 else 0)
 
     val palette = LocalQuernPalette.current
+    val isCompact = LocalQuernLayout.current == QuernLayoutClass.COMPACT
+    val navBarBottom = if (isCompact) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
@@ -138,7 +150,7 @@ fun ServersScreen(
             start = if (isTv) 32.dp else 18.dp,
             end = if (isTv) 32.dp else 18.dp,
             top = 20.dp,
-            bottom = 112.dp
+            bottom = if (isCompact) navBarBottom + 112.dp else 112.dp
         ),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -216,6 +228,7 @@ fun ServersScreen(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .then(if (isCompact) Modifier.heightIn(min = 48.dp) else Modifier)
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(
                                     when {
@@ -930,10 +943,10 @@ private fun AddMediaServerDialog(
     onSave: (MediaServerConfig) -> Unit
 ) {
     var type by remember(initialType) { mutableStateOf(initialType) }
-    var name by remember { mutableStateOf("") }
-    var baseUrl by remember { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
+    var baseUrl by rememberSaveable { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
-    var username by remember { mutableStateOf("") }
+    var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -953,8 +966,14 @@ private fun AddMediaServerDialog(
         containerColor = LumaSurfaceElevated,
         title = { Text(qString(R.string.servers_add_dialog_title), color = Color.White, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     MediaServerType.entries.forEach { t ->
                         FilterChip(
                             selected = type == t,

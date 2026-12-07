@@ -5,8 +5,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import java.security.SecureRandom
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.PBEKeySpec
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * Salted PBKDF2-HMAC-SHA256 PIN hasher using only standard Android JCA APIs (zero extra dependencies).
@@ -64,12 +64,58 @@ object PinHasher {
     }
 
     private fun derive(chars: CharArray, salt: ByteArray, iterations: Int): ByteArray {
-        val spec = PBEKeySpec(chars, salt, iterations, KEY_BITS)
+        val passwordBytes = String(chars).toByteArray(Charsets.UTF_8)
         return try {
-            val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-            factory.generateSecret(spec).encoded
+            deriveKey(passwordBytes, salt, iterations, KEY_BYTES)
         } finally {
-            spec.clearPassword()
+            passwordBytes.fill(0)
+            chars.fill('\u0000')
         }
+    }
+
+    /**
+     * Pure-JCA PBKDF2-HMAC-SHA256 (RFC 2898 / RFC 8018) over `Mac("HmacSHA256")`.
+     * Works on Android API 24+ (unlike `SecretKeyFactory("PBKDF2WithHmacSHA256")` which requires API 26+)
+     * and produces byte-identical output to the JCA implementation.
+     */
+    internal fun deriveKey(
+        password: ByteArray,
+        salt: ByteArray,
+        iterations: Int,
+        keyBytes: Int = KEY_BYTES
+    ): ByteArray {
+        require(iterations > 0) { "iterations must be positive" }
+        require(keyBytes > 0) { "keyBytes must be positive" }
+        val mac = Mac.getInstance("HmacSHA256")
+        val keySpec = SecretKeySpec(if (password.isEmpty()) ByteArray(1) else password, "HmacSHA256")
+        if (password.isEmpty()) {
+            // HmacSHA256 with empty key is equivalent to a zero-padded key block; JCA SecretKeySpec rejects 0-length arrays.
+            mac.init(SecretKeySpec(ByteArray(64), "HmacSHA256"))
+        } else {
+            mac.init(keySpec)
+        }
+        val hashLen = 32
+        val blocks = (keyBytes + hashLen - 1) / hashLen
+        val out = ByteArray(blocks * hashLen)
+        val saltBlock = ByteArray(salt.size + 4)
+        System.arraycopy(salt, 0, saltBlock, 0, salt.size)
+
+        for (blockIndex in 1..blocks) {
+            saltBlock[salt.size] = (blockIndex ushr 24).toByte()
+            saltBlock[salt.size + 1] = (blockIndex ushr 16).toByte()
+            saltBlock[salt.size + 2] = (blockIndex ushr 8).toByte()
+            saltBlock[salt.size + 3] = blockIndex.toByte()
+
+            var u = mac.doFinal(saltBlock)
+            val blockOffset = (blockIndex - 1) * hashLen
+            System.arraycopy(u, 0, out, blockOffset, hashLen)
+            for (i in 1 until iterations) {
+                u = mac.doFinal(u)
+                for (j in 0 until hashLen) {
+                    out[blockOffset + j] = (out[blockOffset + j].toInt() xor u[j].toInt()).toByte()
+                }
+            }
+        }
+        return if (out.size == keyBytes) out else out.copyOf(keyBytes)
     }
 }

@@ -790,8 +790,7 @@ fun LumaHeroBanner(
             }
         }
     }
-    val isAr = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val viewDetailsLabel = if (isAr) "عرض التفاصيل" else "View Details"
+    val viewDetailsLabel = qString(R.string.hero_view_details)
     val heroTextShadow = remember {
         Shadow(color = Color.Black.copy(alpha = 0.68f), offset = Offset(0f, 1.5f), blurRadius = 5f)
     }
@@ -1301,6 +1300,7 @@ private fun GlassCategoryPill(
     onClick: () -> Unit
 ) {
     val palette = LocalQuernPalette.current
+    val isCompact = LocalQuernLayout.current == QuernLayoutClass.COMPACT
     var focused by remember { mutableStateOf(false) }
 
     val bg = when {
@@ -1319,19 +1319,27 @@ private fun GlassCategoryPill(
         shape = RoundedCornerShape(999.dp),
         border = if (focused) BorderStroke(2.dp, palette.focusRing) else null,
         modifier = modifier
+            .then(if (isCompact) Modifier.heightIn(min = 48.dp) else Modifier)
             .clip(RoundedCornerShape(999.dp))
             .tvClickable(
                 onFocusChangedState = { focused = it },
                 onClick = onClick
             )
     ) {
-        Text(
-            text = label,
-            color = textColor,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(
+                horizontal = if (isCompact) 14.dp else 9.dp,
+                vertical = if (isCompact) 10.dp else 3.dp
+            )
+        ) {
+            Text(
+                text = label,
+                color = textColor,
+                fontSize = if (isCompact) 11.5.sp else 9.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
     }
 }
 

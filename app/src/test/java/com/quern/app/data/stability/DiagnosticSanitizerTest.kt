@@ -187,9 +187,48 @@ class DiagnosticSanitizerTest {
         assertTrue(report.contains("App version: 1.11.0 (20)"))
         assertTrue(report.contains("Room schema version: v7"))
         assertTrue(report.contains("Playback failure rate: 25.0% (1/4)"))
+        assertTrue("Event names must stay readable", report.contains("HOME_FIRST_ROW"))
+        assertTrue("Event names must stay readable", report.contains("PLAYBACK_FIRST_FRAME"))
         assertFalse(report.contains(debridKey))
         assertFalse(report.contains(email))
         assertFalse(report.contains("private.example.org"))
         assertFalse(report.contains(ip))
+    }
+
+    @Test
+    fun preservesIdentifiersAndEventNamesWhileRedactingRealSecretsOnSameLine() {
+        val raw = listOf(
+            "- 2026-12-07T10:15:00Z PLAYBACK_FIRST_FRAME 890ms",
+            "- 2026-12-07T10:15:05Z PLAYBACK_FAILURE ERROR_CODE_IO_NETWORK_CONNECTION_FAILED (attempt 2)",
+            "IllegalStateException in MediaCodecVideoRenderer at line 42 for you@example.com",
+            "SOURCE_SWITCHED from https://addon.example.org/stream on 192.168.1.10 with token aBcDeFgHiJkLmNoP1234",
+            "api_key=my_real_secret_key_99 and RDKEY1234567890ABCDEF1234567890ABCDEF1234567890ABCD"
+        ).joinToString("\n")
+
+        val sanitized = DiagnosticSanitizer.sanitizeMultiline(raw)
+
+        // Short identifiers, event names, class names, and enum values stay readable
+        listOf(
+            "PLAYBACK_FIRST_FRAME",
+            "PLAYBACK_FAILURE",
+            "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED",
+            "IllegalStateException",
+            "MediaCodecVideoRenderer",
+            "SOURCE_SWITCHED"
+        ).forEach { id ->
+            assertTrue("Expected identifier to remain readable: $id\nOutput:\n$sanitized", sanitized.contains(id))
+        }
+
+        // Real secrets, URLs, IPs, and emails are still redacted
+        listOf(
+            "you@example.com",
+            "addon.example.org",
+            "192.168.1.10",
+            "aBcDeFgHiJkLmNoP1234",
+            "my_real_secret_key_99",
+            "RDKEY1234567890ABCDEF1234567890ABCDEF1234567890ABCD"
+        ).forEach { secret ->
+            assertFalse("Expected secret to be redacted: $secret\nOutput:\n$sanitized", sanitized.contains(secret))
+        }
     }
 }

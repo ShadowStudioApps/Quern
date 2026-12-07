@@ -108,6 +108,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberCoroutineScope
@@ -414,7 +415,7 @@ fun SettingsScreen(
 ) {
     val palette = LocalQuernPalette.current
 
-    var compactGroupOpen by remember { mutableStateOf(false) }
+    var compactGroupOpen by rememberSaveable { mutableStateOf(false) }
     var localSelectedGroup by remember { mutableStateOf(initialGroup) }
     var localActiveSubPage by remember { mutableStateOf(initialSubPage) }
     val selectedGroup = screenMemory?.settingsSelectedGroup ?: localSelectedGroup
@@ -601,7 +602,7 @@ fun SettingsScreen(
         entry(qString(R.string.home_hero_label), "hero spotlight بانر", SettingsGroup.LAYOUT, 1)
         entry(qString(R.string.home_poster_labels_label), "poster titles labels عناوين ملصقات", SettingsGroup.LAYOUT, 1)
         entry(qString(R.string.home_hide_unreleased_label), "hide unreleased إخفاء غير المعروض", SettingsGroup.LAYOUT, 1)
-        entry(qString(R.string.home_release_alerts_label), "released today notifications alerts إشعارات نزل اليوم تنبيهات", SettingsGroup.LAYOUT, 1)
+        if (!isTvDevice) entry(qString(R.string.home_release_alerts_label), "released today notifications alerts إشعارات نزل اليوم تنبيهات", SettingsGroup.LAYOUT, 1)
         entry(qString(R.string.settings_show_rating_badges), "ratings badges تقييم شارات", SettingsGroup.LAYOUT, 1)
         entry(qString(R.string.home_card_style_title), "poster card size shape corner radius بطاقات حجم شكل حواف", SettingsGroup.LAYOUT, 2)
         entry(qString(R.string.home_cw_title), "continue watching sort resume history متابعة المشاهدة", SettingsGroup.LAYOUT, 3)
@@ -725,6 +726,7 @@ fun SettingsScreen(
                                 sidebarAutoHide = if (showsSidebar) isTvDevice else current.sidebarAutoHide,
                                 showHeroBanner = d.showHeroBanner, showPosterLabels = d.showPosterLabels,
                                 showRatingBadges = d.showRatingBadges, hideUnreleasedContent = d.hideUnreleasedContent,
+                                hideEpisodeSpoilers = d.hideEpisodeSpoilers,
                                 showContinueWatching = d.showContinueWatching, continueWatchingSort = d.continueWatchingSort,
                                 continueWatchingAction = d.continueWatchingAction, cardSize = d.cardSize,
                                 cardShape = d.cardShape, cardCorner = d.cardCorner, uiModeOverride = d.uiModeOverride,
@@ -990,7 +992,32 @@ fun SettingsScreen(
         val towardGroups = if (towardContent == FocusDirection.Right) FocusDirection.Left else FocusDirection.Right
         val enterKey = if (towardContent == FocusDirection.Right) Key.DirectionRight else Key.DirectionLeft
         val entryFocus = remember(selectedGroup) { FocusRequester() }
+        val currentEntryFocus by rememberUpdatedState(entryFocus)
         val paneFocusManager = LocalFocusManager.current
+        val enterPaneSafely: (SettingsGroup) -> Unit = { grp ->
+            if (grp != selectedGroup) {
+                setSelectedGroup(grp)
+                setActiveSubPage(SettingsSubPage.NONE)
+                screenMemory?.settingsSubPageReturnTarget = null
+                screenMemory?.settingsRestoreFocusToContent = false
+            }
+            val immediateOk = if (grp == selectedGroup) {
+                runCatching { currentEntryFocus.requestFocus(); true }.getOrDefault(false)
+            } else false
+            if (!immediateOk && !paneFocused) {
+                focusScope.launch {
+                    screenMemory?.settingsListState(grp)?.scrollToItem(0)
+                    repeat(4) {
+                        withFrameNanos { }
+                        if (paneFocused) return@launch
+                        if (runCatching { currentEntryFocus.requestFocus(); true }.getOrDefault(false)) {
+                            return@launch
+                        }
+                    }
+                    if (!paneFocused) paneFocusManager.moveFocus(towardContent)
+                }
+            }
+        }
         val settingsWindowFocused = LocalWindowInfo.current.isWindowFocused
         LaunchedEffect(searchSelectionNonce, searchFocusPending, settingsWindowFocused, selectedGroup, activeSubPage) {
             val destination = searchDestination ?: return@LaunchedEffect
@@ -1091,6 +1118,12 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .padding(vertical = 2.dp)
                             .focusRequester(searchBtnFocus)
+                            .onPreviewKeyEvent { event ->
+                                if (event.key == enterKey && event.type == KeyEventType.KeyDown) {
+                                    enterPaneSafely(selectedGroup)
+                                    true
+                                } else false
+                            }
                             .clip(RoundedCornerShape(14.dp))
                             .frostedSheen(cornerRadius = 14.dp, intensity = 0.65f)
                             .tvClickable(
@@ -1138,15 +1171,7 @@ fun SettingsScreen(
                                 if (!direction && !confirm) return@onPreviewKeyEvent false
                                 val trigger = if (direction) KeyEventType.KeyDown else KeyEventType.KeyUp
                                 if (event.type == trigger) {
-                                    runCatching { entryFocus.requestFocus() }
-                                    if (!paneFocused) {
-                                        focusScope.launch {
-                                            screenMemory?.settingsListState(grp)?.scrollToItem(0)
-                                            withFrameNanos { }
-                                            runCatching { entryFocus.requestFocus() }
-                                            if (!paneFocused) paneFocusManager.moveFocus(towardContent)
-                                        }
-                                    }
+                                    enterPaneSafely(grp)
                                 }
                                 true
                             },
@@ -1224,9 +1249,10 @@ fun SettingsScreen(
                         fontWeight = FontWeight.Bold, color = LumaTextPrimary)
                     SelectablePillOption(qString(R.string.search_button), false, onClick = { searchAccepted = false; showSearchDialog = true })
                 }
+                val compactNavBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 LazyColumn(
                     state = screenMemory?.settingsRailListState ?: rememberLazyListState(),
-                    contentPadding = PaddingValues(top = 12.dp, bottom = 108.dp),
+                    contentPadding = PaddingValues(top = 12.dp, bottom = compactNavBarBottom + 108.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(SettingsGroup.entries, key = { it.name }) { group ->
@@ -1329,6 +1355,7 @@ private fun SettingsSectionHeaderBar(
         }
 
         if (isModified && onResetSection != null) {
+            val isCompactReset = LocalQuernLayout.current == QuernLayoutClass.COMPACT
             Surface(
                 color = if (resetFocused) palette.accent else palette.surfaceElevated,
                 shape = RoundedCornerShape(999.dp),
@@ -1338,6 +1365,7 @@ private fun SettingsSectionHeaderBar(
                 ),
                 modifier = Modifier
                     .focusRequester(resetBtnFocus)
+                    .then(if (isCompactReset) Modifier.heightIn(min = 48.dp) else Modifier)
                     .clip(RoundedCornerShape(999.dp))
                     .tvClickable(
                         onFocusChangedState = { resetFocused = it },
@@ -1439,11 +1467,13 @@ private fun AppearanceSectionPane(
     val isAr = settings.effectiveLanguage == AppLanguage.ARABIC
     val appearance = group == SettingsGroup.APPEARANCE
     val showsSidebar = LocalQuernLayout.current != QuernLayoutClass.COMPACT
+    val isCompact = LocalQuernLayout.current == QuernLayoutClass.COMPACT
+    val navBarBottom = if (isCompact) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
 
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 96.dp),
+        contentPadding = PaddingValues(bottom = if (isCompact) navBarBottom + 104.dp else 96.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         rememberedSettingsItem(screenMemory, group, "header", 0) {
@@ -1793,7 +1823,7 @@ private fun AppearanceSectionPane(
                             }
                             if (settings.showPosterLabels) {
                                 Spacer(Modifier.height(4.dp))
-                                Text("Sample Title", color = LumaTextPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                Text(qString(R.string.settings_poster_sample_title), color = LumaTextPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                                 Text("2026", color = LumaTextSecondary, fontSize = 8.5.sp)
                             }
                         }
@@ -2004,12 +2034,13 @@ private fun PlaybackSectionPane(
     val installedExternalPlayers = remember(context) { ExternalPlayerHelper.detectInstalledPlayers(context) }
     val supportsVolumeBoost = remember { ExternalPlayerHelper.isVolumeBoostSupported() }
     val speedOptions = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
-
+    val isCompact = LocalQuernLayout.current == QuernLayoutClass.COMPACT
+    val navBarBottom = if (isCompact) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
 
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 96.dp),
+        contentPadding = PaddingValues(bottom = if (isCompact) navBarBottom + 104.dp else 96.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         rememberedSettingsItem(screenMemory, SettingsGroup.PLAYBACK, "header", 0) {
@@ -2464,11 +2495,13 @@ private fun SystemSectionPane(
 
     val lowEndLabel = qString(R.string.preset_low_end)
     val lowEndAppliedToast = qString(R.string.preset_applied, lowEndLabel)
+    val isCompact = LocalQuernLayout.current == QuernLayoutClass.COMPACT
+    val navBarBottom = if (isCompact) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
 
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 96.dp),
+        contentPadding = PaddingValues(bottom = if (isCompact) navBarBottom + 104.dp else 96.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         rememberedSettingsItem(screenMemory, group, "header", 0) {
@@ -2510,7 +2543,7 @@ private fun SystemSectionPane(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Client-only Native Android & Android TV Media Player",
+                                text = qString(R.string.settings_about_tagline),
                                 color = LumaTextSecondary,
                                 fontSize = 11.5.sp
                             )
@@ -3325,7 +3358,7 @@ private fun SettingsGlobalSearchDialog(
                                         Modifier.focusRequester(firstResultFocus)
                                             .onPreviewKeyEvent { event ->
                                                 if (event.key != Key.DirectionUp) return@onPreviewKeyEvent false
-                                                if (event.type == KeyEventType.KeyDown) fieldFocus.requestFocus()
+                                                if (event.type == KeyEventType.KeyDown) runCatching { fieldFocus.requestFocus() }
                                                 true
                                             }
                                     } else Modifier)
@@ -3540,10 +3573,12 @@ private fun SettingsSubPageContent(
         else -> qString(R.string.settings_title)
     }
 
+    val isCompact = LocalQuernLayout.current == QuernLayoutClass.COMPACT
+    val navBarBottom = if (isCompact) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 110.dp),
+        contentPadding = PaddingValues(bottom = if (isCompact) navBarBottom + 110.dp else 110.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         if (!embedded) {
@@ -4634,7 +4669,7 @@ private fun ProfilesManagerSection(
 
             if (pinMigrationState == PinMigrationState.MIGRATING) {
                 Text(
-                    text = if (isAr) "جارٍ تأمين رموز PIN للملفات…" else "Securing profile PINs…",
+                    text = qString(R.string.profiles_pin_migrating),
                     color = palette.focusRing,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -4642,8 +4677,7 @@ private fun ProfilesManagerSection(
                 )
             } else if (pinMigrationState == PinMigrationState.FAILED) {
                 Text(
-                    text = if (isAr) "تعذر ترقية رمز PIN قديم. اختر الملف لإعادة المحاولة أو إعادة تعيين الرمز."
-                    else "A legacy profile PIN could not be upgraded. Select the profile to retry or reset its PIN.",
+                    text = qString(R.string.profiles_pin_migration_failed),
                     color = LumaRed,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -5533,7 +5567,7 @@ internal fun CreateProfileDialog(
                                 editingName = false
                                 keyboard?.hide()
                             }
-                            firstColorRequester.requestFocus()
+                            runCatching { firstColorRequester.requestFocus() }
                         }
                     ),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -5567,14 +5601,14 @@ internal fun CreateProfileDialog(
                                     if (event.type == KeyEventType.KeyDown) {
                                         editingName = false
                                         keyboard?.hide()
-                                        nameFieldRequester.requestFocus()
+                                        runCatching { nameFieldRequester.requestFocus() }
                                     }
                                     true
                                 }
                                 event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown -> {
                                     editingName = false
                                     keyboard?.hide()
-                                    firstColorRequester.requestFocus()
+                                    runCatching { firstColorRequester.requestFocus() }
                                     true
                                 }
                                 else -> false
@@ -5681,10 +5715,10 @@ internal fun CreateProfileDialog(
                             if (isTvDevice) {
                                 editingPin = false
                                 keyboard?.hide()
-                                pinFieldRequester.requestFocus()
+                                runCatching { pinFieldRequester.requestFocus() }
                             } else {
                                 keyboard?.hide()
-                                createButtonRequester.requestFocus()
+                                runCatching { createButtonRequester.requestFocus() }
                             }
                         }
                     ),
@@ -5718,14 +5752,14 @@ internal fun CreateProfileDialog(
                                     if (event.type == KeyEventType.KeyDown) {
                                         editingPin = false
                                         keyboard?.hide()
-                                        pinFieldRequester.requestFocus()
+                                        runCatching { pinFieldRequester.requestFocus() }
                                     }
                                     true
                                 }
                                 event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown -> {
                                     editingPin = false
                                     keyboard?.hide()
-                                    createButtonRequester.requestFocus()
+                                    runCatching { createButtonRequester.requestFocus() }
                                     true
                                 }
                                 event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp -> {
@@ -5935,7 +5969,10 @@ internal fun PinKeypadDialog(
                                             color = if (focused) palette.focusRing else palette.border
                                         ),
                                         modifier = Modifier
-                                            .size(width = 68.dp, height = 46.dp)
+                                            .size(
+                                                width = 68.dp,
+                                                height = if (LocalQuernLayout.current == QuernLayoutClass.COMPACT) 48.dp else 46.dp
+                                            )
                                             .clip(RoundedCornerShape(12.dp))
                                             .tvClickable(
                                                 onFocusChangedState = { focused = it },

@@ -500,7 +500,7 @@ class QuernViewModel(
     val deviceLinkUrl: String
         get() = companionServer.getDeviceLinkUrl()
 
-    private var companionHolders = 0
+    @Volatile private var companionHolders = 0
 
     private var companionStopJob: Job? = null
 
@@ -772,6 +772,9 @@ class QuernViewModel(
     private var resumeMetaJob: Job? = null
     private var playStreamJob: Job? = null
     private var playNextJob: Job? = null
+    private var closePlayerRefreshJob: Job? = null
+    private var cloudLibraryJob: Job? = null
+    private var webDavBrowseJob: Job? = null
 
     private var lastScrobbleContentId: String? = null
     private var lastScrobbleAction: String? = null
@@ -1148,9 +1151,10 @@ class QuernViewModel(
     fun refreshHome() {
         homeJob?.cancel()
         homeJob = viewModelScope.launch {
+            val myJob = coroutineContext[Job]
             if (syncEngine.hasPendingAccountReset() && !syncEngine.finishPendingAccountReset()) {
                 _homeRows.value = emptyList()
-                _isLoadingHome.value = false
+                if (homeJob === myJob) _isLoadingHome.value = false
                 return@launch
             }
             _isLoadingHome.value = true
@@ -1200,7 +1204,9 @@ class QuernViewModel(
                     _homeRows.value = emptyList()
                 }
             } finally {
-                _isLoadingHome.value = false
+                if (homeJob === myJob) {
+                    _isLoadingHome.value = false
+                }
             }
         }
     }
@@ -1287,7 +1293,7 @@ class QuernViewModel(
                 )
             if (canPreloadMovieStreams) {
                 streamsJob = viewModelScope.launch {
-                    fetchStreamsForCurrentDetail(MediaDetail(item), null)
+                    fetchStreamsForCurrentDetail(sessionId, MediaDetail(item), null)
                 }
             }
 
@@ -1409,7 +1415,7 @@ class QuernViewModel(
                             subtitles = if (selectedEpisode != null) emptyList() else currentSubs
                         )
                         streamsJob = viewModelScope.launch {
-                            fetchStreamsForCurrentDetail(detail, selectedEpisode)
+                            fetchStreamsForCurrentDetail(sessionId, detail, selectedEpisode)
                         }
                     }
                 } else {
@@ -1444,6 +1450,7 @@ class QuernViewModel(
     fun selectSeason(season: Int) {
         val current = _detailState.value
         val detail = current.detail ?: return
+        val sessionId = current.sessionId
         val ep = detail.episodesForSeason(season).firstOrNull()
         streamsJob?.cancel()
         pluginStreamsJob?.cancel()
@@ -1451,7 +1458,10 @@ class QuernViewModel(
         bestSourceJob?.cancel()
         streamsJob = viewModelScope.launch {
             val saved = ep?.let { runSuspendCatching { repository.getSavedWatchProgress(it.id) }.getOrNull() }
-            _detailState.value = current.copy(
+            val latest = _detailState.value
+            if (!DetailSessionGuard.isSessionCurrent(latest.sessionId, sessionId)) return@launch
+            val latestDetail = latest.detail ?: detail
+            _detailState.value = latest.copy(
                 selectedSeason = season,
                 selectedEpisode = ep,
                 isLoadingStreams = true,
@@ -1460,20 +1470,24 @@ class QuernViewModel(
                 savedPositionMs = saved?.positionMs ?: 0L,
                 savedDurationMs = saved?.durationMs ?: 0L
             )
-            fetchStreamsForCurrentDetail(detail, ep)
+            fetchStreamsForCurrentDetail(sessionId, latestDetail, ep)
         }
     }
 
     fun selectEpisode(episode: Episode) {
         val current = _detailState.value
         val detail = current.detail ?: return
+        val sessionId = current.sessionId
         streamsJob?.cancel()
         pluginStreamsJob?.cancel()
         pluginStreamsJob = null
         bestSourceJob?.cancel()
         streamsJob = viewModelScope.launch {
             val saved = runSuspendCatching { repository.getSavedWatchProgress(episode.id) }.getOrNull()
-            _detailState.value = current.copy(
+            val latest = _detailState.value
+            if (!DetailSessionGuard.isSessionCurrent(latest.sessionId, sessionId)) return@launch
+            val latestDetail = latest.detail ?: detail
+            _detailState.value = latest.copy(
                 selectedSeason = episode.seasonNumber,
                 selectedEpisode = episode,
                 isLoadingStreams = true,
@@ -1482,7 +1496,7 @@ class QuernViewModel(
                 savedPositionMs = saved?.positionMs ?: 0L,
                 savedDurationMs = saved?.durationMs ?: 0L
             )
-            fetchStreamsForCurrentDetail(detail, episode)
+            fetchStreamsForCurrentDetail(sessionId, latestDetail, episode)
         }
     }
 
@@ -1494,16 +1508,20 @@ class QuernViewModel(
         }
     }
 
-    private suspend fun fetchStreamsForCurrentDetail(detail: MediaDetail, episode: Episode?) {
+    private suspend fun fetchStreamsForCurrentDetail(sessionId: Long, detail: MediaDetail, episode: Episode?) {
         pluginStreamsJob?.cancel()
         pluginStreamsJob = null
 
         val mergeMutex = Mutex()
+        val publishMutex = Mutex()
+        val publishSeq = java.util.concurrent.atomic.AtomicLong(0L)
+        var lastAppliedSeq = 0L
         var baseStreams: List<StreamSource> = emptyList()
         var pluginStreams: List<StreamSource> = emptyList()
         var baseSubs: List<SubtitleTrack> = emptyList()
 
         suspend fun publishMerged() {
+            val seq = publishSeq.incrementAndGet()
             val combined = mergeMutex.withLock { baseStreams + pluginStreams }
             val deviceFilter = currentDeviceSourceFilter()
             val prefService = preferredConnectedDebridOrigin()
@@ -1535,14 +1553,24 @@ class QuernViewModel(
             }
             val embeddedSubs = ordered.flatMap { it.subtitles }
             val allSubs = mergeMutex.withLock { (baseSubs + embeddedSubs).distinctBy { it.url } }
-            _detailState.value = _detailState.value.copy(
-                streams = ordered,
-                subtitles = allSubs,
-                bestSourceId = topRecommended?.id,
-                bestSourceReason = topReason,
-                deviceSourceFilter = deviceFilter,
-                statusMessage = if (ordered.isNotEmpty()) null else _detailState.value.statusMessage
-            )
+            publishMutex.withLock {
+                val cur = _detailState.value
+                if (!DetailSessionGuard.isEpisodeTargetCurrent(cur.sessionId, sessionId, cur.selectedEpisode?.id, episode?.id)) {
+                    return@withLock
+                }
+                if (!DetailSessionGuard.shouldApplyPublishSequence(seq, lastAppliedSeq)) {
+                    return@withLock
+                }
+                lastAppliedSeq = seq
+                _detailState.value = cur.copy(
+                    streams = ordered,
+                    subtitles = allSubs,
+                    bestSourceId = topRecommended?.id,
+                    bestSourceReason = topReason,
+                    deviceSourceFilter = deviceFilter,
+                    statusMessage = if (ordered.isNotEmpty()) null else cur.statusMessage
+                )
+            }
         }
 
         // Launch plugins on their own independent Job so Play/Resume and addon isLoadingStreams
@@ -1586,11 +1614,15 @@ class QuernViewModel(
             }
         }
 
-        val finalStreams = _detailState.value.streams
-        _detailState.value = _detailState.value.copy(
+        val cur = _detailState.value
+        if (!DetailSessionGuard.isEpisodeTargetCurrent(cur.sessionId, sessionId, cur.selectedEpisode?.id, episode?.id)) {
+            return
+        }
+        val finalStreams = cur.streams
+        _detailState.value = cur.copy(
             isLoadingStreams = false,
             statusMessage = if (finalStreams.isEmpty()) {
-                "No streams found yet. Add a stream Addon or link TorBox/Server in Settings → Services."
+                localizedMessage(R.string.detail_no_streams_hint)
             } else {
                 null
             }
@@ -1831,10 +1863,12 @@ class QuernViewModel(
             } catch (_: Exception) {
                 onNoPlayableSource()
             } finally {
-                _detailState.value = _detailState.value.copy(
-                    isFindingBestSource = false,
-                    resolvingStreamId = null
-                )
+                if (bestSourceJob === coroutineContext[Job]) {
+                    _detailState.value = _detailState.value.copy(
+                        isFindingBestSource = false,
+                        resolvingStreamId = null
+                    )
+                }
             }
         }
     }
@@ -2139,13 +2173,20 @@ class QuernViewModel(
         lastScrobbleAction = null
         _activePlayback.value = null
         // Immediately refresh Resume button state on the Detail screen underneath
-        val detail = _detailState.value.detail
-        val targetId = _detailState.value.selectedEpisode?.id ?: detail?.item?.id ?: finishedContentId
+        val snapshot = _detailState.value
+        val detail = snapshot.detail
+        val expectedSessionId = snapshot.sessionId
+        val expectedEpisodeId = snapshot.selectedEpisode?.id
+        val targetId = expectedEpisodeId ?: detail?.item?.id ?: finishedContentId
+        closePlayerRefreshJob?.cancel()
         if (targetId != null) {
-            viewModelScope.launch {
+            closePlayerRefreshJob = viewModelScope.launch {
                 val saved = runSuspendCatching { repository.getSavedWatchProgress(targetId) }.getOrNull()
-                if (saved != null) {
-                    _detailState.value = _detailState.value.copy(
+                val cur = _detailState.value
+                if (saved != null &&
+                    DetailSessionGuard.isEpisodeTargetCurrent(cur.sessionId, expectedSessionId, cur.selectedEpisode?.id, expectedEpisodeId)
+                ) {
+                    _detailState.value = cur.copy(
                         savedPositionMs = saved.positionMs,
                         savedDurationMs = saved.durationMs
                     )
@@ -2389,14 +2430,20 @@ class QuernViewModel(
                     watchedEpisodeIds = updatedWatched,
                     afterEpisode = targets.lastOrNull()
                 )
-                if (nextEp != null && nextEp.id != _detailState.value.selectedEpisode?.id) {
-                    selectEpisode(nextEp)
-                } else {
-                    _detailState.value = _detailState.value.copy(savedPositionMs = 0L, savedDurationMs = 0L)
+                val cur = _detailState.value
+                if (DetailSessionGuard.isDetailItemCurrent(cur.detail?.item?.id, detail.item.id)) {
+                    if (nextEp != null && nextEp.id != cur.selectedEpisode?.id) {
+                        selectEpisode(nextEp)
+                    } else {
+                        _detailState.value = cur.copy(savedPositionMs = 0L, savedDurationMs = 0L)
+                    }
                 }
             } else {
                 repository.markEpisodesUnwatched(seasonEpisodes)
-                _detailState.value = _detailState.value.copy(savedPositionMs = 0L, savedDurationMs = 0L)
+                val cur = _detailState.value
+                if (DetailSessionGuard.isDetailItemCurrent(cur.detail?.item?.id, detail.item.id)) {
+                    _detailState.value = cur.copy(savedPositionMs = 0L, savedDurationMs = 0L)
+                }
             }
         }
     }
@@ -2409,10 +2456,16 @@ class QuernViewModel(
                 val today = WatchedPolicy.todayIso()
                 val targets = WatchedPolicy.releasedEpisodes(allEpisodes, today).ifEmpty { allEpisodes }
                 repository.markEpisodesWatched(detail.item, targets)
-                _detailState.value = _detailState.value.copy(savedPositionMs = 0L, savedDurationMs = 0L)
+                val cur = _detailState.value
+                if (DetailSessionGuard.isDetailItemCurrent(cur.detail?.item?.id, detail.item.id)) {
+                    _detailState.value = cur.copy(savedPositionMs = 0L, savedDurationMs = 0L)
+                }
             } else {
                 repository.markEpisodesUnwatched(allEpisodes)
-                _detailState.value = _detailState.value.copy(savedPositionMs = 0L, savedDurationMs = 0L)
+                val cur = _detailState.value
+                if (DetailSessionGuard.isDetailItemCurrent(cur.detail?.item?.id, detail.item.id)) {
+                    _detailState.value = cur.copy(savedPositionMs = 0L, savedDurationMs = 0L)
+                }
             }
         }
     }
@@ -2579,9 +2632,10 @@ class QuernViewModel(
         viewModelScope.launch {
             val status = repository.debridManager.saveAndValidate(type, apiKey)
             _toastMessage.value = if (status.isConnected) {
-                "${type.displayName} connected (${status.username ?: status.plan ?: "Active"})"
+                val label = status.username ?: status.plan ?: localizedMessage(R.string.toast_debrid_active_fallback)
+                localizedMessage(R.string.toast_debrid_connected, type.displayName, label)
             } else if (apiKey.isBlank()) {
-                "${type.displayName} disconnected"
+                localizedMessage(R.string.toast_debrid_disconnected, type.displayName)
             } else {
                 status.error ?: "Invalid ${type.displayName} API key"
             }
@@ -2589,10 +2643,15 @@ class QuernViewModel(
     }
 
     fun refreshCloudLibrary() {
-        viewModelScope.launch {
+        cloudLibraryJob?.cancel()
+        cloudLibraryJob = viewModelScope.launch {
+            val myJob = coroutineContext[Job]
             _isLoadingCloud.value = true
-            _cloudItems.value = runSuspendCatching { repository.debridManager.getAllCloudItems() }.getOrDefault(emptyList())
-            _isLoadingCloud.value = false
+            try {
+                _cloudItems.value = runSuspendCatching { repository.debridManager.getAllCloudItems() }.getOrDefault(emptyList())
+            } finally {
+                if (cloudLibraryJob === myJob) _isLoadingCloud.value = false
+            }
         }
     }
 
@@ -2618,7 +2677,8 @@ class QuernViewModel(
     }
 
     fun browseWebDav(serverId: String, pathUrl: String? = null) {
-        viewModelScope.launch {
+        webDavBrowseJob?.cancel()
+        webDavBrowseJob = viewModelScope.launch {
             _webDavEntries.value = runSuspendCatching {
                 repository.serverManager.browseWebDav(serverId, pathUrl)
             }.getOrDefault(emptyList())
@@ -2670,7 +2730,8 @@ class QuernViewModel(
             res.onSuccess { state ->
                 _traktState.value = state
                 _traktDeviceCode.value = null
-                _toastMessage.value = "Trakt connected as ${state.username ?: "User"}"
+                val userLabel = state.username ?: localizedMessage(R.string.toast_trakt_user_fallback)
+                _toastMessage.value = localizedMessage(R.string.toast_trakt_connected, userLabel)
             }.onFailure {
                 _toastMessage.value = it.message ?: localizedMessage(R.string.toast_activation_pending)
             }

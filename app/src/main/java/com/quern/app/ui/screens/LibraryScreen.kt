@@ -124,14 +124,25 @@ fun LibraryScreen(
     val restoreRequester = remember { FocusRequester() }
     val pendingRestore = screenMemory?.libraryPendingRestore
     val restoreNonce = screenMemory?.libraryRestoreNonce ?: 0
+    val connectedDebrid = remember(debridStatuses) {
+        debridStatuses.values.filter { it.isConnected }
+    }
+    val (queuedItems, readyItems) = remember(cloudItems) {
+        DebridStatusHelper.partitionCloudItems(cloudItems)
+    }
     val resolvedFavRestoreIdx = if (pendingRestore?.first == 0 && favorites.isNotEmpty()) {
         val exact = favorites.indexOfFirst { "${it.origin}_${it.type}_${it.id}" == pendingRestore.second.itemKey }
         if (exact >= 0) exact else pendingRestore.second.itemIndex.coerceIn(0, favorites.lastIndex)
     } else -1
-    val resolvedCloudRestoreIdx = if (pendingRestore?.first == 1 && cloudItems.isNotEmpty()) {
-        val exact = cloudItems.indexOfFirst { "${it.service}_${it.id}" == pendingRestore.second.itemKey }
-        if (exact >= 0) exact else pendingRestore.second.itemIndex.coerceIn(0, cloudItems.lastIndex)
-    } else -1
+    val resolvedCloudRestoreTarget = if (pendingRestore?.first == 1) {
+        resolveDebridCloudRestoreTarget(
+            queuedItems = queuedItems,
+            readyItems = readyItems,
+            hasSubscriptionStrip = connectedDebrid.isNotEmpty(),
+            itemKey = pendingRestore.second.itemKey,
+            fallbackIndex = pendingRestore.second.itemIndex
+        )
+    } else null
     val resolvedWebDavRestoreIdx = if (pendingRestore?.first == 2 && webDavEntries.isNotEmpty()) {
         val exact = webDavEntries.indexOfFirst { it.fullUrl == pendingRestore.second.itemKey }
         if (exact >= 0) exact else pendingRestore.second.itemIndex.coerceIn(0, webDavEntries.lastIndex)
@@ -157,7 +168,7 @@ fun LibraryScreen(
         withFrameNanos { }
         val targetIdx = when (pending.first) {
             0 -> resolvedFavRestoreIdx
-            1 -> resolvedCloudRestoreIdx
+            1 -> resolvedCloudRestoreTarget?.lazyColumnIndex ?: -1
             2 -> resolvedWebDavRestoreIdx
             else -> -1
         }
@@ -317,12 +328,6 @@ fun LibraryScreen(
             }
 
             1 -> {
-                val connectedDebrid = remember(debridStatuses) {
-                    debridStatuses.values.filter { it.isConnected }
-                }
-                val (queuedItems, readyItems) = remember(cloudItems) {
-                    DebridStatusHelper.partitionCloudItems(cloudItems)
-                }
                 if (isLoadingCloud) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = palette.focusRing)
@@ -400,6 +405,15 @@ fun LibraryScreen(
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .then(
+                                            if (resolvedCloudRestoreTarget?.section == DebridCloudSection.QUEUED &&
+                                                index == resolvedCloudRestoreTarget.indexInSection
+                                            ) {
+                                                Modifier.focusRequester(restoreRequester)
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
                                         .clip(RoundedCornerShape(14.dp))
                                         .tvClickable(
                                             onFocusChangedState = { focused = it },
@@ -463,7 +477,15 @@ fun LibraryScreen(
                                     border = BorderStroke(if (focused) 2.5.dp else 1.dp, if (focused) palette.focusRing else palette.border),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .then(if (index == resolvedCloudRestoreIdx) Modifier.focusRequester(restoreRequester) else Modifier)
+                                        .then(
+                                            if (resolvedCloudRestoreTarget?.section == DebridCloudSection.READY &&
+                                                index == resolvedCloudRestoreTarget.indexInSection
+                                            ) {
+                                                Modifier.focusRequester(restoreRequester)
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
                                         .clip(RoundedCornerShape(14.dp))
                                         .tvClickable(
                                             onFocusChangedState = { focused = it },
@@ -593,5 +615,59 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+}
+
+internal enum class DebridCloudSection { QUEUED, READY }
+
+internal data class DebridCloudRestoreTarget(
+    val section: DebridCloudSection,
+    val indexInSection: Int,
+    val lazyColumnIndex: Int
+)
+
+internal fun resolveDebridCloudRestoreTarget(
+    queuedItems: List<DebridCloudItem>,
+    readyItems: List<DebridCloudItem>,
+    hasSubscriptionStrip: Boolean,
+    itemKey: String,
+    fallbackIndex: Int
+): DebridCloudRestoreTarget? {
+    if (queuedItems.isEmpty() && readyItems.isEmpty()) return null
+    val stripOffset = if (hasSubscriptionStrip) 1 else 0
+    val queuedBaseIndex = stripOffset + if (queuedItems.isNotEmpty()) 1 else 0
+    val readyBaseIndex = stripOffset +
+        if (queuedItems.isNotEmpty()) 1 + queuedItems.size + 1 else 0
+
+    val exactReady = readyItems.indexOfFirst { "${it.service}_${it.id}" == itemKey }
+    if (exactReady >= 0) {
+        return DebridCloudRestoreTarget(
+            section = DebridCloudSection.READY,
+            indexInSection = exactReady,
+            lazyColumnIndex = readyBaseIndex + exactReady
+        )
+    }
+    val exactQueued = queuedItems.indexOfFirst { "${it.service}_${it.id}" == itemKey }
+    if (exactQueued >= 0) {
+        return DebridCloudRestoreTarget(
+            section = DebridCloudSection.QUEUED,
+            indexInSection = exactQueued,
+            lazyColumnIndex = queuedBaseIndex + exactQueued
+        )
+    }
+    return if (readyItems.isNotEmpty()) {
+        val idx = fallbackIndex.coerceIn(0, readyItems.lastIndex)
+        DebridCloudRestoreTarget(
+            section = DebridCloudSection.READY,
+            indexInSection = idx,
+            lazyColumnIndex = readyBaseIndex + idx
+        )
+    } else {
+        val idx = fallbackIndex.coerceIn(0, queuedItems.lastIndex)
+        DebridCloudRestoreTarget(
+            section = DebridCloudSection.QUEUED,
+            indexInSection = idx,
+            lazyColumnIndex = queuedBaseIndex + idx
+        )
     }
 }

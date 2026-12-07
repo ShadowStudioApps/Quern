@@ -410,11 +410,9 @@ class TvWebCompanionServer(
     /** Immediately stops polling, closes the device-linking endpoint, and wipes the ephemeral key pair. */
     fun stopDeviceLinkSession() {
         val oldSessionToCancel: String?
-        val scopeForCancel: CoroutineScope?
         synchronized(linkLock) {
             val curr = _deviceLinkState.value
             oldSessionToCancel = curr.sessionId.takeIf { it.isNotBlank() && !curr.isCompleted }
-            scopeForCancel = linkScope
             linkRelayJob?.cancel()
             linkRelayJob = null
             linkKeyPair = null
@@ -422,7 +420,7 @@ class TvWebCompanionServer(
         }
         nsdAdvertiser?.stop()
         if (!oldSessionToCancel.isNullOrBlank()) {
-            (scopeForCancel ?: cancelScope).launch(Dispatchers.IO) {
+            cancelScope.launch(Dispatchers.IO) {
                 DeviceLinkClient.cancelRelaySession(quernAccount.httpClient, oldSessionToCancel)
             }
         }
@@ -749,7 +747,8 @@ class TvWebCompanionServer(
             var message = ""
             var activeTab = "overview"
             if (method.equals("POST", ignoreCase = true) && path != "/pair") {
-                activeTab = form["tab"].orEmpty().ifBlank { tabForPath(path) }
+                val requestedTab = form["tab"].orEmpty().ifBlank { tabForPath(path) }.lowercase()
+                activeTab = if (requestedTab in VALID_DASHBOARD_TABS) requestedTab else "overview"
                 message = handlePost(path, form)
                 onDataChanged()
             }
@@ -2046,6 +2045,7 @@ class TvWebCompanionServer(
         .replace("<", "&lt;")
         .replace(">", "&gt;")
         .replace("\"", "&quot;")
+        .replace("'", "&#39;")
 
     private fun findLocalIpv4(): String? = runCatching {
         NetworkInterface.getNetworkInterfaces().toList()
@@ -2058,5 +2058,9 @@ class TvWebCompanionServer(
     companion object {
         private const val TAG = "TvCompanion"
         private const val MAX_CONCURRENT_CLIENTS = 16
+        private val VALID_DASHBOARD_TABS = setOf(
+            "overview", "profiles", "import", "debrid", "addons",
+            "servers", "settings", "account", "diagnostics"
+        )
     }
 }

@@ -66,6 +66,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.Alignment
@@ -94,6 +95,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -552,6 +554,19 @@ fun QuernApp(
         }
 
         if (profilePickerOpen && activePlayback == null) {
+            val resetNavigationForProfileChange = {
+                screenMemory.resetOnProfileSwitch()
+                detailsBackStack.clear()
+                pendingDetailRestore = null
+                if (showingDetail) viewModel.closeDetail()
+                showingDetail = false
+                openDetailId = null
+                openDetailType = null
+                openFolder = null
+                cardMenuTarget = null
+                cardMenuRelatedSnapshot = null
+                currentTab = QuernTab.HOME
+            }
             ProfilePickerScreen(
                 profiles = settings.profiles,
                 activeProfileId = settings.activeProfileId,
@@ -561,12 +576,9 @@ fun QuernApp(
                 onProfileChosen = { id ->
                     // Keeping the same profile keeps the current tab and Details, so crash
                     // recovery (restored while the launch picker is open) is not undone here.
-                    if (id != settings.activeProfileId) {
-                        screenMemory.resetOnProfileSwitch()
+                    if (ProfileSwitchNavigationPolicy.shouldResetNavigationOnProfileChosen(id, settings.activeProfileId)) {
+                        resetNavigationForProfileChange()
                         viewModel.updateSettings { it.copy(activeProfileId = id) }
-                        currentTab = QuernTab.HOME
-                        if (showingDetail) viewModel.closeDetail()
-                        showingDetail = false
                     }
                     unlockedProfileId = id
                     profilePickerOpen = false
@@ -577,8 +589,10 @@ fun QuernApp(
                     profilePickerIsLaunchGate = false
                 },
                 onCreateProfile = { profile ->
+                    if (ProfileSwitchNavigationPolicy.shouldResetNavigationOnProfileCreated()) {
+                        resetNavigationForProfileChange()
+                    }
                     viewModel.updateSettings { it.addAndActivateProfile(profile) }
-                    screenMemory.resetOnProfileSwitch()
                     unlockedProfileId = profile.id
                     profilePickerOpen = false
                     profilePickerIsLaunchGate = false
@@ -1061,9 +1075,12 @@ fun QuernApp(
                                     onConfirmTraktAuth = { id, sec -> viewModel.confirmTraktDeviceAuth(id, sec) },
                                     onDisconnectTrakt = { viewModel.disconnectTrakt() },
                                     onClearCache = {
-                                        context.imageLoader.memoryCache?.clear()
-                                        context.imageLoader.diskCache?.clear()
-                                        viewModel.showLocalizedToast(R.string.toast_cache_cleared)
+                                        val appCtx = context.applicationContext
+                                        appCtx.imageLoader.memoryCache?.clear()
+                                        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                                            runCatching { appCtx.imageLoader.diskCache?.clear() }
+                                            viewModel.showLocalizedToast(R.string.toast_cache_cleared)
+                                        }
                                     },
                                     updateState = updateState,
                                     onCheckForUpdates = { viewModel.checkForUpdatesManual() },
@@ -1089,7 +1106,8 @@ fun QuernApp(
                 if (showingDetail) {
                     val detailState by viewModel.detailState.collectAsState()
                     val detailItemId = detailState.detail?.item?.id.orEmpty()
-                    val isFav by viewModel.repository.observeIsFavorite(detailItemId).collectAsState(initial = false)
+                    val isFavFlow = remember(detailItemId) { viewModel.repository.observeIsFavorite(detailItemId) }
+                    val isFav by isFavFlow.collectAsState(initial = false)
                     DisposableEffect(Unit) {
                         onDispose { viewModel.releasePluginSandbox() }
                     }
@@ -1205,6 +1223,20 @@ fun QuernApp(
         CompositionLocalProvider(LocalHomeAmbientBackdrop provides homeAmbientBackdrop) {
         if (layoutClass != QuernLayoutClass.COMPACT) {
             var handledSidebarFocusSignal by remember { mutableStateOf(0) }
+            var contentHasFocus by remember { mutableStateOf(false) }
+            val homeBackTarget = HomeBackRoutingPolicy.resolveTarget(
+                showingDetail = showingDetail,
+                currentTab = currentTab,
+                hasOpenFolder = openFolder != null,
+                contentFocused = contentHasFocus,
+                sidebarFocused = !contentHasFocus
+            )
+            BackHandler(enabled = homeBackTarget == HomeBackTarget.MOVE_TO_SIDEBAR_HOME) {
+                if (com.quern.app.BuildConfig.DEBUG) {
+                    Log.d("QuernFocus", "BACK consumed=QuernApp.BackHandler(homeContent) before=home:content after=sidebar:HOME")
+                }
+                railFocusSyncSignal += 1
+            }
             Scaffold(
                 containerColor = Color.Transparent,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -1250,11 +1282,38 @@ fun QuernApp(
                                         railFocusSyncSignal += 1
                                     }
                                 } else null,
+                                onBackExitApp = if (currentTab == QuernTab.HOME) {
+                                    { (context as? android.app.Activity)?.finish() }
+                                } else null,
                                 onSelectTab = { currentTab = it }
                             )
                         }
                         Box(
                             Modifier.weight(1f).fillMaxHeight().clipToBounds()
+                                .onFocusChanged { contentHasFocus = it.hasFocus }
+                                .onKeyEvent { ev ->
+                                    if (ev.key != Key.Back && ev.key != Key.Escape) return@onKeyEvent false
+                                    val target = HomeBackRoutingPolicy.resolveTarget(
+                                        showingDetail = showingDetail,
+                                        currentTab = currentTab,
+                                        hasOpenFolder = openFolder != null,
+                                        contentFocused = true,
+                                        sidebarFocused = false
+                                    )
+                                    if (target != HomeBackTarget.MOVE_TO_SIDEBAR_HOME) return@onKeyEvent false
+                                    if (ev.type == KeyEventType.KeyDown) {
+                                        if (com.quern.app.BuildConfig.DEBUG) {
+                                            Log.d("QuernFocus", "BACK_DOWN consumed=HomeContent.onKeyEvent before=home:content")
+                                        }
+                                        true
+                                    } else if (ev.type == KeyEventType.KeyUp) {
+                                        if (com.quern.app.BuildConfig.DEBUG) {
+                                            Log.d("QuernFocus", "BACK_UP consumed=HomeContent.onKeyEvent before=home:content after=sidebar:HOME")
+                                        }
+                                        railFocusSyncSignal += 1
+                                        true
+                                    } else false
+                                }
                                 .restoreLastContentFocus(contentFocusMemory)
                         ) {
                             CompositionLocalProvider(LocalContentFocusMemory provides contentFocusMemory) {
@@ -1298,6 +1357,22 @@ fun QuernApp(
             currentTab == QuernTab.HOME &&
             pendingDeviceLink == null
 
+        var pendingCardMenuFocusReturn by remember { mutableStateOf(false) }
+        val appWindowInfo = LocalWindowInfo.current
+        LaunchedEffect(cardMenuTarget == null, pendingCardMenuFocusReturn, appWindowInfo.isWindowFocused) {
+            if (cardMenuTarget != null || !pendingCardMenuFocusReturn || !appWindowInfo.isWindowFocused) {
+                return@LaunchedEffect
+            }
+            withFrameNanos { }
+            delay(50L)
+            if (cardMenuTarget == null && pendingCardMenuFocusReturn) {
+                pendingCardMenuFocusReturn = false
+                if (isTv && !contentFocusMemory.restoreRemembered()) {
+                    contentFocusMemory.restore()
+                }
+            }
+        }
+
         cardMenuTarget?.let { target ->
             // Read favorite & watched sets only while the menu is open (zero per-card reads).
             val favoriteIds by viewModel.favoriteIds.collectAsState()
@@ -1316,7 +1391,7 @@ fun QuernApp(
                 cardMenuTarget = null
                 cardMenuRelatedSnapshot = null
                 if (isTv) {
-                    contentFocusMemory.restoreRemembered()
+                    pendingCardMenuFocusReturn = true
                 }
             }
             val scheduleCwRemovalFocus: (WatchProgress, Int) -> Unit = { removedProgress, removedIdx ->
@@ -1374,17 +1449,17 @@ fun QuernApp(
                         }
                         CardMenuAction.ADD_FAVORITE -> {
                             viewModel.toggleFavorite(detailItem, currentlyFavorite = false)
-                            if (isTv) contentFocusMemory.restoreRemembered()
+                            if (isTv) pendingCardMenuFocusReturn = true
                         }
                         CardMenuAction.REMOVE_FAVORITE -> {
                             viewModel.toggleFavorite(detailItem, currentlyFavorite = true)
-                            if (isTv) contentFocusMemory.restoreRemembered()
+                            if (isTv) pendingCardMenuFocusReturn = true
                         }
                         CardMenuAction.MARK_WATCHED -> {
                             when (target) {
                                 is CardActionTarget.Poster -> {
                                     viewModel.toggleMovieWatched(target.item, markWatched = true)
-                                    if (isTv) contentFocusMemory.restoreRemembered()
+                                    if (isTv) pendingCardMenuFocusReturn = true
                                 }
                                 is CardActionTarget.ContinueWatching -> {
                                     scheduleCwRemovalFocus(target.progress, target.indexInRow)
@@ -1395,7 +1470,7 @@ fun QuernApp(
                         CardMenuAction.MARK_UNWATCHED -> {
                             if (target is CardActionTarget.Poster) {
                                 viewModel.toggleMovieWatched(target.item, markWatched = false)
-                                if (isTv) contentFocusMemory.restoreRemembered()
+                                if (isTv) pendingCardMenuFocusReturn = true
                             }
                         }
                         CardMenuAction.REMOVE_FROM_CONTINUE_WATCHING -> {
@@ -1702,6 +1777,7 @@ fun QuernTvNavigationRail(
     onInitialFocusDone: () -> Unit = {},
     onExitToContent: (() -> Boolean)? = null,
     onBackToHome: (() -> Unit)? = null,
+    onBackExitApp: (() -> Unit)? = null,
     onSelectTab: (QuernTab) -> Unit
 ) {
     val palette = LocalQuernPalette.current
@@ -1790,19 +1866,38 @@ fun QuernTvNavigationRail(
                 }
             }
             .onKeyEvent { ev ->
-                if ((ev.key != Key.Back && ev.key != Key.Escape) || onBackToHome == null) return@onKeyEvent false
-                if (ev.type == KeyEventType.KeyDown) {
-                    if (com.quern.app.BuildConfig.DEBUG) {
-                        Log.d("QuernFocus", "BACK_DOWN consumed=SidebarRail.onKeyEvent before=sidebar:$latestTab")
+                if (ev.key != Key.Back && ev.key != Key.Escape) return@onKeyEvent false
+                when {
+                    onBackToHome != null -> {
+                        if (ev.type == KeyEventType.KeyDown) {
+                            if (com.quern.app.BuildConfig.DEBUG) {
+                                Log.d("QuernFocus", "BACK_DOWN consumed=SidebarRail.onKeyEvent before=sidebar:$latestTab")
+                            }
+                            true
+                        } else if (ev.type == KeyEventType.KeyUp) {
+                            if (com.quern.app.BuildConfig.DEBUG) {
+                                Log.d("QuernFocus", "BACK_UP consumed=SidebarRail.onKeyEvent before=sidebar:$latestTab after=tab:HOME")
+                            }
+                            onBackToHome()
+                            true
+                        } else false
                     }
-                    true
-                } else if (ev.type == KeyEventType.KeyUp) {
-                    if (com.quern.app.BuildConfig.DEBUG) {
-                        Log.d("QuernFocus", "BACK_UP consumed=SidebarRail.onKeyEvent before=sidebar:$latestTab after=tab:HOME")
+                    onBackExitApp != null -> {
+                        if (ev.type == KeyEventType.KeyDown) {
+                            if (com.quern.app.BuildConfig.DEBUG) {
+                                Log.d("QuernFocus", "BACK_DOWN consumed=SidebarRail.onKeyEvent before=sidebar:HOME")
+                            }
+                            true
+                        } else if (ev.type == KeyEventType.KeyUp) {
+                            if (com.quern.app.BuildConfig.DEBUG) {
+                                Log.d("QuernFocus", "BACK_UP consumed=SidebarRail.onKeyEvent before=sidebar:HOME after=exitApp")
+                            }
+                            onBackExitApp()
+                            true
+                        } else false
                     }
-                    onBackToHome()
-                    true
-                } else false
+                    else -> false
+                }
             }
             .focusProperties { enter = { tabFocusRequesters.getValue(latestTab) } }
             .onFocusChanged { railHasFocus = it.hasFocus }
@@ -1834,11 +1929,10 @@ fun QuernTvNavigationRail(
             }
         }
 
-        // Keep the tab targets mounted while focus moves between sidebar and content.
+        // Keep the tab targets mounted while focus moves between sidebar and content, centred vertically.
         Column(
             modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(top = 34.dp)
+                .align(Alignment.CenterStart)
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
             horizontalAlignment = Alignment.Start

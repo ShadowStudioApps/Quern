@@ -453,7 +453,7 @@ class PluginRepositoryManager(
             val preview = previewRepository(record.manifestUrl ?: continue).getOrNull() ?: continue
             if (preview.manifest.id != record.repoId || preview.existingRepoId?.let { it != record.repoId } == true) continue
             database.withTransaction {
-                if (pluginsEnabled() && record in pendingRecords()) {
+                if (pluginsEnabled() && preview.accountGeneration == accountGeneration.get() && record in pendingRecords()) {
                     installValidated(preview, record)
                     save(record)
                 }

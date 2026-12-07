@@ -352,6 +352,8 @@ fun ProfilePickerScreen(
                 horizontalArrangement = Arrangement.spacedBy(if (isCompact) 16.dp else 24.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val focusProfileId = profiles.firstOrNull { it.id == activeProfileId }?.id
+                    ?: profiles.firstOrNull()?.id
                 profiles.forEach { profile ->
                     val profileFocus = remember(profile.id) { FocusRequester() }
                     var focused by remember { mutableStateOf(false) }
@@ -364,7 +366,7 @@ fun ProfilePickerScreen(
                     Box(
                         modifier = Modifier
                             .size(width = tileWidth, height = tileHeight)
-                            .focusRequester(if (profile.id == activeProfileId) activeFocus else profileFocus)
+                            .focusRequester(if (profile.id == focusProfileId) activeFocus else profileFocus)
                             .graphicsLayer {
                                 scaleX = scale.value
                                 scaleY = scale.value

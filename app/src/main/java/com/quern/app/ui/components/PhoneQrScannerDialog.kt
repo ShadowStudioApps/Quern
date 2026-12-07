@@ -131,12 +131,15 @@ internal object PhoneQrScannerHost {
                             if (parsed != null) {
                                 if (completed.compareAndSet(false, true)) {
                                     mainHandler.post {
+                                        if (disposed) return@post
                                         runCatching { provider.unbindAll() }
                                         onScanned(parsed)
                                     }
                                 }
                             } else if (!completed.get()) {
-                                mainHandler.post { scannerHintError = invalidQrMsg }
+                                mainHandler.post {
+                                    if (!disposed) scannerHintError = invalidQrMsg
+                                }
                             }
                         }
                     }

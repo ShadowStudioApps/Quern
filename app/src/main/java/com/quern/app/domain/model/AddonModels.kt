@@ -113,9 +113,9 @@ object ResourceDescriptorSerializer : KSerializer<ResourceDescriptor> {
         return when (val element = jsonDecoder.decodeJsonElement()) {
             is JsonPrimitive -> ResourceDescriptor(name = element.content)
             is JsonObject -> {
-                val name = element["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val types = element["types"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }
-                val prefixes = element["idPrefixes"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                val name = (element["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                val types = (element["types"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                val prefixes = (element["idPrefixes"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
                 ResourceDescriptor(name = name, types = types, idPrefixes = prefixes)
             }
             else -> ResourceDescriptor(name = "")

@@ -84,7 +84,7 @@ fun DiagnosticReportDialog(
     }
 
     val handleScrollKey: (androidx.compose.ui.input.key.KeyEvent) -> Boolean = { event ->
-        if (event.type == KeyEventType.KeyDown) {
+        if (!(isTvHw && showCompanionQr) && event.type == KeyEventType.KeyDown) {
             when (event.key) {
                 Key.DirectionDown -> {
                     scope.launch { listState.animateScrollBy(220f) }
@@ -104,6 +104,7 @@ fun DiagnosticReportDialog(
     QuernAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = palette.surfaceElevated,
+        modifier = Modifier.onPreviewKeyEvent(handleScrollKey),
         title = {
             Text(
                 text = qString(R.string.diagnostic_report_title),
@@ -139,8 +140,7 @@ fun DiagnosticReportDialog(
                             .height(if (isCompact) 320.dp else 280.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(palette.surface)
-                            .padding(10.dp)
-                            .onPreviewKeyEvent(handleScrollKey),
+                            .padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         itemsIndexed(lines, key = { idx, _ -> idx }) { _, line ->

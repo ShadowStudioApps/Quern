@@ -119,6 +119,8 @@ class AddonRepository(
                 latencyMs = elapsed,
                 error = if (valid) null else "Invalid manifest fields"
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
             AddonHealthResult(
@@ -490,7 +492,7 @@ class AddonRepository(
             if (enabledAddons.isEmpty()) return@coroutineScope null
             val orderedResults = enabledAddons.map { addon ->
                 async {
-                    runCatching {
+                    com.quern.app.data.runSuspendCatching {
                         withTimeoutOrNull(timeoutMs) { fetcher(addon) }
                     }.getOrNull()
                 }

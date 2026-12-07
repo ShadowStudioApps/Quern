@@ -788,4 +788,28 @@
     <string name="diagnostic_report_download_phone">تنزيل عبر الهاتف</string>
     <string name="diagnostic_report_view_text">عرض التقرير</string>
     <string name="diagnostic_report_companion_title">تنزيل تقرير التشخيص</string>
+
+    <!-- v1.14 localized messages & labels -->
+    <string name="detail_no_streams_hint">لم يتم العثور على مصادر تشغيل بعد. أضف إضافة مصادر أو اربط خدمة Debrid أو خادم وسائط من الإعدادات ← الإضافات والكتالوجات أو التكاملات.</string>
+    <string name="toast_debrid_connected">تم ربط %1$s (%2$s)</string>
+    <string name="toast_debrid_disconnected">تم فصل %1$s</string>
+    <string name="toast_debrid_active_fallback">نشط</string>
+    <string name="toast_trakt_connected">تم ربط Trakt باسم %1$s</string>
+    <string name="toast_trakt_user_fallback">مستخدم</string>
+    <string name="player_playback_failed_code">فشل التشغيل (%1$s)</string>
+    <string name="player_up_next_in">التالي خلال %1$d ث</string>
+    <string name="player_up_next">الحلقة التالية</string>
+    <string name="player_track_numbered">المسار %1$d</string>
+    <string name="hero_view_details">عرض التفاصيل</string>
+    <string name="addons_catalogs_count_badge">%1$d/%2$d كتالوج</string>
+    <string name="plugins_err_load_repo">تعذر تحميل المستودع</string>
+    <string name="plugins_err_update_failed">فشل التحديث</string>
+    <string name="plugins_err_invalid_manifest">ملف تعريف المستودع غير صالح</string>
+    <string name="plugins_err_save_repo">تعذر حفظ المستودع</string>
+    <string name="plugins_type_movie">فيلم</string>
+    <string name="plugins_type_series">مسلسل</string>
+    <string name="settings_poster_sample_title">عنوان تجريبي</string>
+    <string name="settings_about_tagline">مشغّل وسائط أصلي لهواتف Android وتلفاز Android TV</string>
+    <string name="profiles_pin_migrating">جارٍ تأمين رموز PIN للملفات…</string>
+    <string name="profiles_pin_migration_failed">تعذر ترقية رمز PIN قديم. اختر الملف لإعادة المحاولة أو إعادة تعيين الرمز.</string>
 </resources>
