@@ -150,7 +150,9 @@ fun HomeScreen(
     isLoading: Boolean,
     isTv: Boolean,
     onItemClick: (MediaItem) -> Unit,
+    onItemLongClick: ((MediaItem) -> Unit)? = null,
     onContinueClick: (WatchProgress) -> Unit,
+    onContinueLongClick: ((WatchProgress, Int) -> Unit)? = null,
     onResumeDirect: (WatchProgress) -> Unit = onContinueClick,
     onResolveHeroMeta: (suspend (MediaItem) -> MediaItem)? = null,
     onOpenAddons: () -> Unit,
@@ -659,6 +661,7 @@ fun HomeScreen(
                                 catalogItemsById = catalogItemsById,
                                 isTv = true,
                                 onClick = onContinueClick,
+                                onLongClick = onContinueLongClick,
                                 onItemFocused = onContinueItemFocused,
                                 firstItemFocusRequester = firstRowFocusRequester,
                                 onFirstItemAttachedChanged = onCwFirstAttachedChanged,
@@ -689,6 +692,7 @@ fun HomeScreen(
                             watchedMovieIds = watchedMovieIds,
                             fallbackPosterLookup = fallbackPosterLookup,
                             onItemClick = onItemClick,
+                            onItemLongClick = onItemLongClick,
                             onItemFocused = onPosterFocused.takeUnless { row.id.startsWith("collection_") },
                             onPreloadNextItems = onPreloadNextItems.takeUnless { row.id.startsWith("collection_") },
                             firstItemFocusRequester = if (attachFirstRow) firstRowFocusRequester else null,
@@ -828,6 +832,7 @@ fun HomeScreen(
                                 isTv = isTv,
                                 cardSize = cardSize,
                                 onClick = onContinueClick,
+                                onLongClick = onContinueLongClick,
                                 initialScrollIndex = cwSaved.first,
                                 initialScrollOffset = cwSaved.second,
                                 onSaveScroll = { i, o -> screenMemory?.saveHomeRowScroll(HOME_ROW_CONTINUE, i, o) },
@@ -854,6 +859,7 @@ fun HomeScreen(
                             watchedMovieIds = watchedMovieIds,
                             fallbackPosterLookup = fallbackPosterLookup,
                             onItemClick = onItemClick,
+                            onItemLongClick = onItemLongClick,
                             onItemFocused = if (isTv && !row.id.startsWith("collection_")) onPosterFocused else null,
                             initialScrollIndex = saved.first,
                             initialScrollOffset = saved.second,
@@ -1340,6 +1346,7 @@ private fun ContinueWatchingRow(
     isTv: Boolean,
     cardSize: CardSizePreset = CardSizePreset.STANDARD,
     onClick: (WatchProgress) -> Unit,
+    onLongClick: ((WatchProgress, Int) -> Unit)? = null,
     onItemFocused: ((WatchProgress, Int) -> Unit)? = null,
     firstItemFocusRequester: FocusRequester? = null,
     onFirstItemAttachedChanged: ((Boolean) -> Unit)? = null,
@@ -1525,6 +1532,7 @@ private fun ContinueWatchingRow(
                                     onItemSelectedKey?.invoke(cardKey, index)
                                     onItemFocused?.invoke(progress, index)
                                 },
+                                onLongClick = onLongClick?.let { cb -> { cb(progress, index) } },
                                 onClick = {
                                     onSaveScroll?.invoke(cwListState.firstVisibleItemIndex, cwListState.firstVisibleItemScrollOffset)
                                     onItemSelectedKey?.invoke(cardKey, index)

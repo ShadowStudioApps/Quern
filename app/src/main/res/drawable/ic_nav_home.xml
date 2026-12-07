@@ -1,19 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Quern navigation icon: home, inactive. Tinted at runtime by the rail and dock. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
     <path
-        android:pathData="M12,4L20,12L18,12L18,21L6,21L6,12L4,12Z"
-        android:fillColor="#00000000"
-        android:strokeColor="#B4BEC8"
-        android:strokeWidth="2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="miter"
-        android:strokeMiterLimit="2" />
+        android:pathData="M12,3.2L20.8,11.6L18.2,11.6L18.2,18.8Q18.2,20.8 16.2,20.8L7.8,20.8Q5.8,20.8 5.8,18.8L5.8,11.6L3.2,11.6Z"
+        android:fillColor="#6A7280"
+        android:strokeColor="#6A7280"
+        android:strokeWidth="0.6"
+        android:strokeLineJoin="round" />
     <path
-        android:pathData="M12,14.5L14,16.5L12,18.5L10,16.5Z"
-        android:fillColor="#B4BEC8" />
+        android:pathData="M12,3.2L20.8,11.6L3.2,11.6Z"
+        android:fillColor="#C9D0DA" />
 </vector>

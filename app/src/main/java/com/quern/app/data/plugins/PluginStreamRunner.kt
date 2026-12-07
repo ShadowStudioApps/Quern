@@ -19,8 +19,11 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.CookieJar
@@ -42,6 +45,9 @@ class PluginStreamRunner(
     private val pluginDao: PluginDao?,
     private val runtimeFactory: () -> PluginJsRuntime = {
         IsolatedQuickJsPluginRuntime(requireNotNull(context) { "Context required for default runtime" })
+    },
+    private val closeExecutor: (() -> Unit) -> Unit = { task ->
+        sandboxCloseScope.launch { task() }
     }
 ) {
     private val runtimeLock = Any()
@@ -158,8 +164,9 @@ class PluginStreamRunner(
     }
 
     /**
-     * Invalidates any in-flight run via [runGeneration], then unbinds and terminates the isolated
-     * `:plugin` process so 0 MB remains after leaving Details and no late resume can respawn it.
+     * Invalidates any in-flight run via [runGeneration], detaches the runtime immediately, and
+     * dispatches `close()` fire-and-forget off the main thread so BACK from Details never blocks
+     * on `bindingLock` or binder `terminateProcess()`/`unbindService()`.
      */
     fun releaseSandbox() {
         val toClose = synchronized(runtimeLock) {
@@ -168,7 +175,9 @@ class PluginStreamRunner(
             runtime = null
             current
         }
-        runCatching { toClose?.close() }
+        if (toClose != null) {
+            closeExecutor { runCatching { toClose.close() } }
+        }
     }
 
     internal fun currentGenerationForTest(): Long = runGeneration.get()
@@ -306,5 +315,7 @@ class PluginStreamRunner(
             val mb = sizeBytes / (1024.0 * 1024.0)
             return String.format(Locale.US, "%.0f MB", mb)
         }
+
+        private val sandboxCloseScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }

@@ -346,14 +346,17 @@ class AddonRepository(
             timeoutMs = CATALOG_FETCH_TIMEOUT_MS
         )
 
-    suspend fun fetchMeta(type: MediaType, id: String): MediaDetail? = coroutineScope {
-        val enabled = getEnabledAddons()
-        for (addon in enabled) {
-            val detail = client.fetchMeta(addon, type, id)
-            if (detail != null) return@coroutineScope detail
-        }
-        null
-    }
+    suspend fun fetchMeta(
+        type: MediaType,
+        id: String,
+        timeoutMs: Long = META_FETCH_TIMEOUT_MS
+    ): MediaDetail? = fetchMetaFromAddons(
+        enabledAddons = getEnabledAddons(),
+        type = type,
+        id = id,
+        timeoutMs = timeoutMs,
+        fetcher = { addon -> client.fetchMeta(addon, type, id) }
+    )
 
     suspend fun fetchAggregatedStreams(type: MediaType, id: String): List<StreamSource> = coroutineScope {
         val enabled = getEnabledAddons()
@@ -464,6 +467,35 @@ class AddonRepository(
             val primaryResults = pairs.flatMap { it.first }
             val fallbackResults = pairs.flatMap { it.second }
             (primaryResults + fallbackResults).distinctBy { "${it.type}_${it.id}" }
+        }
+
+        const val META_FETCH_TIMEOUT_MS = 6_500L
+
+        internal fun pickBestMeta(type: MediaType, orderedResults: List<MediaDetail?>): MediaDetail? {
+            val nonNull = orderedResults.filterNotNull()
+            if (nonNull.isEmpty()) return null
+            if (type == MediaType.SERIES) {
+                nonNull.firstOrNull { it.episodes.isNotEmpty() }?.let { return it }
+            }
+            return nonNull.first()
+        }
+
+        internal suspend fun fetchMetaFromAddons(
+            enabledAddons: List<InstalledAddon>,
+            type: MediaType,
+            id: String,
+            timeoutMs: Long = META_FETCH_TIMEOUT_MS,
+            fetcher: suspend (InstalledAddon) -> MediaDetail?
+        ): MediaDetail? = coroutineScope {
+            if (enabledAddons.isEmpty()) return@coroutineScope null
+            val orderedResults = enabledAddons.map { addon ->
+                async {
+                    runCatching {
+                        withTimeoutOrNull(timeoutMs) { fetcher(addon) }
+                    }.getOrNull()
+                }
+            }.awaitAll()
+            pickBestMeta(type, orderedResults)
         }
     }
 }

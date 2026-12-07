@@ -4,6 +4,7 @@ import com.quern.app.ui.components.compactTouchTarget
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,6 +25,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -61,6 +63,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Extension
@@ -88,6 +91,7 @@ import com.quern.app.ui.components.QuernAlertDialog as AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -114,18 +118,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
@@ -136,13 +145,17 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import kotlin.math.ceil
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -205,6 +218,7 @@ import com.quern.app.ui.components.LocalQuernLayout
 import com.quern.app.ui.rememberSettingsControlFocus
 import com.quern.app.ui.components.ProfileAvatarCircle
 import com.quern.app.ui.components.ProfileAvatarGrid
+import com.quern.app.ui.components.ProfileAvatarWithBadges
 import com.quern.app.ui.components.QrCodeCard
 import com.quern.app.ui.components.QuernLayoutClass
 import com.quern.app.ui.components.SelectedCheckBadge
@@ -427,15 +441,17 @@ fun SettingsScreen(
         }
     }
     val closeSubPage: () -> Unit = {
-        if (activeSubPage == SettingsSubPage.HOME_ROW_ORDER ||
-            activeSubPage == SettingsSubPage.COLLECTIONS ||
-            activeSubPage == SettingsSubPage.PLUGINS
-        ) {
+        val returnsToIntegrationHub = selectedGroup == SettingsGroup.INTEGRATIONS && (
+            activeSubPage == SettingsSubPage.INTEGRATIONS ||
+            activeSubPage == SettingsSubPage.MEDIA_SERVERS ||
+            activeSubPage == SettingsSubPage.TRACKING
+        )
+        if (returnsToIntegrationHub) {
+            screenMemory?.settingsSubPageReturnTarget = activeSubPage
+        } else {
             screenMemory?.settingsSubPageReturnTarget = null
             screenMemory?.settingsRestoreFocusToContent = true
             screenMemory?.settingsRestoreNonce = (screenMemory?.settingsRestoreNonce ?: 0) + 1
-        } else {
-            screenMemory?.settingsSubPageReturnTarget = activeSubPage
         }
         setActiveSubPage(SettingsSubPage.NONE)
     }
@@ -479,6 +495,17 @@ fun SettingsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .onKeyEvent { event ->
+                    if (event.key != Key.Back && event.key != Key.Escape) return@onKeyEvent false
+                    if (event.type == KeyEventType.KeyDown) {
+                        if (BuildConfig.DEBUG) Log.d("QuernFocus", "BACK_DOWN consumed=ServersSubPage.onKeyEvent subPage=$activeSubPage")
+                        true
+                    } else if (event.type == KeyEventType.KeyUp) {
+                        if (BuildConfig.DEBUG) Log.d("QuernFocus", "BACK_UP consumed=ServersSubPage.onKeyEvent before=subPage:$activeSubPage after=closeSubPage")
+                        closeSubPage()
+                        true
+                    } else false
+                }
                 .padding(
                     start = 16.dp,
                     end = 16.dp,
@@ -881,6 +908,30 @@ fun SettingsScreen(
 
     if (isTv || LocalQuernLayout.current == QuernLayoutClass.WIDE) {
         val groupFocusRequesters = remember { SettingsGroup.entries.associateWith { FocusRequester() } }
+        val railListState = screenMemory?.settingsRailListState ?: rememberLazyListState()
+        val focusScope = rememberCoroutineScope()
+        var paneFocused by remember { mutableStateOf(false) }
+        var groupsFocused by remember { mutableStateOf(false) }
+
+        fun returnFocusToSelectedGroup(group: SettingsGroup = selectedGroup) {
+            screenMemory?.settingsRestoreFocusToContent = false
+            val targetRequester = groupFocusRequesters.getValue(group)
+            val immediateOk = runCatching { targetRequester.requestFocus(); true }.getOrDefault(false)
+            if (!immediateOk || !groupsFocused) {
+                focusScope.launch {
+                    val railIndex = SettingsGroup.entries.indexOf(group).coerceAtLeast(0) + 2
+                    if (railListState.layoutInfo.visibleItemsInfo.none { it.index == railIndex }) {
+                        railListState.scrollToItem(railIndex)
+                    }
+                    repeat(3) {
+                        withFrameNanos { }
+                        if (groupsFocused) return@launch
+                        runCatching { targetRequester.requestFocus() }
+                    }
+                }
+            }
+        }
+
         val contentFocusMemory = LocalContentFocusMemory.current
         if (contentFocusMemory != null) {
             DisposableEffect(contentFocusMemory, screenMemory, selectedGroup, activeSubPage) {
@@ -891,7 +942,9 @@ fun SettingsScreen(
                     if (saved != null && screenMemory != null && screenMemory.tryFocusSettings(selectedGroup, saved)) {
                         true
                     } else {
-                        runCatching { groupFocusRequesters[selectedGroup]?.requestFocus(); true }.getOrDefault(false)
+                        val ok = runCatching { groupFocusRequesters[selectedGroup]?.requestFocus(); true }.getOrDefault(false)
+                        if (!ok) returnFocusToSelectedGroup(selectedGroup)
+                        true
                     }
                 }
                 contentFocusMemory.fallbackEntry = entry
@@ -926,10 +979,10 @@ fun SettingsScreen(
                     }
                 }
                 if (!ok) {
-                    runCatching { groupFocusRequesters[selectedGroup]?.requestFocus() }
+                    returnFocusToSelectedGroup(selectedGroup)
                 }
             } else {
-                runCatching { groupFocusRequesters[selectedGroup]?.requestFocus() }
+                returnFocusToSelectedGroup(selectedGroup)
             }
         }
 
@@ -938,9 +991,6 @@ fun SettingsScreen(
         val enterKey = if (towardContent == FocusDirection.Right) Key.DirectionRight else Key.DirectionLeft
         val entryFocus = remember(selectedGroup) { FocusRequester() }
         val paneFocusManager = LocalFocusManager.current
-        val focusScope = rememberCoroutineScope()
-        var paneFocused by remember { mutableStateOf(false) }
-        var groupsFocused by remember { mutableStateOf(false) }
         val settingsWindowFocused = LocalWindowInfo.current.isWindowFocused
         LaunchedEffect(searchSelectionNonce, searchFocusPending, settingsWindowFocused, selectedGroup, activeSubPage) {
             val destination = searchDestination ?: return@LaunchedEffect
@@ -970,10 +1020,22 @@ fun SettingsScreen(
             }
             searchFocusPending = false
         }
-        BackHandler(enabled = !showSearchDialog && activeSubPage == SettingsSubPage.NONE && paneFocused) {
-            runCatching { groupFocusRequesters.getValue(selectedGroup).requestFocus() }
+        val backTarget = SettingsBackRoutingPolicy.resolveTarget(
+            showSearchDialog = showSearchDialog,
+            hasActiveSubPage = activeSubPage != SettingsSubPage.NONE,
+            paneFocused = paneFocused,
+            groupsFocused = groupsFocused
+        )
+        BackHandler(enabled = backTarget == SettingsBackTarget.RETURN_TO_GROUP_RAIL) {
+            if (BuildConfig.DEBUG) {
+                Log.d("QuernFocus", "BACK consumed=Settings.BackHandler(pane) before=pane:$selectedGroup after=group:$selectedGroup")
+            }
+            returnFocusToSelectedGroup(selectedGroup)
         }
-        BackHandler(enabled = !showSearchDialog && activeSubPage == SettingsSubPage.NONE && groupsFocused) {
+        BackHandler(enabled = backTarget == SettingsBackTarget.EXIT_TO_SIDEBAR) {
+            if (BuildConfig.DEBUG) {
+                Log.d("QuernFocus", "BACK consumed=Settings.BackHandler(groups) before=group:$selectedGroup after=sidebar:SETTINGS")
+            }
             onExitSettingsContent()
         }
 
@@ -982,10 +1044,27 @@ fun SettingsScreen(
                 .fillMaxSize()
         ) {
             LazyColumn(
-                state = screenMemory?.settingsRailListState ?: rememberLazyListState(),
+                state = railListState,
                 modifier = Modifier
                     .width(240.dp)
                     .fillMaxHeight()
+                    .onKeyEvent { event ->
+                        if ((event.key != Key.Back && event.key != Key.Escape) ||
+                            showSearchDialog || activeSubPage != SettingsSubPage.NONE
+                        ) return@onKeyEvent false
+                        if (event.type == KeyEventType.KeyDown) {
+                            if (BuildConfig.DEBUG) {
+                                Log.d("QuernFocus", "BACK_DOWN consumed=SettingsRail.onKeyEvent before=group:$selectedGroup")
+                            }
+                            true
+                        } else if (event.type == KeyEventType.KeyUp) {
+                            if (BuildConfig.DEBUG) {
+                                Log.d("QuernFocus", "BACK_UP consumed=SettingsRail.onKeyEvent before=group:$selectedGroup after=sidebar:SETTINGS")
+                            }
+                            onExitSettingsContent()
+                            true
+                        } else false
+                    }
                     .onFocusChanged { groupsFocused = it.hasFocus }
                     .focusGroup()
                     .padding(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
@@ -1087,11 +1166,32 @@ fun SettingsScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .onKeyEvent { event ->
+                        if ((event.key != Key.Back && event.key != Key.Escape) ||
+                            showSearchDialog || activeSubPage != SettingsSubPage.NONE
+                        ) return@onKeyEvent false
+                        if (event.type == KeyEventType.KeyDown) {
+                            if (BuildConfig.DEBUG) {
+                                Log.d("QuernFocus", "BACK_DOWN consumed=SettingsPane.onKeyEvent before=pane:$selectedGroup")
+                            }
+                            true
+                        } else if (event.type == KeyEventType.KeyUp) {
+                            if (BuildConfig.DEBUG) {
+                                Log.d("QuernFocus", "BACK_UP consumed=SettingsPane.onKeyEvent before=pane:$selectedGroup after=group:$selectedGroup")
+                            }
+                            returnFocusToSelectedGroup(selectedGroup)
+                            true
+                        } else false
+                    }
                     .onFocusChanged { paneFocused = it.hasFocus }
                     .focusProperties {
                         exit = { direction ->
-                            if (direction == towardGroups) groupFocusRequesters.getValue(selectedGroup)
-                            else FocusRequester.Default
+                            if (direction == towardGroups) {
+                                screenMemory?.settingsRestoreFocusToContent = false
+                                groupFocusRequesters.getValue(selectedGroup)
+                            } else {
+                                FocusRequester.Default
+                            }
                         }
                     }
                     .focusGroup()
@@ -3284,25 +3384,61 @@ private fun SettingsCategoryRailItem(
     val palette = LocalQuernPalette.current
     var focused by remember { mutableStateOf(false) }
 
-    val highlighted = focused || selected
-    val bg = if (highlighted) Color.White else Color.Transparent
+    val bg = when {
+        focused -> Color.White
+        selected -> Color.White.copy(alpha = 0.11f)
+        else -> Color.Transparent
+    }
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.02f else 1f,
-        animationSpec = tween(140, easing = FastOutSlowInEasing),
+        targetValue = when {
+            focused && selected -> 1.03f
+            focused -> 1.02f
+            else -> 1f
+        },
+        animationSpec = tween(150, easing = FastOutSlowInEasing),
         label = "rail_scale"
     )
-    val fg = if (highlighted) Color(0xFF11151E) else LumaTextSecondary
+    val fg = when {
+        focused -> Color(0xFF11151E)
+        selected -> Color.White
+        else -> LumaTextSecondary
+    }
+    val shape = RoundedCornerShape(14.dp)
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(RoundedCornerShape(14.dp))
+            .drawWithCache {
+                val radiusPx = 14.dp.toPx()
+                val glowStroke = if (focused && selected) 3.dp.toPx() else 2.dp.toPx()
+                val glowAlpha = if (focused && selected) 0.45f else if (focused) 0.30f else 0f
+                onDrawBehind {
+                    if (glowAlpha > 0f) {
+                        drawRoundRect(
+                            color = palette.focusRing.copy(alpha = glowAlpha),
+                            cornerRadius = CornerRadius(radiusPx, radiusPx),
+                            style = Stroke(width = glowStroke * 2.2f)
+                        )
+                    }
+                }
+            }
+            .clip(shape)
             .background(bg)
-            .then(
-                if (focused || selected) Modifier.border(1.dp, palette.focusRing, RoundedCornerShape(14.dp))
-                else Modifier
+            .border(
+                width = when {
+                    focused && selected -> 2.5.dp
+                    focused -> 2.dp
+                    selected -> 1.dp
+                    else -> 0.dp
+                },
+                color = when {
+                    focused -> palette.focusRing
+                    selected -> palette.accent.copy(alpha = 0.45f)
+                    else -> Color.Transparent
+                },
+                shape = shape
             )
             .tvClickable(
                 onFocusChangedState = { focused = it },
@@ -3319,7 +3455,7 @@ private fun SettingsCategoryRailItem(
                 .background(
                     when {
                         focused -> Color.Black.copy(alpha = 0.14f)
-                        selected -> Color.Black.copy(alpha = 0.08f)
+                        selected -> palette.accent.copy(alpha = 0.24f)
                         else -> Color.Transparent
                     }
                 ),
@@ -3333,7 +3469,7 @@ private fun SettingsCategoryRailItem(
             color = fg,
             fontSize = 15.sp,
             fontFamily = FontFamily.SansSerif,
-            fontWeight = FontWeight.Medium,
+            fontWeight = if (focused || selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -3344,7 +3480,7 @@ private fun SettingsCategoryRailItem(
                 modifier = Modifier
                     .size(7.dp)
                     .clip(CircleShape)
-                    .background(if (focused || selected) fg else palette.focusRing)
+                    .background(if (focused) fg else palette.focusRing)
             )
         }
     }
@@ -3920,15 +4056,41 @@ private fun ActiveProfileBackgroundCard(
 @Composable
 internal fun DestructiveSettingsPill(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.04f else 1f,
+        animationSpec = tween(150, easing = FastOutSlowInEasing),
+        label = "destructive_pill_scale"
+    )
     val shape = RoundedCornerShape(999.dp)
     Surface(
-        color = LumaRed.copy(alpha = if (focused) 0.20f else 0f),
+        color = if (focused) LumaRed else LumaRed.copy(alpha = 0.06f),
         shape = shape,
-        border = BorderStroke(if (focused) 2.dp else 1.dp, LumaRed),
-        modifier = modifier.then(compactTouchTarget()).clip(shape)
+        border = BorderStroke(if (focused) 2.dp else 1.5.dp, if (focused) Color.White else LumaRed.copy(alpha = 0.78f)),
+        modifier = modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .drawWithCache {
+                val radiusPx = size.height / 2f
+                val glowStroke = 3.dp.toPx()
+                onDrawBehind {
+                    if (focused) {
+                        drawRoundRect(
+                            color = LumaRed.copy(alpha = 0.45f),
+                            cornerRadius = CornerRadius(radiusPx, radiusPx),
+                            style = Stroke(width = glowStroke * 2f)
+                        )
+                    }
+                }
+            }
+            .then(compactTouchTarget())
+            .clip(shape)
             .tvClickable(onFocusChangedState = { focused = it }, onClick = onClick)
     ) {
-        Text(label, color = LumaRed, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+        Text(
+            text = label,
+            color = if (focused) Color.White else LumaRed,
+            fontWeight = if (focused) FontWeight.Bold else FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+        )
     }
 }
 
@@ -4001,19 +4163,47 @@ internal fun SelectablePillOption(
 ) {
     val palette = LocalQuernPalette.current
     var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.04f else 1f,
+        animationSpec = tween(150, easing = FastOutSlowInEasing),
+        label = "pill_scale"
+    )
     val bg = when {
-        selected -> Color.White
-        focused -> Color.White.copy(alpha = 0.16f)
-        else -> Color.White.copy(alpha = 0.07f)
+        focused -> Color.White
+        selected -> palette.accent.copy(alpha = 0.24f)
+        else -> Color.White.copy(alpha = 0.06f)
     }
-    val fg = if (selected) Color(0xFF11151E) else LumaTextPrimary
+    val fg = when {
+        focused -> Color(0xFF11151E)
+        selected -> Color.White
+        else -> LumaTextPrimary
+    }
+    val border = when {
+        focused -> BorderStroke(2.dp, palette.focusRing)
+        selected -> BorderStroke(1.5.dp, palette.accent.copy(alpha = 0.78f))
+        else -> BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+    }
 
     val isCompact = LocalQuernLayout.current == QuernLayoutClass.COMPACT
     Surface(
         color = bg,
         shape = RoundedCornerShape(999.dp),
-        border = if (focused) BorderStroke(2.dp, palette.focusRing) else null,
+        border = border,
         modifier = modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .drawWithCache {
+                val radiusPx = size.height / 2f
+                val glowStroke = 2.5.dp.toPx()
+                onDrawBehind {
+                    if (focused) {
+                        drawRoundRect(
+                            color = palette.focusRing.copy(alpha = 0.36f),
+                            cornerRadius = CornerRadius(radiusPx, radiusPx),
+                            style = Stroke(width = glowStroke * 2f)
+                        )
+                    }
+                }
+            }
             .rememberSettingsControlFocus("pill:$label", searchPreferred = selected)
             .then(compactTouchTarget())
             .clip(RoundedCornerShape(999.dp))
@@ -4052,6 +4242,11 @@ private fun SettingToggleRow(
     val palette = LocalQuernPalette.current
     val isCompact = LocalQuernLayout.current == QuernLayoutClass.COMPACT
     var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (enabled && focused) 1.012f else 1f,
+        animationSpec = tween(150, easing = FastOutSlowInEasing),
+        label = "toggle_row_scale"
+    )
     val interactiveModifier = if (enabled) {
         Modifier.tvClickable(
             onFocusChangedState = { focused = it },
@@ -4064,11 +4259,25 @@ private fun SettingToggleRow(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .drawWithCache {
+                val radiusPx = 12.dp.toPx()
+                val glowStroke = 2.dp.toPx()
+                onDrawBehind {
+                    if (enabled && focused) {
+                        drawRoundRect(
+                            color = palette.focusRing.copy(alpha = 0.34f),
+                            cornerRadius = CornerRadius(radiusPx, radiusPx),
+                            style = Stroke(width = glowStroke * 2f)
+                        )
+                    }
+                }
+            }
             .then(if (enabled) Modifier.rememberSettingsControlFocus("toggle:$label") else Modifier)
             .clip(RoundedCornerShape(12.dp))
             .background(if (enabled && focused) palette.accent else Color.Transparent)
             .border(
-                width = if (enabled && focused) 2.5.dp else 0.dp,
+                width = if (enabled && focused) 2.dp else 0.dp,
                 color = if (enabled && focused) palette.focusRing else Color.Transparent,
                 shape = RoundedCornerShape(12.dp)
             )
@@ -4100,10 +4309,223 @@ private fun SettingToggleRow(
 
 private enum class ProfilePinAction {
     UNLOCK_SWITCH,
-    ENTER_MANAGE,
     REMOVE_PIN,
     CHANGE_PIN,
     DELETE_PROFILE
+}
+
+private val PROFILE_ROW_HEIGHT = 68.dp
+private val PROFILE_ROW_RADIUS = 14.dp
+private val PROFILE_ICON_ONLY_COL_WIDTH = 48.dp
+private val PROFILE_NAME_MIN_WIDTH = ProfileManagementPolicy.PROFILE_NAME_MIN_DP.dp
+private val PROFILE_BUTTON_HORIZONTAL_PADDING = 12.dp
+private val PROFILE_BUTTON_ICON_SIZE = 15.dp
+private val PROFILE_BUTTON_ICON_GAP = 5.dp
+private const val PROFILE_BUTTON_SLACK_DP = 4f
+
+@Composable
+private fun profileActionLabelStyle(bold: Boolean): TextStyle =
+    LocalTextStyle.current.merge(
+        TextStyle(
+            fontSize = 12.sp,
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold
+        )
+    )
+
+@Composable
+private fun ProfileRowActionButton(
+    icon: ImageVector,
+    label: String,
+    destructive: Boolean = false,
+    fixedWidth: Dp? = null,
+    iconOnly: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val palette = LocalQuernPalette.current
+    val isCompact = LocalQuernLayout.current == QuernLayoutClass.COMPACT
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.04f else 1f,
+        animationSpec = tween(150, easing = FastOutSlowInEasing),
+        label = "profile_action_scale"
+    )
+    val shape = RoundedCornerShape(999.dp)
+    val bg = when {
+        destructive && focused -> LumaRed
+        destructive -> LumaRed.copy(alpha = 0.06f)
+        focused -> Color.White
+        else -> Color.White.copy(alpha = 0.05f)
+    }
+    val fg = when {
+        destructive && focused -> Color.White
+        destructive -> LumaRed
+        focused -> Color(0xFF11151E)
+        else -> LumaTextPrimary
+    }
+    val border = when {
+        destructive && focused -> BorderStroke(2.dp, Color.White)
+        destructive -> BorderStroke(1.5.dp, LumaRed.copy(alpha = 0.78f))
+        focused -> BorderStroke(2.dp, palette.focusRing)
+        else -> BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
+    }
+    val glowColor = if (destructive) LumaRed else palette.focusRing
+
+    val sizeModifier = when {
+        iconOnly -> Modifier.size(fixedWidth ?: PROFILE_ICON_ONLY_COL_WIDTH)
+        fixedWidth != null -> Modifier.width(fixedWidth).height(36.dp)
+        else -> Modifier.heightIn(min = if (isCompact) 48.dp else 36.dp)
+    }
+
+    Surface(
+        color = bg,
+        shape = shape,
+        border = border,
+        modifier = modifier
+            .then(sizeModifier)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .drawWithCache {
+                val radiusPx = size.height / 2f
+                val glowStroke = 2.5.dp.toPx()
+                onDrawBehind {
+                    if (focused) {
+                        drawRoundRect(
+                            color = glowColor.copy(alpha = 0.38f),
+                            cornerRadius = CornerRadius(radiusPx, radiusPx),
+                            style = Stroke(width = glowStroke * 2f)
+                        )
+                    }
+                }
+            }
+            .clip(shape)
+            .tvClickable(
+                onFocusChangedState = { focused = it },
+                onClick = onClick
+            )
+    ) {
+        if (iconOnly) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = fg,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .padding(horizontal = PROFILE_BUTTON_HORIZONTAL_PADDING),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(PROFILE_BUTTON_ICON_GAP, Alignment.CenterHorizontally)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(PROFILE_BUTTON_ICON_SIZE)
+                )
+                Text(
+                    text = label,
+                    color = fg,
+                    style = profileActionLabelStyle(bold = focused),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddProfileListRow(
+    label: String,
+    isCompact: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val palette = LocalQuernPalette.current
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.015f else 1f,
+        animationSpec = tween(150, easing = FastOutSlowInEasing),
+        label = "add_profile_row_scale"
+    )
+    val shape = RoundedCornerShape(PROFILE_ROW_RADIUS)
+    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f) }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (isCompact) Modifier.heightIn(min = 64.dp) else Modifier.height(PROFILE_ROW_HEIGHT))
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .drawWithCache {
+                val radiusPx = PROFILE_ROW_RADIUS.toPx()
+                val strokePx = if (focused) 2.dp.toPx() else 1.5.dp.toPx()
+                val glowStroke = 2.5.dp.toPx()
+                onDrawBehind {
+                    if (focused) {
+                        drawRoundRect(
+                            color = palette.focusRing.copy(alpha = 0.36f),
+                            cornerRadius = CornerRadius(radiusPx, radiusPx),
+                            style = Stroke(width = glowStroke * 2f)
+                        )
+                    } else {
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.24f),
+                            cornerRadius = CornerRadius(radiusPx, radiusPx),
+                            style = Stroke(width = strokePx, pathEffect = dashEffect)
+                        )
+                    }
+                }
+            }
+            .clip(shape)
+            .background(if (focused) Color.White else Color.White.copy(alpha = 0.025f))
+            .then(if (focused) Modifier.border(2.dp, palette.focusRing, shape) else Modifier)
+            .tvClickable(
+                onFocusChangedState = { focused = it },
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .drawWithCache {
+                    val strokePx = 1.5.dp.toPx()
+                    onDrawBehind {
+                        drawCircle(
+                            color = if (focused) Color(0xFF11151E).copy(alpha = 0.35f) else Color.White.copy(alpha = 0.32f),
+                            style = Stroke(width = strokePx, pathEffect = dashEffect)
+                        )
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Add,
+                contentDescription = null,
+                tint = if (focused) Color(0xFF11151E) else LumaTextPrimary,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = label,
+            color = if (focused) Color(0xFF11151E) else LumaTextPrimary,
+            fontSize = 15.sp,
+            fontWeight = if (focused) FontWeight.Bold else FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -4116,8 +4538,9 @@ private fun ProfilesManagerSection(
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit
 ) {
     val palette = LocalQuernPalette.current
-    val s = LocalQuernStrings.current
-    var manageMode by remember { mutableStateOf(false) }
+    val layoutClass = LocalQuernLayout.current
+    val isTvLayout = layoutClass == QuernLayoutClass.TV
+    val isCompactLayout = layoutClass == QuernLayoutClass.COMPACT
     var showCreateDialog by remember { mutableStateOf(false) }
     var pinChallenge by remember { mutableStateOf<Pair<String, ProfilePinAction>?>(null) }
     var pendingPinChallenge by remember { mutableStateOf<Pair<String, ProfilePinAction>?>(null) }
@@ -4127,9 +4550,8 @@ private fun ProfilesManagerSection(
     var setPinTargetProfile by remember { mutableStateOf<UserProfile?>(null) }
     var renameProfileId by remember { mutableStateOf<String?>(null) }
     var avatarPickerProfileId by remember { mutableStateOf<String?>(null) }
-    val isTvLayout = LocalQuernLayout.current == QuernLayoutClass.TV
+    var confirmDeleteProfileId by remember { mutableStateOf<String?>(null) }
     val addProfileBtnFocus = remember { FocusRequester() }
-    val manageProfilesBtnFocus = remember { FocusRequester() }
     var lastDialogOpener by remember { mutableStateOf<FocusRequester?>(null) }
     val anyProfileDialogOpen = showCreateDialog ||
         pinChallenge != null ||
@@ -4137,15 +4559,10 @@ private fun ProfilesManagerSection(
         forgotPinProfileId != null ||
         failedMigrationProfileId != null ||
         setPinTargetProfile != null ||
-        avatarPickerProfileId != null || renameProfileId != null
+        avatarPickerProfileId != null ||
+        renameProfileId != null ||
+        confirmDeleteProfileId != null
     DialogFocusReturnEffect(isOpen = anyProfileDialogOpen, isTv = isTvLayout, openerFocus = lastDialogOpener)
-
-    // Deterministic single-profile authority for gating Manage Profiles when any profile is locked:
-    // Primary profile (index 0) if it is locked; otherwise the first locked profile in profile order.
-    val manageGateProfile: UserProfile? = remember(settings.profiles) {
-        val primary = settings.profiles.firstOrNull()
-        if (primary != null && primary.isLocked) primary else settings.profiles.firstOrNull { it.isLocked }
-    }
 
     fun requestPinChallenge(profile: UserProfile, action: ProfilePinAction) {
         when {
@@ -4172,7 +4589,6 @@ private fun ProfilesManagerSection(
             !live.isLocked -> {
                 when (action) {
                     ProfilePinAction.UNLOCK_SWITCH -> onUpdateSettings { it.copy(activeProfileId = live.id) }
-                    ProfilePinAction.ENTER_MANAGE -> manageMode = true
                     else -> Unit
                 }
             }
@@ -4191,16 +4607,38 @@ private fun ProfilesManagerSection(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(horizontal = if (isCompactLayout) 14.dp else 18.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = qString(R.string.profiles_section_header),
+                    color = LumaTextPrimary,
+                    fontSize = 16.sp,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = qString(R.string.profiles_count_of_max, settings.profiles.size, MAX_PROFILES),
+                    color = LumaTextSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
             if (pinMigrationState == PinMigrationState.MIGRATING) {
                 Text(
                     text = if (isAr) "جارٍ تأمين رموز PIN للملفات…" else "Securing profile PINs…",
                     color = palette.focusRing,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(bottom = 14.dp)
+                    modifier = Modifier.padding(bottom = 4.dp)
                 )
             } else if (pinMigrationState == PinMigrationState.FAILED) {
                 Text(
@@ -4209,175 +4647,271 @@ private fun ProfilesManagerSection(
                     color = LumaRed,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(bottom = 14.dp)
+                    modifier = Modifier.padding(bottom = 4.dp)
                 )
             }
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                settings.profiles.forEach { profile ->
-                    val selected = profile.id == settings.activeProfileId
-                    var focused by remember { mutableStateOf(false) }
-                    val avatarFocus = remember(profile.id) { FocusRequester() }
-                    val nameChipFocus = remember(profile.id) { FocusRequester() }
-                    val pictureChipFocus = remember(profile.id) { FocusRequester() }
-                    val pinChipFocus = remember(profile.id) { FocusRequester() }
-                    val deleteChipFocus = remember(profile.id) { FocusRequester() }
-                    val avatarColor = Color(profile.avatarColorHex)
-                    val avatarScale by animateFloatAsState(
-                        targetValue = if (focused) 1.05f else 1f,
-                        animationSpec = tween(150, easing = FastOutSlowInEasing),
-                        label = "profile_scale"
-                    )
+            settings.profiles.forEachIndexed { index, profile ->
+                val isMain = ProfileManagementPolicy.isMainProfile(settings.profiles, profile.id)
+                val isActive = profile.id == settings.activeProfileId
+                val canDelete = ProfileManagementPolicy.canDeleteProfile(settings.profiles, profile.id)
+                val editNameFocus = remember(profile.id) { FocusRequester() }
+                val pictureFocus = remember(profile.id) { FocusRequester() }
+                val pinFocus = remember(profile.id) { FocusRequester() }
+                val deleteFocus = remember(profile.id) { FocusRequester() }
+                val rowShape = RoundedCornerShape(PROFILE_ROW_RADIUS)
+                val rowBg = if (isActive) Color.White.copy(alpha = 0.085f) else Color.White.copy(alpha = 0.035f)
+                val rowBorder = if (isActive) palette.accent.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.08f)
 
+                val onEditName: () -> Unit = {
+                    lastDialogOpener = editNameFocus
+                    renameProfileId = profile.id
+                }
+                val onPickPicture: () -> Unit = {
+                    lastDialogOpener = pictureFocus
+                    avatarPickerProfileId = profile.id
+                }
+                val onToggleLock: () -> Unit = {
+                    lastDialogOpener = pinFocus
+                    if (profile.isLocked) {
+                        managePinOptionsProfileId = profile.id
+                    } else {
+                        setPinTargetProfile = profile
+                    }
+                }
+                val onRequestDelete: () -> Unit = {
+                    if (canDelete) {
+                        lastDialogOpener = deleteFocus
+                        if (profile.isLocked) {
+                            requestPinChallenge(profile, ProfilePinAction.DELETE_PROFILE)
+                        } else {
+                            confirmDeleteProfileId = profile.id
+                        }
+                    }
+                }
+                val onSwitchProfile: () -> Unit = {
+                    if (!isActive) {
+                        if (profile.isLocked) {
+                            requestPinChallenge(profile, ProfilePinAction.UNLOCK_SWITCH)
+                        } else {
+                            onUpdateSettings { it.copy(activeProfileId = profile.id) }
+                        }
+                    }
+                }
+
+                if (isCompactLayout) {
                     Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.width(102.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(rowShape)
+                            .background(rowBg)
+                            .border(1.dp, rowBorder, rowShape)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .size(90.dp)
-                                .focusRequester(avatarFocus)
-                                .graphicsLayer { scaleX = avatarScale; scaleY = avatarScale }
-                                .tvClickable(
-                                    onFocusChangedState = { focused = it },
-                                    onClick = {
-                                        if (manageMode) {
-                                            lastDialogOpener = avatarFocus
-                                            if (profile.isLocked) {
-                                                // Never clear PIN directly; open Change / Remove / Forgot PIN options requiring current PIN
-                                                managePinOptionsProfileId = profile.id
-                                            } else {
-                                                setPinTargetProfile = profile
-                                            }
-                                        } else {
-                                            if (profile.isLocked && profile.id != settings.activeProfileId) {
-                                                lastDialogOpener = avatarFocus
-                                                requestPinChallenge(profile, ProfilePinAction.UNLOCK_SWITCH)
-                                            } else {
-                                                onUpdateSettings { it.copy(activeProfileId = profile.id) }
-                                            }
-                                        }
-                                    }
-                                ),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .tvClickable(onClick = onSwitchProfile),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(86.dp)
-                                    .clip(CircleShape)
-                                    .border(
-                                        width = if (focused) 4.dp else if (selected) 3.dp else 3.dp,
-                                        color = when {
-                                            focused -> palette.focusRing
-                                            selected -> Color.White
-                                            else -> avatarColor.copy(alpha = 0.45f)
-                                        },
-                                        shape = CircleShape
-                                    ),
-                                contentAlignment = Alignment.Center
+                            ProfileAvatarWithBadges(
+                                profile = profile,
+                                size = 48.dp,
+                                fontSizeSp = 17f,
+                                isMainProfile = isMain,
+                                isActiveProfile = isActive,
+                                badgeSize = 19.dp
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                ProfileAvatarCircle(profile, size = 86.dp, fontSizeSp = 28f)
-                            }
-
-                            // Bottom-right dark circular Lock badge (matches reference screenshot!)
-                            if (profile.isLocked) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF151921))
-                                        .border(1.5.dp, Color.Black, CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
+                                Text(
+                                    text = profile.name,
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (profile.isLocked) {
                                     Icon(
                                         imageVector = Icons.Default.Lock,
-                                        contentDescription = qString(R.string.a11y_locked),
-                                        tint = Color(0xFFD0D5DD),
+                                        contentDescription = null,
+                                        tint = LumaTextSecondary,
                                         modifier = Modifier.size(14.dp)
                                     )
                                 }
-                            } else if (selected) {
-                                SelectedCheckBadge(
-                                    modifier = Modifier.align(Alignment.BottomEnd),
-                                    badgeSize = 26.dp,
-                                    contentDescription = qString(R.string.a11y_active)
+                            }
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            ProfileRowActionButton(
+                                icon = Icons.Default.Edit,
+                                label = qString(R.string.profile_edit_name),
+                                modifier = Modifier.focusRequester(editNameFocus),
+                                onClick = onEditName
+                            )
+                            ProfileRowActionButton(
+                                icon = Icons.Default.Face,
+                                label = qString(R.string.profile_picture_label),
+                                modifier = Modifier.focusRequester(pictureFocus),
+                                onClick = onPickPicture
+                            )
+                            ProfileRowActionButton(
+                                icon = if (profile.isLocked) Icons.Default.LockOpen else Icons.Default.Lock,
+                                label = qString(if (profile.isLocked) R.string.profile_unlock_action else R.string.profile_lock_action),
+                                modifier = Modifier.focusRequester(pinFocus),
+                                onClick = onToggleLock
+                            )
+                            if (canDelete) {
+                                ProfileRowActionButton(
+                                    icon = Icons.Default.Delete,
+                                    label = qString(R.string.profile_delete_action),
+                                    destructive = true,
+                                    modifier = Modifier.focusRequester(deleteFocus),
+                                    onClick = onRequestDelete
                                 )
                             }
                         }
-
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = profile.name,
-                            color = if (focused || selected) Color.White else LumaTextSecondary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center
-                        )
-
-                        if (manageMode) {
-                            Spacer(Modifier.height(8.dp))
-                            SelectablePillOption(
-                                label = qString(R.string.profile_name_label),
-                                selected = false,
-                                modifier = Modifier.focusRequester(nameChipFocus)
-                            ) {
-                                lastDialogOpener = nameChipFocus
-                                renameProfileId = profile.id
+                    }
+                } else {
+                    val textMeasurer = rememberTextMeasurer()
+                    val density = LocalDensity.current
+                    val labelMeasureStyle = profileActionLabelStyle(bold = true)
+                    val editNameLabel = qString(R.string.profile_edit_name)
+                    val pictureLabel = qString(R.string.profile_picture_label)
+                    val lockLabel = qString(R.string.profile_lock_action)
+                    val unlockLabel = qString(R.string.profile_unlock_action)
+                    val deleteLabel = qString(R.string.profile_delete_action)
+                    val measuredColWidthsDp = remember(
+                        editNameLabel, pictureLabel, lockLabel, unlockLabel, deleteLabel,
+                        labelMeasureStyle, density.density, density.fontScale
+                    ) {
+                        fun buttonWidthDp(vararg labels: String): Float {
+                            val maxTextPx = labels.maxOf { text ->
+                                textMeasurer.measure(text = text, style = labelMeasureStyle, maxLines = 1).size.width
                             }
-                            Spacer(Modifier.height(6.dp))
-                            MiniActionChip(
-                                icon = Icons.Default.Face,
-                                label = qString(R.string.profile_picture_label),
-                                tint = palette.focusRing,
-                                modifier = Modifier.focusRequester(pictureChipFocus),
-                                onClick = {
-                                    lastDialogOpener = pictureChipFocus
-                                    avatarPickerProfileId = profile.id
-                                }
+                            val textDp = with(density) { maxTextPx.toDp().value }
+                            // icon (15dp) + icon-to-text gap (5dp) + 12dp padding each side (24dp) + 4dp focus/border slack
+                            return ceil(textDp) + PROFILE_BUTTON_ICON_SIZE.value + PROFILE_BUTTON_ICON_GAP.value +
+                                (PROFILE_BUTTON_HORIZONTAL_PADDING.value * 2f) + PROFILE_BUTTON_SLACK_DP
+                        }
+                        listOf(
+                            buttonWidthDp(editNameLabel),
+                            buttonWidthDp(pictureLabel),
+                            buttonWidthDp(lockLabel, unlockLabel),
+                            buttonWidthDp(deleteLabel)
+                        )
+                    }
+
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val tier = ProfileManagementPolicy.chooseRowButtonTier(
+                            availableWidthDp = maxWidth.value,
+                            columnWidthsDp = measuredColWidthsDp
+                        )
+                        val useIconOnlyButtons = tier == ProfileRowButtonTier.ICON_ONLY
+                        val buttonGap = if (useIconOnlyButtons) 6.dp else ProfileManagementPolicy.PROFILE_BUTTON_GAP_DP.dp
+                        val editColW = if (useIconOnlyButtons) PROFILE_ICON_ONLY_COL_WIDTH else measuredColWidthsDp[0].dp
+                        val pictureColW = if (useIconOnlyButtons) PROFILE_ICON_ONLY_COL_WIDTH else measuredColWidthsDp[1].dp
+                        val lockColW = if (useIconOnlyButtons) PROFILE_ICON_ONLY_COL_WIDTH else measuredColWidthsDp[2].dp
+                        val deleteColW = if (useIconOnlyButtons) PROFILE_ICON_ONLY_COL_WIDTH else measuredColWidthsDp[3].dp
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(PROFILE_ROW_HEIGHT)
+                                .clip(rowShape)
+                                .background(rowBg)
+                                .border(1.dp, rowBorder, rowShape)
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ProfileAvatarWithBadges(
+                                profile = profile,
+                                size = 48.dp,
+                                fontSizeSp = 17f,
+                                isMainProfile = isMain,
+                                isActiveProfile = isActive,
+                                badgeSize = 19.dp
                             )
-                            Spacer(Modifier.height(6.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                MiniActionChip(
-                                    icon = if (profile.isLocked) Icons.Default.LockOpen else Icons.Default.Lock,
-                                    label = if (profile.isLocked) (if (isAr) "الرمز" else "PIN") else (if (isAr) "قفل" else "Lock"),
-                                    tint = if (profile.isLocked) LumaGreen else palette.focusRing,
-                                    modifier = Modifier.focusRequester(pinChipFocus),
-                                    onClick = {
-                                        lastDialogOpener = pinChipFocus
-                                        if (profile.isLocked) {
-                                            // Require current PIN via Change / Remove / Forgot options; never clear silently
-                                            managePinOptionsProfileId = profile.id
-                                        } else {
-                                            setPinTargetProfile = profile
-                                        }
-                                    }
+                            Spacer(Modifier.width(12.dp))
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .widthIn(min = PROFILE_NAME_MIN_WIDTH),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = profile.name,
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
-                                if (settings.profiles.size > 1) {
-                                    MiniActionChip(
-                                        icon = Icons.Default.Delete,
-                                        label = "",
-                                        tint = LumaRed,
-                                        contentDescription = qString(R.string.profile_delete_cd),
-                                        modifier = Modifier.focusRequester(deleteChipFocus),
-                                        onClick = {
-                                            if (profile.isLocked) {
-                                                lastDialogOpener = deleteChipFocus
-                                                requestPinChallenge(profile, ProfilePinAction.DELETE_PROFILE)
-                                            } else {
-                                                onUpdateSettings { st ->
-                                                    val remaining = st.profiles.filterNot { it.id == profile.id }
-                                                    val nextActive = if (st.activeProfileId == profile.id) remaining.first().id else st.activeProfileId
-                                                    st.copy(profiles = remaining, activeProfileId = nextActive)
-                                                }
-                                            }
-                                        }
+                                if (profile.isLocked) {
+                                    Icon(
+                                        imageVector = Icons.Default.Lock,
+                                        contentDescription = null,
+                                        tint = LumaTextSecondary,
+                                        modifier = Modifier.size(14.dp)
                                     )
+                                }
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(buttonGap),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ProfileRowActionButton(
+                                    icon = Icons.Default.Edit,
+                                    label = editNameLabel,
+                                    fixedWidth = editColW,
+                                    iconOnly = useIconOnlyButtons,
+                                    modifier = Modifier
+                                        .then(if (index == 0) Modifier.settingsPaneEntry() else Modifier)
+                                        .focusRequester(editNameFocus),
+                                    onClick = onEditName
+                                )
+                                ProfileRowActionButton(
+                                    icon = Icons.Default.Face,
+                                    label = pictureLabel,
+                                    fixedWidth = pictureColW,
+                                    iconOnly = useIconOnlyButtons,
+                                    modifier = Modifier.focusRequester(pictureFocus),
+                                    onClick = onPickPicture
+                                )
+                                ProfileRowActionButton(
+                                    icon = if (profile.isLocked) Icons.Default.LockOpen else Icons.Default.Lock,
+                                    label = if (profile.isLocked) unlockLabel else lockLabel,
+                                    fixedWidth = lockColW,
+                                    iconOnly = useIconOnlyButtons,
+                                    modifier = Modifier.focusRequester(pinFocus),
+                                    onClick = onToggleLock
+                                )
+                                if (canDelete) {
+                                    ProfileRowActionButton(
+                                        icon = Icons.Default.Delete,
+                                        label = deleteLabel,
+                                        destructive = true,
+                                        fixedWidth = deleteColW,
+                                        iconOnly = useIconOnlyButtons,
+                                        modifier = Modifier.focusRequester(deleteFocus),
+                                        onClick = onRequestDelete
+                                    )
+                                } else {
+                                    // Reserve the Delete column on the main profile so columns stay aligned.
+                                    Spacer(Modifier.width(deleteColW))
                                 }
                             }
                         }
@@ -4385,43 +4919,51 @@ private fun ProfilesManagerSection(
                 }
             }
 
-            Spacer(Modifier.height(26.dp))
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SelectablePillOption(
-                    label = if (manageMode) (if (isAr) "تم" else "Done") else s.manageProfilesLabel,
-                    selected = manageMode,
-                    modifier = Modifier.settingsPaneEntry().focusRequester(manageProfilesBtnFocus),
+            if (settings.profiles.size < MAX_PROFILES) {
+                AddProfileListRow(
+                    label = qString(R.string.profile_add_new_row),
+                    isCompact = isCompactLayout,
+                    modifier = Modifier.focusRequester(addProfileBtnFocus),
                     onClick = {
-                        if (manageMode) {
-                            manageMode = false
-                        } else if (manageGateProfile != null) {
-                            lastDialogOpener = manageProfilesBtnFocus
-                            requestPinChallenge(manageGateProfile, ProfilePinAction.ENTER_MANAGE)
-                        } else {
-                            manageMode = true
-                        }
+                        lastDialogOpener = addProfileBtnFocus
+                        showCreateDialog = true
                     }
                 )
-                if (manageMode && settings.profiles.size < MAX_PROFILES) {
-                    SelectablePillOption(
-                        label = "+ ${s.addProfileLabel}",
-                        selected = true,
-                        modifier = Modifier.focusRequester(addProfileBtnFocus),
-                        onClick = {
-                            lastDialogOpener = addProfileBtnFocus
-                            showCreateDialog = true
-                        }
-                    )
-                }
             }
         }
     }
 
     val profileScope = rememberCoroutineScope()
+
+    settings.profiles.firstOrNull { it.id == confirmDeleteProfileId }?.let { target ->
+        val cancelFocus = remember { FocusRequester() }
+        AlertDialog(
+            onDismissRequest = { confirmDeleteProfileId = null },
+            title = { Text(qString(R.string.profile_delete_confirm_title, target.name)) },
+            text = { Text(qString(R.string.profile_delete_confirm_body)) },
+            dismissButton = {
+                LaunchedEffect(Unit) {
+                    if (isTvLayout) {
+                        withFrameNanos { }
+                        runCatching { cancelFocus.requestFocus() }
+                    }
+                }
+                SelectablePillOption(
+                    label = qString(R.string.common_cancel),
+                    selected = false,
+                    modifier = Modifier.focusRequester(cancelFocus)
+                ) {
+                    confirmDeleteProfileId = null
+                }
+            },
+            confirmButton = {
+                DestructiveSettingsPill(qString(R.string.profile_delete_action)) {
+                    confirmDeleteProfileId = null
+                    onUpdateSettings { st -> ProfileManagementPolicy.deleteProfileSafely(st, target.id) }
+                }
+            }
+        )
+    }
 
     settings.profiles.firstOrNull { it.id == renameProfileId }?.let { profile ->
         var name by remember(profile.id) { mutableStateOf(profile.name) }
@@ -4615,9 +5157,6 @@ private fun ProfilesManagerSection(
         val (dialogTitle, dialogSubtitle) = when (action) {
             ProfilePinAction.UNLOCK_SWITCH ->
                 qString(R.string.profile_unlock_title, target.name) to qString(R.string.profile_unlock_subtitle)
-            ProfilePinAction.ENTER_MANAGE ->
-                (if (isAr) "التحقق لإدارة الملفات" else "Verify PIN to Manage Profiles") to
-                    (if (isAr) "أدخل رمز PIN الحالي لملف ${target.name}" else "Enter current PIN for ${target.name}")
             ProfilePinAction.REMOVE_PIN ->
                 (if (isAr) "تأكيد إزالة رمز PIN" else "Verify Current PIN") to
                     (if (isAr) "أدخل الرمز الحالي لإزالة القفل عن ${target.name}" else "Enter current PIN to remove lock on ${target.name}")
@@ -4645,9 +5184,6 @@ private fun ProfilesManagerSection(
                     ProfilePinAction.UNLOCK_SWITCH -> {
                         onUpdateSettings { it.copy(activeProfileId = target.id) }
                     }
-                    ProfilePinAction.ENTER_MANAGE -> {
-                        manageMode = true
-                    }
                     ProfilePinAction.REMOVE_PIN -> {
                         onUpdateSettings { st ->
                             st.copy(
@@ -4662,11 +5198,7 @@ private fun ProfilesManagerSection(
                     }
                     ProfilePinAction.DELETE_PROFILE -> {
                         onUpdateSettings { st ->
-                            if (st.profiles.size <= 1) st else {
-                                val remaining = st.profiles.filterNot { it.id == target.id }
-                                val nextActive = if (st.activeProfileId == target.id) remaining.first().id else st.activeProfileId
-                                st.copy(profiles = remaining, activeProfileId = nextActive)
-                            }
+                            ProfileManagementPolicy.deleteProfileSafely(st, target.id)
                         }
                     }
                 }

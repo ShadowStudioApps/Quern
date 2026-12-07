@@ -1400,6 +1400,7 @@ fun LumaMediaCarouselRow(
     watchedMovieIds: Set<String> = emptySet(),
     fallbackPosterLookup: ((MediaItem) -> String?)? = null,
     onItemClick: (MediaItem) -> Unit,
+    onItemLongClick: ((MediaItem) -> Unit)? = null,
     onItemFocused: ((MediaItem, Int) -> Unit)? = null,
     onPreloadNextItems: ((List<MediaItem>) -> Unit)? = null,
     firstItemFocusRequester: FocusRequester? = null,
@@ -1522,6 +1523,9 @@ fun LumaMediaCarouselRow(
                         readyBadgeLabel = readyBadgeLabel,
                         isWatched = isWatched,
                         fallbackPosterUrl = fallbackPosterUrl,
+                        onLongClick = if (onItemLongClick != null && !row.id.startsWith("collection_") && !item.id.startsWith("folder_")) {
+                            { onItemLongClick(item) }
+                        } else null,
                         onClick = {
                             onSaveScroll?.invoke(rowListState.firstVisibleItemIndex, rowListState.firstVisibleItemScrollOffset)
                             onItemSelectedKey?.invoke(itemKey, index)
@@ -1570,6 +1574,7 @@ fun LumaPosterCard(
     readyBadgeLabel: String? = null,
     isWatched: Boolean = false,
     fallbackPosterUrl: String? = null,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
     onFocused: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -1640,6 +1645,7 @@ fun LumaPosterCard(
             .tvClickable(
                 onFocusChangedState = { isFocused = it },
                 onFocused = { onFocused?.invoke() },
+                onLongClick = onLongClick,
                 onClick = onClick
             )
     ) {
@@ -1795,9 +1801,11 @@ fun LumaPosterCard(
         }
 
         if (showPosterLabels) {
+            // Fixed height so focused/unfocused cards always have identical layout bounds.
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(33.dp)
                     .padding(horizontal = 2.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {

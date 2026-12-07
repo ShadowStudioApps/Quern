@@ -63,6 +63,7 @@ import com.quern.app.R
 import com.quern.app.domain.model.UserProfile
 import com.quern.app.ui.components.LocalQuernLayout
 import com.quern.app.ui.components.ProfileAvatarCircle
+import com.quern.app.ui.components.ProfileAvatarWithBadges
 import com.quern.app.ui.components.ProfileBackgroundLayer
 import com.quern.app.ui.components.QuernBrandMark
 import com.quern.app.ui.components.QuernLayoutClass
@@ -416,7 +417,6 @@ fun ProfilePickerScreen(
                                         val glow = Brush.radialGradient(listOf(tint.copy(alpha = if (focused) 0.42f else 0.12f), Color.Transparent), radius = radius)
                                         onDrawBehind { drawCircle(glow, radius) }
                                     }
-                                    .clip(CircleShape)
                                     .border(
                                         width = if (focused) 2.dp else 0.dp,
                                         color = if (focused) Color.White else Color.Transparent,
@@ -424,7 +424,14 @@ fun ProfilePickerScreen(
                                     )
                                     .padding(if (focused) 2.dp else 0.dp)
                             ) {
-                                ProfileAvatarCircle(profile, size = avatarSize, fontSizeSp = avatarFontSp)
+                                ProfileAvatarWithBadges(
+                                    profile = profile,
+                                    size = avatarSize,
+                                    fontSizeSp = avatarFontSp,
+                                    isMainProfile = ProfileManagementPolicy.isMainProfile(profiles, profile.id),
+                                    isActiveProfile = profile.id == activeProfileId,
+                                    badgeSize = if (isCompact) 22.dp else 26.dp
+                                )
                             }
                             Spacer(Modifier.height(14.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {

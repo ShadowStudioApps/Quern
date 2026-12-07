@@ -106,7 +106,8 @@ fun SearchScreen(
     onExitToSidebar: (() -> Unit)? = null,
     personTitle: String? = null,
     folderTitle: String? = null,
-    onItemClick: (MediaItem) -> Unit
+    onItemClick: (MediaItem) -> Unit,
+    onItemLongClick: ((MediaItem) -> Unit)? = null
 ) {
     val palette = LocalQuernPalette.current
     val layout = LocalQuernLayout.current
@@ -377,6 +378,9 @@ fun SearchScreen(
                                 fillGridWidth = false,
                                 isWatched = WatchedPolicy.isMovieWatched(item, watchedMovieIds),
                                 fallbackPosterUrl = fallbackPosterUrl,
+                                onLongClick = if (onItemLongClick != null && !item.id.startsWith("folder_")) {
+                                    { onItemLongClick(item) }
+                                } else null,
                                 onClick = {
                                     screenMemory?.recordSearchTarget(itemKey, index)
                                     onItemClick(item)

@@ -9,6 +9,7 @@ import com.quern.app.ui.screens.LocalPlugins
 import com.quern.app.ui.screens.PluginsUi
 import com.quern.app.ui.screens.clearProfilePin
 import com.quern.app.ui.screens.addAndActivateProfile
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -80,10 +81,12 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
@@ -104,6 +107,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
+import com.quern.app.data.WatchedPolicy
 import com.quern.app.data.metadata.IntroDbClient
 import com.quern.app.data.metadata.MkvChapterReader
 import com.quern.app.player.SkipSegmentPolicy
@@ -113,6 +117,7 @@ import com.quern.app.domain.model.AppThemePreset
 import com.quern.app.domain.model.ContinueWatchingAction
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaType
+import com.quern.app.domain.model.WatchProgress
 import com.quern.app.player.QuernPlayerScreen
 import com.quern.app.player.SeriesPlaybackPolicy
 import com.quern.app.ui.components.AmbientBlurredBackdrop
@@ -120,6 +125,11 @@ import com.quern.app.ui.components.ContentFocusMemory
 import com.quern.app.ui.components.DeviceLinkApproveDialog
 import com.quern.app.ui.components.DiagnosticReportDialog
 import com.quern.app.ui.components.HomeAmbientBackdropState
+import com.quern.app.ui.components.CardActionMenuDialog
+import com.quern.app.ui.components.CardActionMenuPolicy
+import com.quern.app.ui.components.CardActionTarget
+import com.quern.app.ui.components.CardMenuAction
+import com.quern.app.ui.components.ContinueWatchingRemovalFocusTarget
 import com.quern.app.ui.components.LocalContentFocusMemory
 import com.quern.app.ui.components.LocalHomeAmbientBackdrop
 import com.quern.app.ui.components.QuernAlertDialog
@@ -240,6 +250,9 @@ fun QuernApp(
         val detailsBackStack = remember { DetailsBackStack() }
         var pendingDetailRestore by remember { mutableStateOf<DetailsBackStackEntry?>(null) }
         var detailRestoreNonce by remember { mutableIntStateOf(0) }
+        // Single host for the poster / Continue Watching long-press menu so opening it never recomposes rows.
+        var cardMenuTarget by remember { mutableStateOf<CardActionTarget?>(null) }
+        var cardMenuRelatedSnapshot by remember { mutableStateOf<DetailsBackStackEntry?>(null) }
         var showDiagnosticReportDialog by remember { mutableStateOf(false) }
         var openFolder by remember(settings.activeProfileId) {
             mutableStateOf<CollectionFolder?>(null)
@@ -374,6 +387,9 @@ fun QuernApp(
             handleDetailBack()
         }
         BackHandler(enabled = !showingDetail && currentTab != QuernTab.HOME) {
+            if (com.quern.app.BuildConfig.DEBUG) {
+                Log.d("QuernFocus", "BACK consumed=QuernApp.BackHandler before=tab:$currentTab after=tab:HOME")
+            }
             currentTab = QuernTab.HOME
             railFocusSyncSignal += 1
         }
@@ -699,82 +715,25 @@ fun QuernApp(
         }
 
         val content: @Composable () -> Unit = {
-            AnimatedContent(
-                targetState = Pair(showingDetail, currentTab),
-                transitionSpec = {
-                    fadeIn(tween(150, easing = FastOutSlowInEasing))
-                        .togetherWith(fadeOut(tween(100, easing = FastOutSlowInEasing)))
-                },
-                label = "mainScreenTransition"
-            ) { (isDetail, tab) ->
-                if (isDetail) {
-                    val detailState by viewModel.detailState.collectAsState()
-                    val detailItemId = detailState.detail?.item?.id.orEmpty()
-                    val isFav by viewModel.repository.observeIsFavorite(detailItemId).collectAsState(initial = false)
-                    DisposableEffect(Unit) {
-                        onDispose { viewModel.releasePluginSandbox() }
-                    }
-                    val watchedEpIds by viewModel.watchedEpisodeIds.collectAsState()
-                    val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
-                    val episodeProgressMap by viewModel.episodeProgressMap.collectAsState()
-                    DetailScreen(
-                        state = detailState,
-                        isFavorite = isFav,
-                        isTv = isTv,
-                        cardSize = settings.cardSize,
-                        cardShape = settings.cardShape,
-                        cardCorner = settings.cardCorner,
-                        showPosterLabels = settings.showPosterLabels,
-                        hideEpisodeSpoilers = settings.hideEpisodeSpoilers,
-                        watchedEpisodeIds = watchedEpIds,
-                        watchedMovieIds = watchedMovieIds,
-                        episodeProgressMap = episodeProgressMap,
-                        pendingRestore = pendingDetailRestore,
-                        restoreNonce = detailRestoreNonce,
-                        onRestoreConsumed = { pendingDetailRestore = null },
-                        onBack = handleDetailBack,
-                        onOpenRelatedItem = openRelatedDetail,
-                        onToggleFavorite = { item -> viewModel.toggleFavorite(item, isFav) },
-                        onToggleMovieWatched = { item, markWatched ->
-                            viewModel.toggleMovieWatched(item, markWatched)
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Keep the active tab (especially Home) alive while Details is open so BACK
+                // never rebuilds all Home rows from scratch (~1s freeze). Hidden tabs do zero
+                // drawing (alpha = 0f) and cannot steal focus (canFocus = false).
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = if (showingDetail) 0f else 1f }
+                        .focusProperties { canFocus = !showingDetail }
+                ) {
+                    AnimatedContent(
+                        targetState = currentTab,
+                        transitionSpec = {
+                            fadeIn(tween(150, easing = FastOutSlowInEasing))
+                                .togetherWith(fadeOut(tween(100, easing = FastOutSlowInEasing)))
                         },
-                        onToggleEpisodeWatched = { ep, markWatched ->
-                            detailState.detail?.let { viewModel.toggleEpisodeWatched(it, ep, markWatched) }
-                        },
-                        onToggleSeasonWatched = { season, markWatched ->
-                            detailState.detail?.let { viewModel.toggleSeasonWatched(it, season, markWatched) }
-                        },
-                        onToggleSeriesWatched = { markWatched ->
-                            detailState.detail?.let { viewModel.toggleSeriesWatched(it, markWatched) }
-                        },
-                        onSelectSeason = { viewModel.selectSeason(it) },
-                        onSelectEpisode = { viewModel.selectEpisode(it) },
-                        onPlayStream = { viewModel.playStream(it) },
-                        onPlayBestSource = { startOver, onNoPlayable ->
-                            viewModel.playBestSource(startOver = startOver, onNoPlayableSource = onNoPlayable)
-                        },
-                        onCastClick = { personName, personId ->
-                            detailsBackStack.clear()
-                            pendingDetailRestore = null
-                            viewModel.closeDetail()
-                            showingDetail = false
-                            screenMemory.searchPendingRestore = null
-                            viewModel.openCastResults(personName, personId)
-                            currentTab = QuernTab.SEARCH
-                        },
-                        onDebugTestFailover = if (com.quern.app.BuildConfig.DEBUG) {
-                            val fixtureId = context.resources.getIdentifier("debug_failover_url", "string", context.packageName)
-                            if (fixtureId == 0) null else {
-                                { onNoPlayable ->
-                                    viewModel.debugPlayWithBrokenFirstSource(context.getString(fixtureId), onNoPlayable)
-                                }
-                            }
-                        } else {
-                            null
-                        }
-                    )
-                } else {
-                    when (tab) {
+                        label = "mainTabTransition"
+                    ) { tab ->
+                        when (tab) {
                         QuernTab.HOME -> {
                             val folder = openFolder
                             if (folder == null) {
@@ -813,12 +772,22 @@ fun QuernApp(
                                                 }
                                         } else openItemDetail(item)
                                     },
+                                    onItemLongClick = { item ->
+                                        if (!item.id.startsWith("folder_")) {
+                                            cardMenuRelatedSnapshot = null
+                                            cardMenuTarget = CardActionTarget.Poster(item)
+                                        }
+                                    },
                                     onContinueClick = { progress ->
                                         val resumedDirect = settings.continueWatchingAction == ContinueWatchingAction.RESUME_DIRECT &&
                                             viewModel.resumeWatchProgress(progress)
                                         if (!resumedDirect) {
                                             openItemDetail(SeriesPlaybackPolicy.continueWatchingDetailItem(progress))
                                         }
+                                    },
+                                    onContinueLongClick = { progress, idx ->
+                                        cardMenuRelatedSnapshot = null
+                                        cardMenuTarget = CardActionTarget.ContinueWatching(progress, idx)
                                     },
                                     onResumeDirect = { progress ->
                                         if (!viewModel.resumeWatchProgress(progress)) {
@@ -903,7 +872,11 @@ fun QuernApp(
                                     showPosterLabels = settings.showPosterLabels,
                                     watchedMovieIds = watchedMovieIds,
                                     screenMemory = folderMemory, folderTitle = folder.title,
-                                    onQueryChange = {}, onSearchSubmit = {}, onItemClick = openItemDetail
+                                    onQueryChange = {}, onSearchSubmit = {}, onItemClick = openItemDetail,
+                                    onItemLongClick = { item ->
+                                        cardMenuRelatedSnapshot = null
+                                        cardMenuTarget = CardActionTarget.Poster(item)
+                                    }
                                 )
                             }
                         }
@@ -929,7 +902,11 @@ fun QuernApp(
                                 onQueryChange = { viewModel.updateSearchQuery(it) },
                                 onExitToSidebar = { railFocusSyncSignal += 1 },
                                 onSearchSubmit = { viewModel.performSearch() },
-                                onItemClick = openItemDetail
+                                onItemClick = openItemDetail,
+                                onItemLongClick = { item ->
+                                    cardMenuRelatedSnapshot = null
+                                    cardMenuTarget = CardActionTarget.Poster(item)
+                                }
                             )
                         }
 
@@ -956,6 +933,10 @@ fun QuernApp(
                                 watchedMovieIds = watchedMovieIds,
                                 screenMemory = screenMemory,
                                 onItemClick = openItemDetail,
+                                onItemLongClick = { item ->
+                                    cardMenuRelatedSnapshot = null
+                                    cardMenuTarget = CardActionTarget.Poster(item)
+                                },
                                 onRefreshCloud = { viewModel.refreshCloudLibrary() },
                                 onPlayCloudItem = { viewModel.playCloudItem(it) },
                                 onBrowseWebDav = { srvId, path -> viewModel.browseWebDav(srvId, path) },
@@ -1103,6 +1084,80 @@ fun QuernApp(
                         }
                     }
                 }
+                }
+
+                if (showingDetail) {
+                    val detailState by viewModel.detailState.collectAsState()
+                    val detailItemId = detailState.detail?.item?.id.orEmpty()
+                    val isFav by viewModel.repository.observeIsFavorite(detailItemId).collectAsState(initial = false)
+                    DisposableEffect(Unit) {
+                        onDispose { viewModel.releasePluginSandbox() }
+                    }
+                    val watchedEpIds by viewModel.watchedEpisodeIds.collectAsState()
+                    val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
+                    val episodeProgressMap by viewModel.episodeProgressMap.collectAsState()
+                    DetailScreen(
+                        state = detailState,
+                        isFavorite = isFav,
+                        isTv = isTv,
+                        cardSize = settings.cardSize,
+                        cardShape = settings.cardShape,
+                        cardCorner = settings.cardCorner,
+                        showPosterLabels = settings.showPosterLabels,
+                        hideEpisodeSpoilers = settings.hideEpisodeSpoilers,
+                        watchedEpisodeIds = watchedEpIds,
+                        watchedMovieIds = watchedMovieIds,
+                        episodeProgressMap = episodeProgressMap,
+                        pendingRestore = pendingDetailRestore,
+                        restoreNonce = detailRestoreNonce,
+                        onRestoreConsumed = { pendingDetailRestore = null },
+                        onBack = handleDetailBack,
+                        onOpenRelatedItem = openRelatedDetail,
+                        onRelatedItemLongClick = { recItem, snapshot ->
+                            cardMenuRelatedSnapshot = snapshot
+                            cardMenuTarget = CardActionTarget.Poster(recItem)
+                        },
+                        onToggleFavorite = { item -> viewModel.toggleFavorite(item, isFav) },
+                        onToggleMovieWatched = { item, markWatched ->
+                            viewModel.toggleMovieWatched(item, markWatched)
+                        },
+                        onToggleEpisodeWatched = { ep, markWatched ->
+                            detailState.detail?.let { viewModel.toggleEpisodeWatched(it, ep, markWatched) }
+                        },
+                        onToggleSeasonWatched = { season, markWatched ->
+                            detailState.detail?.let { viewModel.toggleSeasonWatched(it, season, markWatched) }
+                        },
+                        onToggleSeriesWatched = { markWatched ->
+                            detailState.detail?.let { viewModel.toggleSeriesWatched(it, markWatched) }
+                        },
+                        onSelectSeason = { viewModel.selectSeason(it) },
+                        onSelectEpisode = { viewModel.selectEpisode(it) },
+                        onRetryLoadDetail = { viewModel.retryLoadDetail() },
+                        onPlayStream = { viewModel.playStream(it) },
+                        onPlayBestSource = { startOver, onNoPlayable ->
+                            viewModel.playBestSource(startOver = startOver, onNoPlayableSource = onNoPlayable)
+                        },
+                        onCastClick = { personName, personId ->
+                            detailsBackStack.clear()
+                            pendingDetailRestore = null
+                            viewModel.closeDetail()
+                            showingDetail = false
+                            screenMemory.searchPendingRestore = null
+                            viewModel.openCastResults(personName, personId)
+                            currentTab = QuernTab.SEARCH
+                        },
+                        onDebugTestFailover = if (com.quern.app.BuildConfig.DEBUG) {
+                            val fixtureId = context.resources.getIdentifier("debug_failover_url", "string", context.packageName)
+                            if (fixtureId == 0) null else {
+                                { onNoPlayable ->
+                                    viewModel.debugPlayWithBrokenFirstSource(context.getString(fixtureId), onNoPlayable)
+                                }
+                            }
+                        } else {
+                            null
+                        }
+                    )
+                }
             }
         }
 
@@ -1146,9 +1201,9 @@ fun QuernApp(
             )
         }
 
+        val contentFocusMemory = remember { ContentFocusMemory() }
         CompositionLocalProvider(LocalHomeAmbientBackdrop provides homeAmbientBackdrop) {
         if (layoutClass != QuernLayoutClass.COMPACT) {
-            val contentFocusMemory = remember { ContentFocusMemory() }
             var handledSidebarFocusSignal by remember { mutableStateOf(0) }
             Scaffold(
                 containerColor = Color.Transparent,
@@ -1189,6 +1244,12 @@ fun QuernApp(
                                         contentFocusMemory.restore()
                                     }
                                 },
+                                onBackToHome = if (currentTab != QuernTab.HOME) {
+                                    {
+                                        currentTab = QuernTab.HOME
+                                        railFocusSyncSignal += 1
+                                    }
+                                } else null,
                                 onSelectTab = { currentTab = it }
                             )
                         }
@@ -1236,6 +1297,116 @@ fun QuernApp(
             !showingDetail &&
             currentTab == QuernTab.HOME &&
             pendingDeviceLink == null
+
+        cardMenuTarget?.let { target ->
+            // Read favorite & watched sets only while the menu is open (zero per-card reads).
+            val favoriteIds by viewModel.favoriteIds.collectAsState()
+            val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
+            val detailItem = when (target) {
+                is CardActionTarget.Poster -> target.item
+                is CardActionTarget.ContinueWatching -> SeriesPlaybackPolicy.continueWatchingDetailItem(target.progress)
+            }
+            val isFav = CardActionMenuPolicy.isFavoriteItem(detailItem, favoriteIds)
+            val isWatched = WatchedPolicy.isMovieWatched(detailItem, watchedMovieIds)
+            val actions = when (target) {
+                is CardActionTarget.Poster -> CardActionMenuPolicy.actionsForPoster(target.item, isFav, isWatched)
+                is CardActionTarget.ContinueWatching -> CardActionMenuPolicy.actionsForContinueWatching(target.progress, isFav)
+            }
+            val dismissMenuAndRestoreFocus = {
+                cardMenuTarget = null
+                cardMenuRelatedSnapshot = null
+                if (isTv) {
+                    contentFocusMemory.restoreRemembered()
+                }
+            }
+            val scheduleCwRemovalFocus: (WatchProgress, Int) -> Unit = { removedProgress, removedIdx ->
+                val removedTitleId = SeriesPlaybackPolicy.continueWatchingTitleId(removedProgress)
+                val remaining = SeriesPlaybackPolicy.latestContinueWatchingCards(viewModel.continueWatching.value)
+                    .filterNot { SeriesPlaybackPolicy.continueWatchingTitleId(it) == removedTitleId }
+                val rows = viewModel.homeRows.value
+                when (
+                    val focusTarget = CardActionMenuPolicy.focusTargetAfterContinueWatchingRemoval(
+                        remainingCards = remaining,
+                        removedIndex = removedIdx,
+                        hasNextRow = rows.isNotEmpty()
+                    )
+                ) {
+                    is ContinueWatchingRemovalFocusTarget.CardAt -> {
+                        screenMemory.recordHomeTarget(HOME_ROW_CONTINUE, focusTarget.cardKey, focusTarget.index)
+                        screenMemory.requestHomeRestore()
+                    }
+                    ContinueWatchingRemovalFocusTarget.NextRowFirstCard -> {
+                        val firstRow = rows.firstOrNull { it.items.isNotEmpty() }
+                        val firstItem = firstRow?.items?.firstOrNull()
+                        if (firstRow != null && firstItem != null) {
+                            screenMemory.recordHomeTarget(
+                                firstRow.id,
+                                "${firstRow.id}_${firstItem.type}_${firstItem.id}",
+                                0
+                            )
+                            screenMemory.requestHomeRestore()
+                        }
+                    }
+                    ContinueWatchingRemovalFocusTarget.None -> Unit
+                }
+            }
+            CardActionMenuDialog(
+                title = CardActionMenuPolicy.dialogTitle(target),
+                actions = actions,
+                onDismiss = dismissMenuAndRestoreFocus,
+                onAction = { action ->
+                    val relatedSnapshot = cardMenuRelatedSnapshot
+                    cardMenuTarget = null
+                    cardMenuRelatedSnapshot = null
+                    when (action) {
+                        CardMenuAction.RESUME -> {
+                            val cw = (target as? CardActionTarget.ContinueWatching)?.progress ?: return@CardActionMenuDialog
+                            if (!viewModel.resumeWatchProgress(cw)) {
+                                openItemDetail(SeriesPlaybackPolicy.continueWatchingDetailItem(cw))
+                            }
+                        }
+                        CardMenuAction.OPEN_DETAILS -> {
+                            if (relatedSnapshot != null && target is CardActionTarget.Poster) {
+                                openRelatedDetail(target.item, relatedSnapshot)
+                            } else {
+                                openItemDetail(detailItem)
+                            }
+                        }
+                        CardMenuAction.ADD_FAVORITE -> {
+                            viewModel.toggleFavorite(detailItem, currentlyFavorite = false)
+                            if (isTv) contentFocusMemory.restoreRemembered()
+                        }
+                        CardMenuAction.REMOVE_FAVORITE -> {
+                            viewModel.toggleFavorite(detailItem, currentlyFavorite = true)
+                            if (isTv) contentFocusMemory.restoreRemembered()
+                        }
+                        CardMenuAction.MARK_WATCHED -> {
+                            when (target) {
+                                is CardActionTarget.Poster -> {
+                                    viewModel.toggleMovieWatched(target.item, markWatched = true)
+                                    if (isTv) contentFocusMemory.restoreRemembered()
+                                }
+                                is CardActionTarget.ContinueWatching -> {
+                                    scheduleCwRemovalFocus(target.progress, target.indexInRow)
+                                    viewModel.markContinueWatchingWatched(target.progress)
+                                }
+                            }
+                        }
+                        CardMenuAction.MARK_UNWATCHED -> {
+                            if (target is CardActionTarget.Poster) {
+                                viewModel.toggleMovieWatched(target.item, markWatched = false)
+                                if (isTv) contentFocusMemory.restoreRemembered()
+                            }
+                        }
+                        CardMenuAction.REMOVE_FROM_CONTINUE_WATCHING -> {
+                            val cw = target as? CardActionTarget.ContinueWatching ?: return@CardActionMenuDialog
+                            scheduleCwRemovalFocus(cw.progress, cw.indexInRow)
+                            viewModel.removeFromContinueWatching(cw.progress)
+                        }
+                    }
+                }
+            )
+        }
         var homeShownForPostUpdate by remember { mutableStateOf(false) }
         LaunchedEffect(isHomeVisible) {
             if (isHomeVisible) {
@@ -1355,20 +1526,17 @@ fun QuernTvTopNavBar(
                         animationSpec = tween(150, easing = FastOutSlowInEasing),
                         label = "topTabScale"
                     )
+                    val focusedPillFill = lerp(Color(0xFF141824), palette.accent, 0.28f)
+                    val selectedPillFill = lerp(Color(0xFF141824), palette.accent, 0.12f).copy(alpha = 0.80f)
                     val bg by animateColorAsState(
                         targetValue = when {
-                            focused -> palette.accent
-                            selected -> palette.surfaceElevated
+                            focused -> focusedPillFill
+                            selected -> selectedPillFill
                             else -> Color.Transparent
                         },
                         animationSpec = tween(150, easing = FastOutSlowInEasing),
                         label = "topTabBg"
                     )
-                    val fg = when {
-                        focused -> palette.onAccent
-                        selected -> palette.focusRing
-                        else -> LumaTextSecondary
-                    }
 
                     Row(
                         modifier = Modifier
@@ -1377,8 +1545,16 @@ fun QuernTvTopNavBar(
                             .clip(RoundedCornerShape(999.dp))
                             .background(bg)
                             .border(
-                                width = if (focused) 2.dp else 0.dp,
-                                color = if (focused) palette.focusRing else Color.Transparent,
+                                width = when {
+                                    focused -> 1.5.dp
+                                    selected -> 1.dp
+                                    else -> 0.dp
+                                },
+                                color = when {
+                                    focused -> palette.accent.copy(alpha = 0.78f)
+                                    selected -> palette.accent.copy(alpha = 0.28f)
+                                    else -> Color.Transparent
+                                },
                                 shape = RoundedCornerShape(999.dp)
                             )
                             .tvClickable(
@@ -1389,7 +1565,7 @@ fun QuernTvTopNavBar(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box {
-                            Icon(tab.navIcon(selected || focused), contentDescription = label, tint = fg, modifier = Modifier.size(18.dp))
+                            Icon(tab.navIcon(selected || focused), contentDescription = label, tint = Color.Unspecified, modifier = Modifier.size(18.dp))
                             if (tab == QuernTab.SETTINGS && hasSettingsUpdateDot) {
                                 Box(
                                     modifier = Modifier
@@ -1403,7 +1579,7 @@ fun QuernTvTopNavBar(
                         Spacer(Modifier.width(7.dp))
                         Text(
                             text = label,
-                            color = if (focused) palette.onAccent else if (selected) LumaTextPrimary else LumaTextSecondary,
+                            color = if (focused) Color.White else if (selected) LumaTextPrimary else LumaTextSecondary,
                             fontSize = 13.sp,
                             fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium
                         )
@@ -1441,8 +1617,9 @@ fun QuernFloatingPhoneDock(
             QuernTab.entries.forEach { tab ->
                 val selected = tab == currentTab
                 val label = tabLabel(tab)
+                val selectedPillBg = lerp(Color(0xFF141824), palette.accent, 0.28f)
                 val bg by animateColorAsState(
-                    targetValue = if (selected) palette.accent else Color.Transparent,
+                    targetValue = if (selected) selectedPillBg else Color.Transparent,
                     animationSpec = tween(150),
                     label = "dockBg"
                 )
@@ -1451,6 +1628,10 @@ fun QuernFloatingPhoneDock(
                         .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .background(bg)
+                        .then(
+                            if (selected) Modifier.border(1.dp, palette.accent.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
+                            else Modifier
+                        )
                         .clickable { onSelectTab(tab) }
                         .padding(horizontal = if (selected) 16.dp else 12.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center
@@ -1463,7 +1644,7 @@ fun QuernFloatingPhoneDock(
                             Icon(
                                 imageVector = tab.navIcon(selected),
                                 contentDescription = label,
-                                tint = if (selected) palette.onAccent else LumaTextSecondary,
+                                tint = Color.Unspecified,
                                 modifier = Modifier.size(20.dp)
                             )
                             if (tab == QuernTab.SETTINGS && hasSettingsUpdateDot) {
@@ -1479,7 +1660,7 @@ fun QuernFloatingPhoneDock(
                         if (selected) {
                             Text(
                                 text = label,
-                                color = palette.onAccent,
+                                color = Color.White,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -1520,6 +1701,7 @@ fun QuernTvNavigationRail(
     requestInitialFocus: Boolean = true,
     onInitialFocusDone: () -> Unit = {},
     onExitToContent: (() -> Boolean)? = null,
+    onBackToHome: (() -> Unit)? = null,
     onSelectTab: (QuernTab) -> Unit
 ) {
     val palette = LocalQuernPalette.current
@@ -1607,6 +1789,21 @@ fun QuernTvNavigationRail(
                     false
                 }
             }
+            .onKeyEvent { ev ->
+                if ((ev.key != Key.Back && ev.key != Key.Escape) || onBackToHome == null) return@onKeyEvent false
+                if (ev.type == KeyEventType.KeyDown) {
+                    if (com.quern.app.BuildConfig.DEBUG) {
+                        Log.d("QuernFocus", "BACK_DOWN consumed=SidebarRail.onKeyEvent before=sidebar:$latestTab")
+                    }
+                    true
+                } else if (ev.type == KeyEventType.KeyUp) {
+                    if (com.quern.app.BuildConfig.DEBUG) {
+                        Log.d("QuernFocus", "BACK_UP consumed=SidebarRail.onKeyEvent before=sidebar:$latestTab after=tab:HOME")
+                    }
+                    onBackToHome()
+                    true
+                } else false
+            }
             .focusProperties { enter = { tabFocusRequesters.getValue(latestTab) } }
             .onFocusChanged { railHasFocus = it.hasFocus }
             .focusGroup()
@@ -1652,19 +1849,24 @@ fun QuernTvNavigationRail(
                 val selected = currentTab == tab
                 val label = tabLabel(tab)
 
+                val railScale by animateFloatAsState(
+                    targetValue = if (focused) 1.02f else 1f,
+                    animationSpec = tween(150, easing = FastOutSlowInEasing),
+                    label = "railTabScale"
+                )
                 val itemTint = when {
-                    focused -> palette.onAccent
-                    selected -> palette.accent
+                    focused -> Color.White
+                    selected -> LumaTextPrimary
                     else -> Color.White.copy(alpha = 0.80f)
                 }
                 val itemFill = when {
-                    focused -> palette.accent
-                    selected -> palette.accent.copy(alpha = 0.22f)
+                    focused -> lerp(Color(0xFF141824), palette.accent, 0.28f)
+                    selected -> lerp(Color(0xFF141824), palette.accent, 0.12f).copy(alpha = 0.80f)
                     else -> Color.Transparent
                 }
                 val itemBorder = when {
-                    focused -> palette.focusRing
-                    selected -> palette.accent.copy(alpha = 0.45f)
+                    focused -> palette.accent.copy(alpha = 0.78f)
+                    selected -> palette.accent.copy(alpha = 0.28f)
                     else -> Color.Transparent
                 }
 
@@ -1672,6 +1874,7 @@ fun QuernTvNavigationRail(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(44.dp)
+                        .graphicsLayer { scaleX = railScale; scaleY = railScale }
                         .focusRequester(tabFocusRequesters.getValue(tab))
                         .then(
                             if (tab == lastTab && hasProfileButton) {
@@ -1697,7 +1900,7 @@ fun QuernTvNavigationRail(
                         Icon(
                             imageVector = tab.navIcon(selected || focused),
                             contentDescription = if (expanded) null else label,
-                            tint = itemTint,
+                            tint = Color.Unspecified,
                             modifier = Modifier.size(22.dp)
                         )
                         if (tab == QuernTab.SETTINGS && hasSettingsUpdateDot) {

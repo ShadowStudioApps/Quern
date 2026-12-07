@@ -7,6 +7,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,6 +51,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,9 +63,12 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -327,6 +333,99 @@ fun ProfileAvatarCircle(profile: UserProfile, size: Dp, fontSizeSp: Float) {
         size = size,
         fontSizeSp = fontSizeSp
     )
+}
+
+private val MainProfileCrownGold = Color(0xFFF5C542)
+private val AvatarBadgeDarkFill = Color(0xFF151921)
+private val AvatarBadgeDarkRing = Color(0xFF0E1118)
+
+/**
+ * Circular profile avatar with optional overlay badges:
+ * - Main profile: gold crown in a dark circle at top-left (always top-left, even in RTL).
+ * - Active profile: white check in an accent circle at bottom-centre.
+ * Badges are offset overlays so they never alter the avatar's layout bounds.
+ */
+@Composable
+fun ProfileAvatarWithBadges(
+    profile: UserProfile,
+    size: Dp,
+    fontSizeSp: Float,
+    isMainProfile: Boolean,
+    isActiveProfile: Boolean,
+    badgeSize: Dp = 19.dp,
+    includeLockedInA11y: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalQuernPalette.current
+    val mainLabel = qString(R.string.a11y_main_profile)
+    val activeLabel = qString(R.string.a11y_active)
+    val lockedLabel = qString(R.string.a11y_locked)
+    val avatarCd = remember(profile.name, isMainProfile, isActiveProfile, profile.isLocked, mainLabel, activeLabel, lockedLabel) {
+        buildList {
+            add(profile.name)
+            if (isMainProfile) add(mainLabel)
+            if (isActiveProfile) add(activeLabel)
+            if (includeLockedInA11y && profile.isLocked) add(lockedLabel)
+        }.joinToString(", ")
+    }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .semantics(mergeDescendants = true) { contentDescription = avatarCd },
+        contentAlignment = Alignment.Center
+    ) {
+        ProfileAvatarCircle(profile = profile, size = size, fontSizeSp = fontSizeSp)
+
+        if (isMainProfile) {
+            Box(
+                modifier = Modifier
+                    .align(AbsoluteAlignment.TopLeft)
+                    .offset(x = -(badgeSize * 0.14f), y = -(badgeSize * 0.14f))
+                    .size(badgeSize)
+                    .clip(CircleShape)
+                    .background(AvatarBadgeDarkFill)
+                    .border(1.dp, MainProfileCrownGold.copy(alpha = 0.72f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.size(badgeSize * 0.58f)) {
+                    val w = this.size.width
+                    val h = this.size.height
+                    val crown = Path().apply {
+                        moveTo(w * 0.10f, h * 0.80f)
+                        lineTo(w * 0.06f, h * 0.28f)
+                        lineTo(w * 0.32f, h * 0.52f)
+                        lineTo(w * 0.50f, h * 0.14f)
+                        lineTo(w * 0.68f, h * 0.52f)
+                        lineTo(w * 0.94f, h * 0.28f)
+                        lineTo(w * 0.90f, h * 0.80f)
+                        close()
+                    }
+                    drawPath(crown, color = MainProfileCrownGold)
+                }
+            }
+        }
+
+        if (isActiveProfile) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .offset(y = badgeSize * 0.24f)
+                    .size(badgeSize)
+                    .clip(CircleShape)
+                    .background(palette.accent)
+                    .border(1.5.dp, AvatarBadgeDarkRing, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(badgeSize * 0.62f)
+                )
+            }
+        }
+    }
 }
 
 @Composable

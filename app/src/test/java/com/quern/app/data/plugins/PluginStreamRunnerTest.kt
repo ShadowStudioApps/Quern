@@ -85,7 +85,8 @@ class PluginStreamRunnerTest {
             runtimeFactory = {
                 createdCount++
                 fakeRuntime
-            }
+            },
+            closeExecutor = { it() }
         )
 
         val gen0 = runner.currentGenerationForTest()

@@ -262,7 +262,22 @@ class TmdbClient(
             if (results.isEmpty()) null else (person?.strOrNull("name") ?: name) to results
         }
 
-    suspend fun getDetail(tmdbId: Int, type: MediaType): MediaDetail? = withContext(Dispatchers.IO) {
+    suspend fun getDetail(tmdbId: Int, type: MediaType): MediaDetail? =
+        getDetailProgressive(tmdbId = tmdbId, type = type, preferredSeason = 1, onUpdate = {})
+
+    /**
+     * Loads TMDB detail progressively for series:
+     * 1. Fetches basic metadata + credits + external_ids in 1 request.
+     * 2. Fetches ONLY [preferredSeason] first and emits via [onUpdate] so Details renders fast
+     *    with all season pills (`availableSeasons`) and the active season's episodes.
+     * 3. Fetches remaining seasons in parallel (concurrency cap 3) and emits the complete episode list.
+     */
+    suspend fun getDetailProgressive(
+        tmdbId: Int,
+        type: MediaType,
+        preferredSeason: Int = 1,
+        onUpdate: suspend (MediaDetail) -> Unit
+    ): MediaDetail? = withContext(Dispatchers.IO) {
         val cfg = getConfig()
         if (!cfg.isConfigured) return@withContext null
         val pathType = if (type == MediaType.SERIES) "tv" else "movie"
@@ -283,26 +298,74 @@ class TmdbClient(
                 cacheCastCredits("${type.stremioValue}_$imdbId", parsedCast)
             }
 
-            val episodes = if (type == MediaType.SERIES) {
-                val seasonsCount = obj.intOrNull("number_of_seasons") ?: 0
-                val epList = mutableListOf<Episode>()
-                for (seasonNum in 1..minOf(seasonsCount, 15)) {
-                    epList += fetchSeasonEpisodes(tmdbId, seasonNum, imdbId, cfg)
-                }
-                epList
+            if (type != MediaType.SERIES) {
+                val movieDetail = MediaDetail(
+                    item = baseItem,
+                    runtime = runtime,
+                    cast = parsedCast.names,
+                    castPersonIds = parsedCast.personIds,
+                    castPhotoUrls = parsedCast.photoUrls
+                )
+                onUpdate(movieDetail)
+                return@runSuspendCatching movieDetail
+            }
+
+            val seasonsCount = minOf(obj.intOrNull("number_of_seasons") ?: 0, 15)
+            val allSeasonNums = if (seasonsCount > 0) (1..seasonsCount).toList() else emptyList()
+            val firstSeason = if (seasonsCount > 0) preferredSeason.coerceIn(1, seasonsCount) else 1
+
+            val firstSeasonEpisodes = if (seasonsCount > 0) {
+                fetchSeasonEpisodes(tmdbId, firstSeason, imdbId, cfg)
             } else {
                 emptyList()
             }
 
-            MediaDetail(
+            val initialDetail = MediaDetail(
                 item = baseItem,
                 runtime = runtime,
                 cast = parsedCast.names,
                 castPersonIds = parsedCast.personIds,
                 castPhotoUrls = parsedCast.photoUrls,
-                episodes = episodes
+                episodes = firstSeasonEpisodes,
+                availableSeasons = allSeasonNums
             )
+            onUpdate(initialDetail)
+
+            val remainingSeasons = allSeasonNums.filter { it != firstSeason }
+            if (remainingSeasons.isEmpty()) {
+                return@runSuspendCatching initialDetail
+            }
+
+            val gate = Semaphore(3)
+            val otherEpisodes = coroutineScope {
+                remainingSeasons.map { seasonNum ->
+                    async {
+                        gate.withPermit {
+                            fetchSeasonEpisodes(tmdbId, seasonNum, imdbId, cfg)
+                        }
+                    }
+                }.awaitAll().flatten()
+            }
+
+            val allEpisodes = (firstSeasonEpisodes + otherEpisodes)
+                .distinctBy { it.id }
+                .sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+            val fullDetail = initialDetail.copy(episodes = allEpisodes)
+            if (otherEpisodes.isNotEmpty()) {
+                onUpdate(fullDetail)
+            }
+            fullDetail
         }.getOrNull()
+    }
+
+    suspend fun resolveTmdbIdForItem(item: MediaItem): Int? = withContext(Dispatchers.IO) {
+        extractTmdbId(item)?.let { return@withContext it }
+        val cfg = getConfig()
+        if (!cfg.isConfigured) return@withContext null
+        val imdbId = item.imdbId?.takeIf { it.startsWith("tt") }
+            ?: item.id.takeIf { it.startsWith("tt") }
+            ?: return@withContext null
+        resolveTmdbIdFromImdb(imdbId, item.type, cfg)
     }
 
     /**

@@ -2,6 +2,8 @@ package com.quern.app.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -75,6 +78,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -161,6 +165,7 @@ fun DetailScreen(
     onRestoreConsumed: () -> Unit = {},
     onBack: () -> Unit,
     onOpenRelatedItem: (MediaItem, DetailsBackStackEntry) -> Unit = { _, _ -> },
+    onRelatedItemLongClick: ((MediaItem, DetailsBackStackEntry) -> Unit)? = null,
     onToggleFavorite: (MediaItem) -> Unit,
     onToggleMovieWatched: (MediaItem, Boolean) -> Unit = { _, _ -> },
     onToggleEpisodeWatched: (Episode, Boolean) -> Unit = { _, _ -> },
@@ -168,6 +173,7 @@ fun DetailScreen(
     onToggleSeriesWatched: (Boolean) -> Unit = {},
     onSelectSeason: (Int) -> Unit,
     onSelectEpisode: (Episode) -> Unit,
+    onRetryLoadDetail: () -> Unit = {},
     onPlayStream: (StreamSource) -> Unit,
     onPlayBestSource: (startOver: Boolean, onNoPlayableSource: () -> Unit) -> Unit = { _, onNoPlayableSource ->
         onNoPlayableSource()
@@ -277,6 +283,34 @@ fun DetailScreen(
         formatRuntimeReadable(detail.runtime)
     }
 
+    // Lightweight open-to-content perf telemetry (zero per-frame work).
+    val perfLoggedFlags = remember(state.sessionId) { BooleanArray(5) }
+    if (!perfLoggedFlags[0] && state.openedAtMs > 0L) {
+        perfLoggedFlags[0] = true
+        Log.d("QuernDetailPerf", "firstComposition=${SystemClock.elapsedRealtime() - state.openedAtMs}ms id=${item.id}")
+    }
+    LaunchedEffect(state.sessionId, state.isLoading) {
+        if (!state.isLoading && !perfLoggedFlags[2] && state.openedAtMs > 0L) {
+            perfLoggedFlags[2] = true
+            Log.d("QuernDetailPerf", "metaLoaded=${SystemClock.elapsedRealtime() - state.openedAtMs}ms id=${item.id}")
+        }
+    }
+    LaunchedEffect(state.sessionId, detail.cast.size) {
+        if (detail.cast.isNotEmpty() && !perfLoggedFlags[3] && state.openedAtMs > 0L) {
+            perfLoggedFlags[3] = true
+            Log.d("QuernDetailPerf", "castVisible=${SystemClock.elapsedRealtime() - state.openedAtMs}ms n=${detail.cast.size} id=${item.id}")
+        }
+    }
+    LaunchedEffect(state.sessionId, detail.episodes.size) {
+        if (detail.episodes.isNotEmpty() && !perfLoggedFlags[4] && state.openedAtMs > 0L) {
+            perfLoggedFlags[4] = true
+            Log.d(
+                "QuernDetailPerf",
+                "episodesVisible=${SystemClock.elapsedRealtime() - state.openedAtMs}ms source=${state.episodesSource} n=${detail.episodes.size} id=${item.id}"
+            )
+        }
+    }
+
     // Transparent root (pure black with AMOLED); falls back to QuernApp's ProfileBackgroundLayer when artworkUrl is null.
     Box(
         modifier = Modifier
@@ -284,11 +318,22 @@ fun DetailScreen(
             .then(if (palette.amoled) Modifier.background(Color.Black) else Modifier)
     ) {
         if (useFullScreenBackdrop) {
+            // Instant first-frame backdrop from Home's memory-cached 48x27 AmbientBlurredBackdrop;
+            // sharp 1920x1080 DetailScrimTransformation fades in on top without keeping the big bitmap in RAM.
+            if (!artworkUrl.isNullOrBlank()) {
+                AmbientBlurredBackdrop(imageUrl = artworkUrl)
+            }
             if (fullBackdropReq != null) {
                 AsyncImage(
                     model = fullBackdropReq,
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
+                    onSuccess = {
+                        if (!perfLoggedFlags[1] && state.openedAtMs > 0L) {
+                            perfLoggedFlags[1] = true
+                            Log.d("QuernDetailPerf", "backdropVisible=${SystemClock.elapsedRealtime() - state.openedAtMs}ms id=${item.id}")
+                        }
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -638,6 +683,12 @@ fun DetailScreen(
                         onRestoreConsumed()
                     }
 
+                    HomeEdgeScrolling(
+                        enabled = isTv,
+                        leadingInset = 24.dp,
+                        trailingInset = 36.dp,
+                        horizontal = false
+                    ) {
                     LazyColumn(
                         state = detailsListState,
                         modifier = Modifier.fillMaxSize(),
@@ -906,7 +957,34 @@ fun DetailScreen(
                         }
 
                         // Episodes Row (if Series)
-                        if (detail.seasons.isNotEmpty()) {
+                        val showEpisodesEmptyRetry = DetailSectionPlaceholderPolicy.shouldShowEpisodesEmptyRetry(
+                            type = item.type,
+                            isLoading = state.isLoading,
+                            episodes = detail.episodes
+                        )
+                        val seasonEpisodes = detail.episodesForSeason(state.selectedSeason)
+                        if (showEpisodesEmptyRetry) {
+                            item(key = "episodes_section") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(qString(R.string.detail_episodes), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text(
+                                            text = qString(R.string.detail_episodes_empty_error),
+                                            color = Color.White.copy(alpha = 0.78f),
+                                            fontSize = 14.sp
+                                        )
+                                        DetailFilterPill(
+                                            label = qString(R.string.detail_episodes_retry),
+                                            selected = false,
+                                            onClick = onRetryLoadDetail
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (detail.seasons.isNotEmpty()) {
                             item(key = "episodes_section") {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Row(
@@ -925,32 +1003,59 @@ fun DetailScreen(
                                         }
                                     }
 
-                                    LazyRow(
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        modifier = Modifier.onPreviewKeyEvent { event ->
-                                            if (!isTv || detail.cast.isEmpty() || event.key != Key.DirectionDown) {
-                                                return@onPreviewKeyEvent false
-                                            }
-                                            if (event.type == KeyEventType.KeyDown) {
-                                                detailFocusScope.launch {
-                                                    if (detailsListState.layoutInfo.visibleItemsInfo.none { it.key == "cast_section" }) {
-                                                        // Cast follows the top bar, hero and episode section.
-                                                        detailsListState.scrollToItem(3)
-                                                    }
-                                                    if (castListState.firstVisibleItemIndex != 0) {
-                                                        castListState.scrollToItem(0)
-                                                    }
-                                                    withFrameNanos { }
-                                                    runCatching { firstCastFocus.requestFocus() }
+                                    if (seasonEpisodes.isEmpty()) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            repeat(if (isTv) 4 else 2) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .width(if (isTv) 210.dp else 176.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(Color.White.copy(alpha = 0.06f))
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .aspectRatio(16f / 9f)
+                                                            .background(Color.White.copy(alpha = 0.05f))
+                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .padding(9.dp)
+                                                            .width(110.dp)
+                                                            .height(14.dp)
+                                                            .clip(RoundedCornerShape(4.dp))
+                                                            .background(Color.White.copy(alpha = 0.08f))
+                                                    )
                                                 }
                                             }
-                                            true
                                         }
-                                    ) {
-                                        itemsIndexed(
-                                            detail.episodesForSeason(state.selectedSeason),
-                                            key = { idx, ep -> "${ep.id}_$idx" }
-                                        ) { _, ep ->
+                                    } else {
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            modifier = Modifier.onPreviewKeyEvent { event ->
+                                                if (!isTv || detail.cast.isEmpty() || event.key != Key.DirectionDown) {
+                                                    return@onPreviewKeyEvent false
+                                                }
+                                                if (event.type == KeyEventType.KeyDown) {
+                                                    detailFocusScope.launch {
+                                                        if (detailsListState.layoutInfo.visibleItemsInfo.none { it.key == "cast_section" }) {
+                                                            // Cast follows the top bar, hero and episode section.
+                                                            detailsListState.scrollToItem(3)
+                                                        }
+                                                        if (castListState.firstVisibleItemIndex != 0) {
+                                                            castListState.scrollToItem(0)
+                                                        }
+                                                        withFrameNanos { }
+                                                        runCatching { firstCastFocus.requestFocus() }
+                                                    }
+                                                }
+                                                true
+                                            }
+                                        ) {
+                                            itemsIndexed(
+                                                seasonEpisodes,
+                                                key = { idx, ep -> "${ep.id}_$idx" }
+                                            ) { _, ep ->
                                             val selected = ep.id == state.selectedEpisode?.id
                                             val isEpWatched = ep.id in watchedEpisodeIds
                                             val epProgress = episodeProgressMap[ep.id] ?: 0f
@@ -1092,13 +1197,83 @@ fun DetailScreen(
                                             }
                                         }
                                     }
+                                    }
+                                }
+                            }
+                        } else if (item.type == MediaType.SERIES && state.isLoading) {
+                            item(key = "episodes_section") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(qString(R.string.detail_episodes), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        repeat(if (isTv) 4 else 2) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .width(if (isTv) 210.dp else 176.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(Color.White.copy(alpha = 0.06f))
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .aspectRatio(16f / 9f)
+                                                        .background(Color.White.copy(alpha = 0.05f))
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .padding(9.dp)
+                                                        .width(110.dp)
+                                                        .height(14.dp)
+                                                        .clip(RoundedCornerShape(4.dp))
+                                                        .background(Color.White.copy(alpha = 0.08f))
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
 
-                        // CAST SECTION (Circular Avatars with TMDB photo + initials fallback)
-                        if (detail.cast.isNotEmpty()) {
+                        // CAST SECTION (Circular Avatars with TMDB photo + initials fallback; reserves height while loading)
+                        val showCastPlaceholder = DetailSectionPlaceholderPolicy.shouldShowCastPlaceholder(
+                            isLoading = state.isLoading,
+                            cast = detail.cast
+                        )
+                        if (detail.cast.isNotEmpty() || showCastPlaceholder) {
                             item(key = "cast_section") {
+                                if (showCastPlaceholder) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(92.dp)
+                                                .height(20.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color.White.copy(alpha = 0.08f))
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                            repeat(if (isTv) 8 else 4) {
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    modifier = Modifier.width(80.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(68.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color.White.copy(alpha = 0.07f))
+                                                    )
+                                                    Spacer(Modifier.height(7.dp))
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(56.dp)
+                                                            .height(12.dp)
+                                                            .clip(RoundedCornerShape(4.dp))
+                                                            .background(Color.White.copy(alpha = 0.06f))
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
                                 val castContext = LocalContext.current
                                 val castDensity = LocalDensity.current
                                 val castAvatarSizePx = remember(castDensity) {
@@ -1187,6 +1362,7 @@ fun DetailScreen(
                                         }
                                     }
                                     }
+                                }
                                 }
                             }
                         }
@@ -1304,10 +1480,48 @@ fun DetailScreen(
                             }
                         }
 
-                        // MORE LIKE THIS SECTION (TMDB recommendations / similar)
-                        if (state.recommendations.isNotEmpty()) {
+                        // MORE LIKE THIS SECTION (TMDB recommendations / similar; reserves height while loading)
+                        val showRecsPlaceholder = DetailSectionPlaceholderPolicy.shouldShowMoreLikeThisPlaceholder(
+                            recommendationsLoaded = state.recommendationsLoaded,
+                            recommendations = state.recommendations
+                        )
+                        if (state.recommendations.isNotEmpty() || showRecsPlaceholder) {
                             item(key = "more_like_this_section") {
                                 val recGap = QuernHomeSpacing.cardHorizontalGap(LocalQuernLayout.current)
+                                if (showRecsPlaceholder) {
+                                    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+                                    val baseW = QuernHomeSpacing.posterWidth(cardSize, LocalQuernLayout.current, screenWidthDp)
+                                    val cardW = if (cardShape == CardShapePreset.LANDSCAPE) (baseW * 1.45f).toInt().dp else baseW.dp
+                                    val cornerShape = RoundedCornerShape(cardCorner.radiusDp.dp)
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(136.dp)
+                                                .height(20.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color.White.copy(alpha = 0.08f))
+                                        )
+                                        Row(
+                                            modifier = Modifier.padding(top = 6.dp, bottom = 10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(recGap)
+                                        ) {
+                                            repeat(if (isTv) 6 else 3) {
+                                                Column(modifier = Modifier.width(cardW)) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .aspectRatio(cardShape.aspectRatio)
+                                                            .clip(cornerShape)
+                                                            .background(Color.White.copy(alpha = 0.07f))
+                                                    )
+                                                    if (showPosterLabels) {
+                                                        Spacer(Modifier.height(33.dp))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text(
                                         text = qString(R.string.detail_more_like_this),
@@ -1342,6 +1556,22 @@ fun DetailScreen(
                                                     cardCorner = cardCorner,
                                                     showPosterLabels = showPosterLabels,
                                                     isWatched = WatchedPolicy.isMovieWatched(recItem, watchedMovieIds),
+                                                    onLongClick = onRelatedItemLongClick?.let { cb ->
+                                                        {
+                                                            cb(
+                                                                recItem,
+                                                                DetailsBackStackEntry(
+                                                                    item = item,
+                                                                    scrollIndex = detailsListState.firstVisibleItemIndex,
+                                                                    scrollOffset = detailsListState.firstVisibleItemScrollOffset,
+                                                                    moreLikeThisScrollIndex = moreLikeThisListState.firstVisibleItemIndex,
+                                                                    moreLikeThisScrollOffset = moreLikeThisListState.firstVisibleItemScrollOffset,
+                                                                    focusedMoreLikeThisKey = recKey,
+                                                                    focusedMoreLikeThisIndex = index
+                                                                )
+                                                            )
+                                                        }
+                                                    },
                                                     onClick = {
                                                         onOpenRelatedItem(
                                                             recItem,
@@ -1368,6 +1598,7 @@ fun DetailScreen(
                                             }
                                         }
                                     }
+                                }
                                 }
                             }
                         }
@@ -1433,6 +1664,7 @@ fun DetailScreen(
                                 }
                             }
                         }
+                    }
                     }
 
                     if (showMoreMenu) {

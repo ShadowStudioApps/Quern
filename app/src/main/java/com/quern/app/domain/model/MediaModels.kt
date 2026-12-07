@@ -80,11 +80,12 @@ data class MediaDetail(
     val director: List<String> = emptyList(),
     val trailerUrl: String? = null,
     val episodes: List<Episode> = emptyList(),
+    val availableSeasons: List<Int> = emptyList(),
     val castPersonIds: Map<String, Int> = emptyMap(),
     val castPhotoUrls: Map<String, String> = emptyMap()
 ) {
     val seasons: List<Int>
-        get() = episodes.map { it.seasonNumber }.distinct().sorted()
+        get() = (availableSeasons + episodes.map { it.seasonNumber }).distinct().sorted()
 
     fun episodesForSeason(season: Int): List<Episode> =
         episodes.filter { it.seasonNumber == season }.sortedBy { it.episodeNumber }

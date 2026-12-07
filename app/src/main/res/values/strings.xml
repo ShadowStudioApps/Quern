@@ -279,6 +279,16 @@
     <string name="profile_pin_wrong">Incorrect PIN, try again</string>
     <string name="profile_pin_locked_out">Too many wrong PINs — wait %1$ds</string>
     <string name="profile_delete_cd">Delete profile</string>
+    <string name="a11y_main_profile">Main profile</string>
+    <string name="profile_edit_name">Edit name</string>
+    <string name="profile_lock_action">Lock</string>
+    <string name="profile_unlock_action">Unlock</string>
+    <string name="profile_delete_action">Delete</string>
+    <string name="profile_delete_confirm_title">Delete %1$s?</string>
+    <string name="profile_delete_confirm_body">This removes the profile and its local watch history on this device.</string>
+    <string name="profiles_section_header">Profiles</string>
+    <string name="profiles_count_of_max">%1$d of %2$d</string>
+    <string name="profile_add_new_row">Add new profile</string>
 
     <!-- Search Screen -->
     <string name="search_title">Search Everywhere</string>
@@ -354,6 +364,8 @@
     <string name="detail_movie_origin">Movie • %1$s</string>
     <string name="detail_series_origin">Series • %1$s</string>
     <string name="detail_episodes">Episodes</string>
+    <string name="detail_episodes_empty_error">Couldn\'t load episodes.</string>
+    <string name="detail_episodes_retry">Retry</string>
     <string name="detail_season_n">Season %1$d</string>
     <string name="detail_cast">Cast</string>
     <string name="detail_trailers">Trailers</string>
@@ -365,6 +377,8 @@
     <string name="detail_mark_season_unwatched">Mark season as unwatched</string>
     <string name="detail_mark_series_watched">Mark series as watched</string>
     <string name="detail_mark_series_unwatched">Mark series as unwatched</string>
+    <string name="card_action_open_details">Open details</string>
+    <string name="card_action_remove_cw">Remove from Continue Watching</string>
     <string name="detail_trailer_chip">Trailer</string>
     <string name="detail_official_trailer">OFFICIAL TRAILER</string>
     <string name="detail_series_details">Series Details</string>

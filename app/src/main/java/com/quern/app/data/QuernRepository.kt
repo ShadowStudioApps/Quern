@@ -37,6 +37,7 @@ import com.quern.app.domain.model.TmdbHomeRowSpec
 import com.quern.app.domain.model.WatchProgress
 import com.quern.app.domain.model.applyHomeRowOrder
 import com.quern.app.domain.model.serverHomeRowKey
+import com.quern.app.player.SeriesPlaybackPolicy
 import com.quern.app.ui.screens.EpisodeWatchRecord
 import com.quern.app.ui.screens.SpoilerShieldPolicy
 import kotlinx.coroutines.async
@@ -190,6 +191,8 @@ class QuernRepository(
     }
 
     private val progressMemoryCache = ConcurrentHashMap<String, WatchProgress>()
+    // Session detail cache (capped at 200) for fast A -> B -> BACK returns; never caches personal servers.
+    private val detailMemoryCache = ConcurrentHashMap<String, MediaDetail>()
 
     fun getCachedWatchProgress(contentId: String): WatchProgress? =
         progressMemoryCache[contentId]
@@ -448,6 +451,120 @@ class QuernRepository(
         }
     }
 
+    /**
+     * Marks a Continue Watching card watched:
+     * - Movie: marks the movie finished using the manual-mark sentinel (leaves Continue Watching).
+     * - Series: marks ONLY that card's episode finished using the manual-mark sentinel (leaves Continue Watching).
+     */
+    suspend fun markContinueWatchingWatched(progress: WatchProgress) {
+        if (progress.type == MediaType.MOVIE) {
+            val detailItem = SeriesPlaybackPolicy.continueWatchingDetailItem(progress)
+            markMovieWatched(detailItem.copy(id = progress.contentId))
+            return
+        }
+        val pid = currentProfileId()
+        val now = System.currentTimeMillis()
+        val duration = WatchedPolicy.MANUAL_WATCHED_DURATION_MS
+        val epId = progress.episodeId?.takeIf { it.isNotBlank() } ?: progress.contentId
+        database.withTransaction {
+            tombstoneDao.delete(KIND_PROGRESS, pid, progress.contentId)
+            historyDao.upsert(
+                WatchHistoryEntity(
+                    profileId = pid,
+                    contentId = progress.contentId,
+                    title = progress.title,
+                    mediaType = MediaType.SERIES.stremioValue,
+                    posterUrl = progress.posterUrl,
+                    backdropUrl = progress.backdropUrl,
+                    positionMs = duration,
+                    durationMs = duration,
+                    episodeId = epId,
+                    episodeLabel = progress.episodeLabel,
+                    lastStreamUrl = progress.lastStreamUrl,
+                    updatedAt = now
+                )
+            )
+            progressMemoryCache[progress.contentId] = progress.copy(
+                positionMs = duration,
+                durationMs = duration,
+                episodeId = epId,
+                updatedAt = now
+            )
+        }
+    }
+
+    /**
+     * Removes a title from Continue Watching and writes `progress` tombstones in one transaction
+     * so sync does not resurrect it from an older remote copy.
+     * For series, deletes every episode progress record matching the same series title id so
+     * no older episode record brings the card back.
+     */
+    suspend fun removeFromContinueWatching(progress: WatchProgress) {
+        val pid = currentProfileId()
+        val now = System.currentTimeMillis()
+        if (progress.type == MediaType.MOVIE) {
+            val titleId = SeriesPlaybackPolicy.continueWatchingTitleId(progress)
+            val ids = listOfNotNull(
+                progress.contentId.trim().takeIf { it.isNotEmpty() },
+                titleId.takeIf { it.isNotEmpty() }
+            ).distinct()
+            database.withTransaction {
+                for (cid in ids) {
+                    historyDao.delete(pid, cid)
+                    tombstoneDao.upsert(TombstoneEntity(KIND_PROGRESS, pid, cid, now))
+                    progressMemoryCache.remove(cid)
+                }
+            }
+            return
+        }
+        val profileRows = historyDao.getAllRows()
+            .asSequence()
+            .filter { it.profileId == pid }
+            .map {
+                WatchProgress(
+                    contentId = it.contentId,
+                    title = it.title,
+                    type = MediaType.fromStremio(it.mediaType),
+                    posterUrl = it.posterUrl,
+                    backdropUrl = it.backdropUrl,
+                    positionMs = it.positionMs,
+                    durationMs = it.durationMs,
+                    episodeId = it.episodeId,
+                    episodeLabel = it.episodeLabel,
+                    lastStreamUrl = it.lastStreamUrl,
+                    updatedAt = it.updatedAt
+                )
+            }
+            .toList()
+        val idsToRemove = matchingSeriesProgressContentIds(profileRows, progress)
+        database.withTransaction {
+            for (cid in idsToRemove) {
+                historyDao.delete(pid, cid)
+                tombstoneDao.upsert(TombstoneEntity(KIND_PROGRESS, pid, cid, now))
+                progressMemoryCache.remove(cid)
+            }
+        }
+    }
+
+    companion object {
+        internal fun matchingSeriesProgressContentIds(
+            allProfileRows: List<WatchProgress>,
+            target: WatchProgress
+        ): List<String> {
+            val targetTitleId = SeriesPlaybackPolicy.continueWatchingTitleId(target)
+            val ids = LinkedHashSet<String>()
+            target.contentId.trim().takeIf { it.isNotEmpty() }?.let(ids::add)
+            for (row in allProfileRows) {
+                if (row.type == MediaType.SERIES &&
+                    SeriesPlaybackPolicy.continueWatchingTitleId(row) == targetTitleId
+                ) {
+                    row.contentId.trim().takeIf { it.isNotEmpty() }?.let(ids::add)
+                }
+            }
+            return ids.toList()
+        }
+    }
+
     suspend fun getSavedPositionMs(contentId: String): Long {
         val entry = historyDao.getById(currentProfileId(), contentId) ?: return 0L
         return SourceStreamGuard.effectiveStartPositionMs(entry.positionMs, entry.durationMs)
@@ -651,25 +768,148 @@ class QuernRepository(
         return enriched
     }
 
-    suspend fun loadDetail(item: MediaItem): MediaDetail {
-        // 1. Personal Media Server item (Jellyfin / Emby / Plex / WebDAV)
-        if (!item.sourceId.isNullOrBlank() && item.origin in setOf(
-                SourceOrigin.JELLYFIN, SourceOrigin.EMBY, SourceOrigin.PLEX, SourceOrigin.WEBDAV
+    suspend fun loadDetail(item: MediaItem): MediaDetail =
+        loadDetailProgressive(item = item, preferredSeason = 1, forceRefresh = false, onUpdate = { _, _ -> })
+
+    /**
+     * Loads Details progressively with cross-source fallback for series and a capped in-memory cache
+     * (never caching personal media server items whose URLs may contain credentials).
+     */
+    suspend fun loadDetailProgressive(
+        item: MediaItem,
+        preferredSeason: Int = 1,
+        forceRefresh: Boolean = false,
+        onUpdate: suspend (detail: MediaDetail, source: String) -> Unit
+    ): MediaDetail {
+        val isPersonalServer = !item.sourceId.isNullOrBlank() && item.origin in setOf(
+            SourceOrigin.JELLYFIN, SourceOrigin.EMBY, SourceOrigin.PLEX, SourceOrigin.WEBDAV
+        )
+        val cacheKey = "${item.type.stremioValue}_${item.id}"
+        val imdbCacheKey = item.imdbId?.takeIf { it.isNotBlank() }?.let { "${item.type.stremioValue}_$it" }
+
+        if (!isPersonalServer && !forceRefresh) {
+            val cached = detailMemoryCache[cacheKey] ?: imdbCacheKey?.let { detailMemoryCache[it] }
+            if (cached != null && (item.type != MediaType.SERIES || cached.episodes.isNotEmpty())) {
+                onUpdate(cached, "cache")
+                return cached
+            }
+        }
+
+        fun storeInCache(detail: MediaDetail) {
+            if (isPersonalServer) return
+            if (detail.item.type == MediaType.SERIES && detail.episodes.isEmpty()) return
+            if (detailMemoryCache.size >= 200) detailMemoryCache.clear()
+            detailMemoryCache[cacheKey] = detail
+            imdbCacheKey?.let { detailMemoryCache[it] = detail }
+            detail.item.imdbId?.takeIf { it.isNotBlank() }?.let {
+                detailMemoryCache["${detail.item.type.stremioValue}_$it"] = detail
+            }
+        }
+
+        // 1. Personal Media Server item (Jellyfin / Emby / Plex / WebDAV) — never cached
+        if (isPersonalServer) {
+            serverManager.getDetail(item.sourceId!!, item.id)?.let { srvDetail ->
+                onUpdate(srvDetail, "server")
+                return srvDetail
+            }
+        }
+
+        // 2. TMDB item (direct tmdbId or tmdb: prefix)
+        val directTmdbId = TmdbClient.extractTmdbId(item)
+        if (directTmdbId != null) {
+            val tmdbDetail = tmdbClient.getDetailProgressive(
+                tmdbId = directTmdbId,
+                type = item.type,
+                preferredSeason = preferredSeason,
+                onUpdate = { partial -> onUpdate(partial, "tmdb") }
             )
-        ) {
-            serverManager.getDetail(item.sourceId, item.id)?.let { return it }
+            if (tmdbDetail != null) {
+                if (item.type != MediaType.SERIES || tmdbDetail.episodes.isNotEmpty()) {
+                    storeInCache(tmdbDetail)
+                    return tmdbDetail
+                }
+                // TMDB series returned 0 episodes -> try Addon meta fallback
+                val fallbackLookupId = tmdbDetail.item.imdbId ?: item.imdbId ?: item.id
+                val addonFallback = addonRepository.fetchMeta(item.type, fallbackLookupId)
+                if (addonFallback != null && addonFallback.episodes.isNotEmpty()) {
+                    val merged = tmdbDetail.copy(
+                        episodes = addonFallback.episodes,
+                        availableSeasons = addonFallback.seasons
+                    )
+                    storeInCache(merged)
+                    onUpdate(merged, "addon_fallback")
+                    return merged
+                }
+                return tmdbDetail
+            }
         }
 
-        // 2. TMDB item
-        if (item.tmdbId != null) {
-            tmdbClient.getDetail(item.tmdbId, item.type)?.let { return it }
+        // 3. Stremio Addon Protocol meta (parallel with per-addon timeout, preferring results with episodes)
+        val addonDetail = addonRepository.fetchMeta(item.type, item.id)
+        if (addonDetail != null) {
+            if (item.type != MediaType.SERIES || addonDetail.episodes.isNotEmpty()) {
+                storeInCache(addonDetail)
+                onUpdate(addonDetail, "addon")
+                return addonDetail
+            }
+            // Addon meta returned 0 episodes for a series -> try TMDB fallback
+            val resolvedTmdbId = tmdbClient.resolveTmdbIdForItem(addonDetail.item)
+                ?: tmdbClient.resolveTmdbIdForItem(item)
+            if (resolvedTmdbId != null) {
+                val tmdbFallback = tmdbClient.getDetailProgressive(
+                    tmdbId = resolvedTmdbId,
+                    type = item.type,
+                    preferredSeason = preferredSeason,
+                    onUpdate = { partial ->
+                        if (partial.episodes.isNotEmpty()) {
+                            onUpdate(
+                                addonDetail.copy(
+                                    episodes = partial.episodes,
+                                    availableSeasons = partial.availableSeasons,
+                                    cast = addonDetail.cast.ifEmpty { partial.cast },
+                                    castPersonIds = addonDetail.castPersonIds.ifEmpty { partial.castPersonIds },
+                                    castPhotoUrls = addonDetail.castPhotoUrls.ifEmpty { partial.castPhotoUrls }
+                                ),
+                                "tmdb_fallback"
+                            )
+                        }
+                    }
+                )
+                if (tmdbFallback != null && tmdbFallback.episodes.isNotEmpty()) {
+                    val merged = addonDetail.copy(
+                        episodes = tmdbFallback.episodes,
+                        availableSeasons = tmdbFallback.availableSeasons,
+                        cast = addonDetail.cast.ifEmpty { tmdbFallback.cast },
+                        castPersonIds = addonDetail.castPersonIds.ifEmpty { tmdbFallback.castPersonIds },
+                        castPhotoUrls = addonDetail.castPhotoUrls.ifEmpty { tmdbFallback.castPhotoUrls }
+                    )
+                    storeInCache(merged)
+                    return merged
+                }
+            }
+            onUpdate(addonDetail, "addon")
+            return addonDetail
         }
 
-        // 3. Stremio Addon Protocol meta
-        addonRepository.fetchMeta(item.type, item.id)?.let { return it }
+        // 4. Addon meta returned null -> try TMDB via IMDb /find before giving up
+        val fallbackTmdbId = tmdbClient.resolveTmdbIdForItem(item)
+        if (fallbackTmdbId != null) {
+            val tmdbFallback = tmdbClient.getDetailProgressive(
+                tmdbId = fallbackTmdbId,
+                type = item.type,
+                preferredSeason = preferredSeason,
+                onUpdate = { partial -> onUpdate(partial, "tmdb_fallback") }
+            )
+            if (tmdbFallback != null) {
+                storeInCache(tmdbFallback)
+                return tmdbFallback
+            }
+        }
 
         // Fallback to preview data
-        return MediaDetail(item = item)
+        val fallback = MediaDetail(item = item)
+        onUpdate(fallback, "none")
+        return fallback
     }
 
     suspend fun enrichCastCredits(detail: MediaDetail): MediaDetail {

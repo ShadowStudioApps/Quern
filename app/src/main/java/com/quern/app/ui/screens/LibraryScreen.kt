@@ -100,6 +100,7 @@ fun LibraryScreen(
     watchedMovieIds: Set<String> = emptySet(),
     screenMemory: ScreenMemory? = null,
     onItemClick: (MediaItem) -> Unit,
+    onItemLongClick: ((MediaItem) -> Unit)? = null,
     onRefreshCloud: () -> Unit,
     onPlayCloudItem: (DebridCloudItem) -> Unit,
     onBrowseWebDav: (String, String?) -> Unit,
@@ -298,6 +299,7 @@ fun LibraryScreen(
                                 showPosterLabels = showPosterLabels,
                                 fillGridWidth = false,
                                 isWatched = WatchedPolicy.isMovieWatched(item, watchedMovieIds),
+                                onLongClick = onItemLongClick?.let { cb -> { cb(item) } },
                                 onClick = {
                                     screenMemory?.recordLibraryTarget(0, itemKey, index)
                                     onItemClick(item)

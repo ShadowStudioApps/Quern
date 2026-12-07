@@ -2,6 +2,8 @@ package com.quern.app.ui
 
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
+import android.os.Trace
 import android.os.Process
 import com.quern.app.BuildConfig
 import com.quern.app.MainActivity
@@ -109,6 +111,7 @@ import kotlinx.coroutines.launch
 
 data class DetailUiState(
     val sessionId: Long = 0L,
+    val openedAtMs: Long = 0L,
     val isLoading: Boolean = false,
     val detail: MediaDetail? = null,
     val selectedSeason: Int = 1,
@@ -125,7 +128,8 @@ data class DetailUiState(
     val bestSourceReason: SourceSelectionReason? = null,
     val deviceSourceFilter: DeviceSourceFilter = DeviceSourceFilter(),
     val recommendations: List<MediaItem> = emptyList(),
-    val recommendationsLoaded: Boolean = false
+    val recommendationsLoaded: Boolean = false,
+    val episodesSource: String = ""
 )
 
 class QuernViewModel(
@@ -609,6 +613,17 @@ class QuernViewModel(
     ) { list, resetPending -> if (resetPending) emptyList() else list }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val favoriteIds: StateFlow<Set<String>> = favorites
+        .map { list ->
+            buildSet {
+                for (item in list) {
+                    if (item.id.isNotBlank()) add(item.id)
+                    item.imdbId?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
     val mediaServers: StateFlow<List<MediaServerConfig>> = combine(
         repository.serverManager.servers,
         syncEngine.accountResetPending
@@ -997,19 +1012,24 @@ class QuernViewModel(
      * can never start a new plugin run after Details closed.
      */
     fun closeDetail() {
-        cancelBestSourceSearch()
-        cancelNextEpisodePreload()
-        detailJob?.cancel()
-        detailJob = null
-        castEnrichJob?.cancel()
-        castEnrichJob = null
-        recommendationsJob?.cancel()
-        recommendationsJob = null
-        streamsJob?.cancel()
-        streamsJob = null
-        playStreamJob?.cancel()
-        playStreamJob = null
-        releasePluginSandbox()
+        Trace.beginSection("Quern.closeDetail")
+        try {
+            cancelBestSourceSearch()
+            cancelNextEpisodePreload()
+            detailJob?.cancel()
+            detailJob = null
+            castEnrichJob?.cancel()
+            castEnrichJob = null
+            recommendationsJob?.cancel()
+            recommendationsJob = null
+            streamsJob?.cancel()
+            streamsJob = null
+            playStreamJob?.cancel()
+            playStreamJob = null
+            releasePluginSandbox()
+        } finally {
+            Trace.endSection()
+        }
     }
 
     private fun localizedMessage(id: Int, vararg args: Any): String {
@@ -1218,7 +1238,12 @@ class QuernViewModel(
         )
     }
 
-    fun openDetail(item: MediaItem) {
+    fun retryLoadDetail() {
+        val currentItem = _detailState.value.detail?.item ?: return
+        openDetail(currentItem, forceRefresh = true)
+    }
+
+    fun openDetail(item: MediaItem, forceRefresh: Boolean = false) {
         detailJob?.cancel()
         castEnrichJob?.cancel()
         recommendationsJob?.cancel()
@@ -1236,12 +1261,14 @@ class QuernViewModel(
         // so Resume does not flash as Play on frame 1.
         _detailState.value = DetailUiState(
             sessionId = sessionId,
+            openedAtMs = SystemClock.elapsedRealtime(),
             isLoading = true,
             detail = MediaDetail(item),
             isLoadingStreams = true,
             savedPositionMs = cachedProgress?.positionMs ?: 0L,
             savedDurationMs = cachedProgress?.durationMs ?: 0L,
-            recommendationsLoaded = false
+            recommendationsLoaded = false,
+            episodesSource = ""
         )
         detailJob = viewModelScope.launch {
             val initialProgress = runSuspendCatching { repository.getSavedWatchProgress(item.id) }.getOrNull()
@@ -1264,96 +1291,152 @@ class QuernViewModel(
                 }
             }
 
-            val detail = runSuspendCatching { repository.loadDetail(item) }.getOrDefault(MediaDetail(item))
             val historyList = continueWatching.value
-            val resumedEpisode = if (detail.item.type == MediaType.SERIES) {
-                // If the user previously watched an episode of this series, pre-select it (or the next one if finished).
-                val seriesPrefix = detail.item.imdbId ?: detail.item.id
+            val preferredSeason = if (item.type == MediaType.SERIES) {
+                val seriesPrefix = item.imdbId ?: item.id
                 val matchingHistory = historyList.firstOrNull { hp ->
                     hp.episodeId != null && (
-                        hp.contentId == detail.item.id ||
+                        hp.contentId == item.id ||
                             hp.contentId.startsWith("$seriesPrefix:") ||
                             hp.episodeId.startsWith("$seriesPrefix:")
                         )
                 }
-                val matchedEp = matchingHistory?.episodeId?.let { epId ->
-                    detail.episodes.firstOrNull { it.id == epId }
-                }
-                val isEpisodeFinished = matchingHistory != null &&
-                    SourceStreamGuard.isFinishedProgress(matchingHistory.positionMs, matchingHistory.durationMs)
-                if (matchedEp != null && isEpisodeFinished) {
-                    WatchedPolicy.nextUnwatchedEpisode(
-                        episodes = detail.episodes,
-                        watchedEpisodeIds = watchedEpisodeIds.value,
-                        afterEpisode = matchedEp
-                    ) ?: findNextEpisode(detail, matchedEp) ?: matchedEp
-                } else {
-                    matchedEp
-                }
-            } else null
+                matchingHistory?.episodeId
+                    ?.split(":")
+                    ?.let { parts -> if (parts.size >= 3) parts[parts.size - 2].toIntOrNull() else null }
+                    ?.coerceAtLeast(1)
+                    ?: 1
+            } else 1
 
-            val selectedSeason = resumedEpisode?.seasonNumber ?: detail.seasons.firstOrNull() ?: 1
-            val selectedEpisode = resumedEpisode ?: if (detail.item.type == MediaType.SERIES) {
-                detail.episodesForSeason(selectedSeason).firstOrNull()
-            } else {
-                null
-            }
-            val contentKey = selectedEpisode?.id ?: detail.item.id
-            val saved = runSuspendCatching { repository.getSavedWatchProgress(contentKey) }.getOrNull()
-                ?: if (detail.item.imdbId != null && detail.item.imdbId != contentKey) {
-                    runSuspendCatching { repository.getSavedWatchProgress(detail.item.imdbId) }.getOrNull()
-                } else null
+            var firstPaintApplied = false
+            suspend fun applyDetailSnapshot(detail: MediaDetail, source: String) {
+                if (_detailState.value.sessionId != sessionId) return
+                if (!firstPaintApplied) {
+                    firstPaintApplied = true
+                    val resumedEpisode = if (detail.item.type == MediaType.SERIES) {
+                        val seriesPrefix = detail.item.imdbId ?: detail.item.id
+                        val matchingHistory = historyList.firstOrNull { hp ->
+                            hp.episodeId != null && (
+                                hp.contentId == detail.item.id ||
+                                    hp.contentId.startsWith("$seriesPrefix:") ||
+                                    hp.episodeId.startsWith("$seriesPrefix:")
+                                )
+                        }
+                        val matchedEp = matchingHistory?.episodeId?.let { epId ->
+                            detail.episodes.firstOrNull { it.id == epId }
+                        }
+                        val isEpisodeFinished = matchingHistory != null &&
+                            SourceStreamGuard.isFinishedProgress(matchingHistory.positionMs, matchingHistory.durationMs)
+                        if (matchedEp != null && isEpisodeFinished) {
+                            WatchedPolicy.nextUnwatchedEpisode(
+                                episodes = detail.episodes,
+                                watchedEpisodeIds = watchedEpisodeIds.value,
+                                afterEpisode = matchedEp
+                            ) ?: findNextEpisode(detail, matchedEp) ?: matchedEp
+                        } else {
+                            matchedEp
+                        }
+                    } else null
 
-            val currentStreams = _detailState.value.streams
-            val currentSubs = _detailState.value.subtitles
-            _detailState.value = _detailState.value.copy(
-                isLoading = false,
-                detail = detail,
-                selectedSeason = selectedSeason,
-                selectedEpisode = selectedEpisode,
-                savedPositionMs = saved?.positionMs ?: 0L,
-                savedDurationMs = saved?.durationMs ?: 0L
-            )
-
-            if (detail.castPhotoUrls.isEmpty() && detail.castPersonIds.isEmpty()) {
-                castEnrichJob = viewModelScope.launch {
-                    val enriched = runSuspendCatching {
-                        repository.enrichCastCredits(detail)
-                    }.getOrNull()
-                    if (enriched != null &&
-                        enriched != detail &&
-                        _detailState.value.detail?.item?.id == detail.item.id
-                    ) {
-                        _detailState.value = _detailState.value.copy(detail = enriched)
+                    val selectedSeason = resumedEpisode?.seasonNumber
+                        ?: preferredSeason.takeIf { it in detail.seasons }
+                        ?: detail.seasons.firstOrNull()
+                        ?: 1
+                    val selectedEpisode = resumedEpisode ?: if (detail.item.type == MediaType.SERIES) {
+                        detail.episodesForSeason(selectedSeason).firstOrNull()
+                    } else {
+                        null
                     }
-                }
-            }
+                    val contentKey = selectedEpisode?.id ?: detail.item.id
+                    val saved = runSuspendCatching { repository.getSavedWatchProgress(contentKey) }.getOrNull()
+                        ?: if (detail.item.imdbId != null && detail.item.imdbId != contentKey) {
+                            runSuspendCatching { repository.getSavedWatchProgress(detail.item.imdbId) }.getOrNull()
+                        } else null
 
-            recommendationsJob = viewModelScope.launch {
-                val recs = runSuspendCatching {
-                    repository.loadRecommendations(detail.item)
-                }.getOrDefault(emptyList())
-                if (_detailState.value.sessionId == sessionId) {
+                    val currentStreams = _detailState.value.streams
+                    val currentSubs = _detailState.value.subtitles
                     _detailState.value = _detailState.value.copy(
-                        recommendations = recs,
-                        recommendationsLoaded = true
+                        isLoading = false,
+                        detail = detail,
+                        selectedSeason = selectedSeason,
+                        selectedEpisode = selectedEpisode,
+                        savedPositionMs = saved?.positionMs ?: 0L,
+                        savedDurationMs = saved?.durationMs ?: 0L,
+                        episodesSource = source
+                    )
+
+                    if (detail.castPhotoUrls.isEmpty() && detail.castPersonIds.isEmpty()) {
+                        castEnrichJob = viewModelScope.launch {
+                            val enriched = runSuspendCatching {
+                                repository.enrichCastCredits(detail)
+                            }.getOrNull()
+                            if (enriched != null &&
+                                enriched != detail &&
+                                _detailState.value.sessionId == sessionId
+                            ) {
+                                val latest = _detailState.value.detail
+                                _detailState.value = _detailState.value.copy(
+                                    detail = latest?.copy(
+                                        cast = enriched.cast,
+                                        castPersonIds = enriched.castPersonIds,
+                                        castPhotoUrls = enriched.castPhotoUrls
+                                    ) ?: enriched
+                                )
+                            }
+                        }
+                    }
+
+                    recommendationsJob = viewModelScope.launch {
+                        val recs = runSuspendCatching {
+                            repository.loadRecommendations(detail.item)
+                        }.getOrDefault(emptyList())
+                        if (_detailState.value.sessionId == sessionId) {
+                            _detailState.value = _detailState.value.copy(
+                                recommendations = recs,
+                                recommendationsLoaded = true
+                            )
+                        }
+                    }
+
+                    val needStreamReload = !canPreloadMovieStreams ||
+                        selectedEpisode != null ||
+                        (detail.item.imdbId != null && detail.item.imdbId != item.imdbId && currentStreams.isEmpty())
+                    if (needStreamReload) {
+                        streamsJob?.cancel()
+                        _detailState.value = _detailState.value.copy(
+                            isLoadingStreams = true,
+                            streams = if (selectedEpisode != null) emptyList() else currentStreams,
+                            subtitles = if (selectedEpisode != null) emptyList() else currentSubs
+                        )
+                        streamsJob = viewModelScope.launch {
+                            fetchStreamsForCurrentDetail(detail, selectedEpisode)
+                        }
+                    }
+                } else {
+                    // Remaining seasons arrived in background: update episode list ONLY,
+                    // keeping selectedSeason, selectedEpisode, and TV focus completely untouched.
+                    val latest = _detailState.value.detail
+                    _detailState.value = _detailState.value.copy(
+                        detail = latest?.copy(
+                            episodes = detail.episodes,
+                            availableSeasons = detail.availableSeasons
+                        ) ?: detail,
+                        episodesSource = source.ifBlank { _detailState.value.episodesSource }
                     )
                 }
             }
 
-            val needStreamReload = !canPreloadMovieStreams ||
-                selectedEpisode != null ||
-                (detail.item.imdbId != null && detail.item.imdbId != item.imdbId && currentStreams.isEmpty())
-            if (needStreamReload) {
-                streamsJob?.cancel()
-                _detailState.value = _detailState.value.copy(
-                    isLoadingStreams = true,
-                    streams = if (selectedEpisode != null) emptyList() else currentStreams,
-                    subtitles = if (selectedEpisode != null) emptyList() else currentSubs
+            val finalDetail = runSuspendCatching {
+                repository.loadDetailProgressive(
+                    item = item,
+                    preferredSeason = preferredSeason,
+                    forceRefresh = forceRefresh,
+                    onUpdate = { partial, source -> applyDetailSnapshot(partial, source) }
                 )
-                streamsJob = viewModelScope.launch {
-                    fetchStreamsForCurrentDetail(detail, selectedEpisode)
-                }
+            }.getOrDefault(MediaDetail(item))
+
+            if (!firstPaintApplied) {
+                applyDetailSnapshot(finalDetail, "none")
             }
         }
     }
@@ -2233,6 +2316,18 @@ class QuernViewModel(
     fun toggleFavorite(item: MediaItem, currentlyFavorite: Boolean) {
         viewModelScope.launch {
             repository.toggleFavorite(item, currentlyFavorite)
+        }
+    }
+
+    fun removeFromContinueWatching(progress: WatchProgress) {
+        viewModelScope.launch {
+            repository.removeFromContinueWatching(progress)
+        }
+    }
+
+    fun markContinueWatchingWatched(progress: WatchProgress) {
+        viewModelScope.launch {
+            repository.markContinueWatchingWatched(progress)
         }
     }
 

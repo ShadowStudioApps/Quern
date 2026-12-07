@@ -279,6 +279,16 @@
     <string name="profile_pin_wrong">الرمز غير صحيح، حاول مجدداً</string>
     <string name="profile_pin_locked_out">محاولات كثيرة خاطئة — انتظر %1$d ثانية</string>
     <string name="profile_delete_cd">حذف البروفايل</string>
+    <string name="a11y_main_profile">الملف الرئيسي</string>
+    <string name="profile_edit_name">تعديل الاسم</string>
+    <string name="profile_lock_action">قفل</string>
+    <string name="profile_unlock_action">إلغاء القفل</string>
+    <string name="profile_delete_action">حذف</string>
+    <string name="profile_delete_confirm_title">حذف %1$s؟</string>
+    <string name="profile_delete_confirm_body">سيؤدي هذا إلى إزالة الملف وسجل المشاهدة المحلي الخاص به على هذا الجهاز.</string>
+    <string name="profiles_section_header">الملفات الشخصية</string>
+    <string name="profiles_count_of_max">%1$d من %2$d</string>
+    <string name="profile_add_new_row">إضافة ملف جديد</string>
 
     <!-- شاشة البحث -->
     <string name="search_title">البحث الشامل</string>
@@ -354,6 +364,8 @@
     <string name="detail_movie_origin">فيلم • %1$s</string>
     <string name="detail_series_origin">مسلسل • %1$s</string>
     <string name="detail_episodes">الحلقات</string>
+    <string name="detail_episodes_empty_error">تعذّر تحميل الحلقات.</string>
+    <string name="detail_episodes_retry">إعادة المحاولة</string>
     <string name="detail_season_n">الموسم %1$d</string>
     <string name="detail_cast">طاقم التمثيل</string>
     <string name="detail_trailers">الإعلانات</string>
@@ -365,6 +377,8 @@
     <string name="detail_mark_season_unwatched">تمييز الموسم كغير مُشاهَد</string>
     <string name="detail_mark_series_watched">تمييز المسلسل كمُشاهَد</string>
     <string name="detail_mark_series_unwatched">تمييز المسلسل كغير مُشاهَد</string>
+    <string name="card_action_open_details">فتح التفاصيل</string>
+    <string name="card_action_remove_cw">إزالة من متابعة المشاهدة</string>
     <string name="detail_trailer_chip">إعلان</string>
     <string name="detail_official_trailer">الإعلان الرسمي</string>
     <string name="detail_series_details">تفاصيل المسلسل</string>
