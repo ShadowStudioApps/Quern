@@ -128,6 +128,9 @@ import com.quern.app.ui.components.LumaBadgeChip
 import com.quern.app.ui.components.LumaPosterCard
 import com.quern.app.ui.components.QuernAlertDialog
 import com.quern.app.ui.components.QuernHomeSpacing
+import com.quern.app.ui.components.SafeFocusRequester
+import com.quern.app.ui.components.rememberSafeFocusRequester
+import com.quern.app.ui.components.safeFocusRequester
 import com.quern.app.ui.components.tvClickable
 import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LumaAmber
@@ -632,9 +635,9 @@ fun DetailScreen(
                         )
                     }
                     val firstCastFocus = remember(sessionKey) { FocusRequester() }
-                    val trailerFocus = remember(sessionKey) { FocusRequester() }
+                    val trailerFocus = rememberSafeFocusRequester(sessionKey)
                     val moreLikeThisFocusRequesters = remember(sessionKey) {
-                        HashMap<String, FocusRequester>()
+                        HashMap<String, SafeFocusRequester>()
                     }
                     // Non-snapshot holder so horizontal DPAD focus moves never recompose the section.
                     val lastFocusedRecIndexRef = remember(sessionKey) {
@@ -681,12 +684,10 @@ fun DetailScreen(
                         if (isTv && targetIdx in state.recommendations.indices) {
                             val targetRec = state.recommendations[targetIdx]
                             val targetKey = "${targetRec.type}_${targetRec.id}"
-                            val ok = runCatching {
-                                moreLikeThisFocusRequesters[targetKey]?.requestFocus() != null
-                            }.getOrDefault(false)
+                            val ok = moreLikeThisFocusRequesters[targetKey]?.requestFocusSafe() == true
                             if (!ok) {
                                 withFrameNanos { }
-                                runCatching { moreLikeThisFocusRequesters[targetKey]?.requestFocus() }
+                                moreLikeThisFocusRequesters[targetKey]?.requestFocusSafe()
                             }
                         }
                         restoreInProgress = false
@@ -1411,14 +1412,15 @@ fun DetailScreen(
                                 Column(
                                     modifier = Modifier
                                         .width(214.dp)
-                                        .focusRequester(trailerFocus)
+                                        .safeFocusRequester(trailerFocus)
                                         .focusProperties {
                                             if (state.recommendations.isNotEmpty()) {
                                                 val targetIdx = lastFocusedRecIndexRef[0]
                                                     .coerceIn(0, state.recommendations.lastIndex)
                                                 val targetRec = state.recommendations[targetIdx]
                                                 val targetKey = "${targetRec.type}_${targetRec.id}"
-                                                moreLikeThisFocusRequesters[targetKey]?.let { down = it }
+                                                down = moreLikeThisFocusRequesters[targetKey]?.destination()
+                                                    ?: FocusRequester.Default
                                             }
                                         }
                                         .tvClickable(
@@ -1565,7 +1567,7 @@ fun DetailScreen(
                                             ) { index, recItem ->
                                                 val recKey = "${recItem.type}_${recItem.id}"
                                                 val cardRequester = remember(sessionKey, recKey) {
-                                                    moreLikeThisFocusRequesters.getOrPut(recKey) { FocusRequester() }
+                                                    moreLikeThisFocusRequesters.getOrPut(recKey) { SafeFocusRequester() }
                                                 }
                                                 LumaPosterCard(
                                                     item = recItem,
@@ -1608,9 +1610,9 @@ fun DetailScreen(
                                                         if (!restoreInProgress) lastFocusedRecIndexRef[0] = index
                                                     },
                                                     modifier = Modifier
-                                                        .focusRequester(cardRequester)
+                                                        .safeFocusRequester(cardRequester)
                                                         .focusProperties {
-                                                            up = trailerFocus
+                                                            up = trailerFocus.destination()
                                                         }
                                                 )
                                             }

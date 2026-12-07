@@ -75,6 +75,8 @@ import com.quern.app.ui.components.LocalQuernLayout
 import com.quern.app.ui.components.QuernAlertDialog
 import com.quern.app.ui.components.QuernLayoutClass
 import com.quern.app.ui.components.isTvHardware
+import com.quern.app.ui.components.rememberSafeFocusRequester
+import com.quern.app.ui.components.safeFocusRequester
 import com.quern.app.ui.components.tvClickable
 import com.quern.app.ui.components.tvTextFieldFocusEscape
 import com.quern.app.ui.theme.LocalQuernPalette
@@ -137,8 +139,8 @@ internal fun PluginsEditor(
     var showCompanionQr by remember { mutableStateOf(false) }
     var updatingRepoId by remember { mutableStateOf<String?>(null) }
 
-    val masterSwitchFocus = remember { FocusRequester() }
-    val addButtonFocus = remember { FocusRequester() }
+    val masterSwitchFocus = rememberSafeFocusRequester()
+    val addButtonFocus = rememberSafeFocusRequester()
 
     val mismatchMsg = qString(R.string.plugins_repo_identity_changed)
     val addedMsg = qString(R.string.plugins_repo_added)
@@ -195,8 +197,8 @@ internal fun PluginsEditor(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusRequester(masterSwitchFocus)
-                    .focusProperties { down = addButtonFocus }
+                    .safeFocusRequester(masterSwitchFocus)
+                    .focusProperties { down = addButtonFocus.destination() }
                     .clip(shape)
                     .background(
                         if (masterFocused) palette.accent.copy(alpha = 0.16f)
@@ -251,8 +253,8 @@ internal fun PluginsEditor(
                     label = qString(R.string.plugins_add_repo),
                     selected = true,
                     modifier = Modifier
-                        .focusRequester(addButtonFocus)
-                        .focusProperties { up = masterSwitchFocus }
+                        .safeFocusRequester(addButtonFocus)
+                        .focusProperties { up = masterSwitchFocus.destination() }
                 ) {
                     repoUrlInput = ""
                     addError = null
@@ -262,7 +264,7 @@ internal fun PluginsEditor(
                     SelectablePillOption(
                         label = qString(R.string.plugins_add_from_phone),
                         selected = false,
-                        modifier = Modifier.focusProperties { up = masterSwitchFocus }
+                        modifier = Modifier.focusProperties { up = masterSwitchFocus.destination() }
                     ) {
                         showCompanionQr = true
                     }
@@ -490,7 +492,7 @@ internal fun PluginsEditor(
     DialogFocusReturnEffect(
         isOpen = anyDialogOpen,
         isTv = isTv,
-        openerFocus = anchorFocus ?: addButtonFocus
+        openerFocus = anchorFocus ?: addButtonFocus.requester
     )
 
     // Dialog 1: Add Repository URL (with tvTextFieldFocusEscape)

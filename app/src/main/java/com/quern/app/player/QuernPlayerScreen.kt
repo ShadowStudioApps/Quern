@@ -38,11 +38,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
@@ -382,6 +387,7 @@ fun QuernPlayerScreen(
     }
 
     var controlsVisible by remember { mutableStateOf(false) }
+    var controlBarHeightPx by remember { mutableIntStateOf(0) }
     var isPlaying by remember(request.sessionId) { mutableStateOf(!request.pauseForStillWatching) }
     var isBuffering by remember { mutableStateOf(true) }
     var hasRenderedFirstFrame by remember(request.sessionId) { mutableStateOf(false) }
@@ -428,6 +434,21 @@ fun QuernPlayerScreen(
     var resolvingManualSourceId by remember(request.sessionId) { mutableStateOf<String?>(null) }
     var showSubtitleSyncBar by remember { mutableStateOf(false) }
     var showPlaybackInfo by remember(request.sessionId) { mutableStateOf(false) }
+    var exitBackPromptAtMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(exitBackPromptAtMs) {
+        val startedAt = exitBackPromptAtMs ?: return@LaunchedEffect
+        delay(PlayerBackPolicy.EXIT_CONFIRM_WINDOW_MS)
+        if (exitBackPromptAtMs == startedAt) {
+            exitBackPromptAtMs = null
+        }
+    }
+
+    LaunchedEffect(controlsVisible, showSubtitleSyncBar, showPlaybackInfo, errorMessage) {
+        if (controlsVisible || showSubtitleSyncBar || showPlaybackInfo || errorMessage != null) {
+            exitBackPromptAtMs = null
+        }
+    }
 
     // Preserved track preferences and subtitle sync offset across automatic/manual source switches
     var trackPref by remember(request.sessionId) {
@@ -743,19 +764,44 @@ fun QuernPlayerScreen(
     }
 
     fun handleBackAction() {
-        when {
-            showStillWatchingDialog -> {
+        val nowMs = SystemClock.elapsedRealtime()
+        val action = PlayerBackPolicy.resolveBackAction(
+            state = PlayerBackState(
+                hasErrorOverlay = errorMessage != null,
+                showStillWatchingDialog = showStillWatchingDialog,
+                showEndOfSeasonCard = showEndOfSeasonCard,
+                showSubtitleSyncBar = showSubtitleSyncBar,
+                showWatchTogetherDialog = showWatchTogetherDialog,
+                showSwitchSourceDialog = showSwitchSourceDialog,
+                showEngineDialog = showEngineDialog,
+                showAudioDialog = showAudioDialog,
+                showSubtitleDialog = showSubtitleDialog,
+                showSpeedDialog = showSpeedDialog,
+                showPlaybackInfo = showPlaybackInfo,
+                controlsVisible = controlsVisible
+            ),
+            lastExitPromptAtMs = exitBackPromptAtMs,
+            nowMs = nowMs
+        )
+        when (action) {
+            PlayerBackAction.EXIT_FROM_STILL_WATCHING -> {
                 showStillWatchingDialog = false
                 exitPlayer()
             }
-            showSubtitleSyncBar -> showSubtitleSyncBar = false
-            showWatchTogetherDialog -> showWatchTogetherDialog = false
-            showSwitchSourceDialog -> showSwitchSourceDialog = false
-            showEngineDialog -> showEngineDialog = false
-            showAudioDialog -> showAudioDialog = false
-            showSubtitleDialog -> showSubtitleDialog = false
-            showSpeedDialog -> showSpeedDialog = false
-            else -> exitPlayer()
+            PlayerBackAction.CLOSE_SUBTITLE_SYNC_BAR -> showSubtitleSyncBar = false
+            PlayerBackAction.CLOSE_WATCH_TOGETHER_DIALOG -> showWatchTogetherDialog = false
+            PlayerBackAction.CLOSE_SWITCH_SOURCE_DIALOG -> showSwitchSourceDialog = false
+            PlayerBackAction.CLOSE_ENGINE_DIALOG -> showEngineDialog = false
+            PlayerBackAction.CLOSE_AUDIO_DIALOG -> showAudioDialog = false
+            PlayerBackAction.CLOSE_SUBTITLE_DIALOG -> showSubtitleDialog = false
+            PlayerBackAction.CLOSE_SPEED_DIALOG -> showSpeedDialog = false
+            PlayerBackAction.CLOSE_PLAYBACK_INFO -> showPlaybackInfo = false
+            PlayerBackAction.HIDE_CONTROLS -> controlsVisible = false
+            PlayerBackAction.SHOW_EXIT_CONFIRM_PROMPT -> exitBackPromptAtMs = nowMs
+            PlayerBackAction.EXIT_PLAYER -> {
+                exitBackPromptAtMs = null
+                exitPlayer()
+            }
         }
     }
 
@@ -1447,12 +1493,14 @@ fun QuernPlayerScreen(
                     view.player = exoPlayer
                 }
                 view.resizeMode = resizeMode
+                val hasVisibleSkipOverlay = (showSkipRecap || showSkipIntro || showNextEpisodeCard) &&
+                    errorMessage == null
                 view.subtitleView?.setBottomPaddingFraction(
-                    if (controlsVisible) {
-                        0.28f
-                    } else {
-                        androidx.media3.ui.SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION
-                    }
+                    PlayerBackPolicy.subtitleBottomPaddingFraction(
+                        controlsVisible = controlsVisible && !showSubtitleSyncBar,
+                        hasVisibleSkipOverlay = hasVisibleSkipOverlay,
+                        defaultFraction = androidx.media3.ui.SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION
+                    )
                 )
             },
             onRelease = { view ->
@@ -1541,7 +1589,11 @@ fun QuernPlayerScreen(
             exit = fadeOut(tween(140)),
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 26.dp, bottom = if (controlsVisible) 118.dp else 32.dp)
+                .padding(start = 26.dp, bottom = 32.dp)
+                .skipOverlayBottomLift(
+                    controlsVisible = controlsVisible && !showSubtitleSyncBar,
+                    controlBarHeightPx = controlBarHeightPx
+                )
         ) {
             var recapFocused by remember { mutableStateOf(false) }
             val skippedRecapText = qString(R.string.player_skipped_recap)
@@ -1609,7 +1661,11 @@ fun QuernPlayerScreen(
             exit = fadeOut(tween(140)),
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 26.dp, bottom = if (controlsVisible) 118.dp else 32.dp)
+                .padding(start = 26.dp, bottom = 32.dp)
+                .skipOverlayBottomLift(
+                    controlsVisible = controlsVisible && !showSubtitleSyncBar,
+                    controlBarHeightPx = controlBarHeightPx
+                )
         ) {
             var skipFocused by remember { mutableStateOf(false) }
             Surface(
@@ -1681,7 +1737,11 @@ fun QuernPlayerScreen(
                 border = BorderStroke(2.dp, accent),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 28.dp, bottom = if (controlsVisible) 118.dp else 32.dp)
+                    .padding(end = 28.dp, bottom = 32.dp)
+                    .skipOverlayBottomLift(
+                        controlsVisible = controlsVisible && !showSubtitleSyncBar,
+                        controlBarHeightPx = controlBarHeightPx
+                    )
                     .width(310.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2036,6 +2096,32 @@ fun QuernPlayerScreen(
             }
         }
 
+        // Non-focusable double-BACK exit confirmation pill (does not pause playback or steal focus).
+        AnimatedVisibility(
+            visible = exitBackPromptAtMs != null && !controlsVisible && !anyModalOpen && errorMessage == null,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(150)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 28.dp)
+                .focusProperties { canFocus = false }
+        ) {
+            Surface(
+                color = Color(0xD90B101A),
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                modifier = Modifier.focusProperties { canFocus = false }
+            ) {
+                Text(
+                    text = qString(R.string.player_back_again_to_exit),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
+                )
+            }
+        }
+
         // Minimalist Bottom Cinema Control Bar (EXACT match to Screenshot #3!)
         AnimatedVisibility(
             visible = controlsVisible && !showSubtitleSyncBar,
@@ -2062,6 +2148,11 @@ fun QuernPlayerScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
+                        .onSizeChanged { size ->
+                            if (size.height > 0 && size.height != controlBarHeightPx) {
+                                controlBarHeightPx = size.height
+                            }
+                        }
                         .padding(horizontal = 26.dp, vertical = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -2205,6 +2296,19 @@ fun QuernPlayerScreen(
                                         currentPosMs = target
                                         seekToast = if (delta > 0) "+${step / 1000}s" else "-${step / 1000}s"
                                         true
+                                    }
+                                    KeyEvent.KEYCODE_DPAD_UP -> {
+                                        val hideBar = PlayerBackPolicy.shouldHideControlsOnTopRowUp(
+                                            hasVisibleSkipRecap = showSkipRecap && errorMessage == null,
+                                            hasVisibleSkipIntro = showSkipIntro && errorMessage == null,
+                                            hasVisibleNextEpisodeCard = showNextEpisodeCard && errorMessage == null
+                                        )
+                                        if (hideBar) {
+                                            controlsVisible = false
+                                            true
+                                        } else {
+                                            false
+                                        }
                                     }
                                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                                         if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
@@ -3608,4 +3712,31 @@ private fun QuernPlayerLoadingOverlay(
             )
         }
     }
+}
+
+/**
+ * Lifts a skip pill or next-episode card above the measured control bar with a 12 dp gap while
+ * the bar is visible, using a single 180 ms tween read in the placement phase (zero full-screen
+ * recomposition during the animation, while keeping DPAD layout focus bounds accurate).
+ */
+@Composable
+private fun Modifier.skipOverlayBottomLift(
+    controlsVisible: Boolean,
+    controlBarHeightPx: Int
+): Modifier {
+    val density = LocalDensity.current
+    val baseBottomPx = with(density) { 32.dp.roundToPx() }
+    val gapPx = with(density) { 12.dp.roundToPx() }
+    val targetExtraLiftPx = PlayerBackPolicy.computeSkipOverlayExtraLiftPx(
+        controlsVisible = controlsVisible,
+        controlBarHeightPx = controlBarHeightPx,
+        baseBottomPx = baseBottomPx,
+        gapPx = gapPx
+    )
+    val animatedLiftState = animateIntAsState(
+        targetValue = targetExtraLiftPx,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "skipOverlayBottomLift"
+    )
+    return this.offset { IntOffset(0, -animatedLiftState.value) }
 }

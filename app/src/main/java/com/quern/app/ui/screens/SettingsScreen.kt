@@ -230,6 +230,8 @@ import com.quern.app.ui.components.isTvHardware
 import com.quern.app.ui.components.parseAvailableUpdateNotes
 import com.quern.app.ui.components.parseReleaseEntries
 import com.quern.app.ui.components.quernSwitchColors
+import com.quern.app.ui.components.SafeFocusRequester
+import com.quern.app.ui.components.safeFocusRequester
 import com.quern.app.ui.components.tvClickable
 import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LocalQuernStrings
@@ -909,7 +911,7 @@ fun SettingsScreen(
     }
 
     if (isTv || LocalQuernLayout.current == QuernLayoutClass.WIDE) {
-        val groupFocusRequesters = remember { SettingsGroup.entries.associateWith { FocusRequester() } }
+        val groupFocusRequesters = remember { SettingsGroup.entries.associateWith { SafeFocusRequester() } }
         val railListState = screenMemory?.settingsRailListState ?: rememberLazyListState()
         val focusScope = rememberCoroutineScope()
         var paneFocused by remember { mutableStateOf(false) }
@@ -918,7 +920,7 @@ fun SettingsScreen(
         fun returnFocusToSelectedGroup(group: SettingsGroup = selectedGroup) {
             screenMemory?.settingsRestoreFocusToContent = false
             val targetRequester = groupFocusRequesters.getValue(group)
-            val immediateOk = runCatching { targetRequester.requestFocus(); true }.getOrDefault(false)
+            val immediateOk = targetRequester.requestFocusSafe()
             if (!immediateOk || !groupsFocused) {
                 focusScope.launch {
                     val railIndex = SettingsGroup.entries.indexOf(group).coerceAtLeast(0) + 2
@@ -928,7 +930,7 @@ fun SettingsScreen(
                     repeat(3) {
                         withFrameNanos { }
                         if (groupsFocused) return@launch
-                        runCatching { targetRequester.requestFocus() }
+                        targetRequester.requestFocusSafe()
                     }
                 }
             }
@@ -944,7 +946,7 @@ fun SettingsScreen(
                     if (saved != null && screenMemory != null && screenMemory.tryFocusSettings(selectedGroup, saved)) {
                         true
                     } else {
-                        val ok = runCatching { groupFocusRequesters[selectedGroup]?.requestFocus(); true }.getOrDefault(false)
+                        val ok = groupFocusRequesters[selectedGroup]?.requestFocusSafe() == true
                         if (!ok) returnFocusToSelectedGroup(selectedGroup)
                         true
                     }
@@ -1163,7 +1165,7 @@ fun SettingsScreen(
                         icon = grp.icon,
                         selected = selectedGroup == grp,
                         isModified = isGroupModified(grp, settings, isTvDevice, showsSidebar),
-                        modifier = Modifier.focusRequester(groupFocusRequesters.getValue(grp))
+                        modifier = Modifier.safeFocusRequester(groupFocusRequesters.getValue(grp))
                             .onPreviewKeyEvent { event ->
                                 val direction = event.key == enterKey
                                 val confirm = event.key == Key.DirectionCenter ||
@@ -1213,7 +1215,7 @@ fun SettingsScreen(
                         exit = { direction ->
                             if (direction == towardGroups) {
                                 screenMemory?.settingsRestoreFocusToContent = false
-                                groupFocusRequesters.getValue(selectedGroup)
+                                groupFocusRequesters.getValue(selectedGroup).destination()
                             } else {
                                 FocusRequester.Default
                             }
@@ -1593,7 +1595,7 @@ private fun AppearanceSectionPane(
             // 4b. Interface Size (Full-screen LocalDensity scale, synced per device class)
             rememberedSettingsItem(screenMemory, group, "screen_size", 3) {
                 val steps = remember { listOf(75, 80, 85, 90, 95, 100) }
-                val stepRequesters = remember { steps.associateWith { FocusRequester() } }
+                val stepRequesters = remember { steps.associateWith { SafeFocusRequester() } }
                 val activeStep by rememberUpdatedState(
                     steps.minByOrNull { kotlin.math.abs(it - settings.screenScalePercent) } ?: 100
                 )
@@ -1604,7 +1606,9 @@ private fun AppearanceSectionPane(
                             .fillMaxWidth()
                             // Entering this row lands on the currently selected step so scrolling past
                             // vertically never changes it, while moving LEFT/RIGHT applies live immediately.
-                            .focusProperties { enter = { stepRequesters.getValue(activeStep) } }
+                            .focusProperties {
+                                enter = { stepRequesters[activeStep]?.destination() ?: FocusRequester.Default }
+                            }
                             .focusGroup(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1613,7 +1617,7 @@ private fun AppearanceSectionPane(
                             SelectablePillOption(
                                 label = "$pct%",
                                 selected = settings.screenScalePercent == pct,
-                                modifier = Modifier.focusRequester(stepRequesters.getValue(pct)),
+                                modifier = Modifier.safeFocusRequester(stepRequesters.getValue(pct)),
                                 onFocused = {
                                     if (settings.screenScalePercent != pct) {
                                         onUpdateSettings { it.copy(screenScalePercent = pct) }

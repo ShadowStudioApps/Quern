@@ -773,6 +773,15 @@ fun LumaHeroBanner(
     val endPad = QuernHomeSpacing.contentEndPadding(isTv)
     val contentFocusMemory = LocalContentFocusMemory.current
     var primaryCtaAttached by remember { mutableStateOf(false) }
+    val resumeCtaSafeFocus = rememberSafeFocusRequester()
+    val viewDetailsCtaSafeFocus = rememberSafeFocusRequester()
+    val activePrimaryCtaDestination: () -> FocusRequester = {
+        when {
+            resumeCtaSafeFocus.isAttached -> resumeCtaSafeFocus.destination()
+            viewDetailsCtaSafeFocus.isAttached -> viewDetailsCtaSafeFocus.destination()
+            else -> FocusRequester.Default
+        }
+    }
     if (isTv && contentFocusMemory != null) {
         DisposableEffect(contentFocusMemory, primaryCtaFocus) {
             val entry: () -> Boolean = {
@@ -878,7 +887,7 @@ fun LumaHeroBanner(
                                 GlassCategoryPill(
                                     label = label,
                                     selected = key == selectedCategory,
-                                    modifier = Modifier.focusProperties { down = primaryCtaFocus },
+                                    modifier = Modifier.focusProperties { down = activePrimaryCtaDestination() },
                                     onClick = { onCategorySelected?.invoke(key) }
                                 )
                             }
@@ -916,7 +925,7 @@ fun LumaHeroBanner(
                                 ),
                                 modifier = Modifier
                                     .then(compactTouchTarget()).size(30.dp)
-                                    .focusProperties { down = primaryCtaFocus }
+                                    .focusProperties { down = activePrimaryCtaDestination() }
                                     .clip(CircleShape)
                                     .tvClickable(
                                         onFocusChangedState = { refFocused = it },
@@ -1090,6 +1099,7 @@ fun LumaHeroBanner(
                                 .then(ctaMinHeightMod)
                                 .heroPrimaryFocus { resumeFocused }
                                 .focusRequester(primaryCtaFocus)
+                                .safeFocusRequester(resumeCtaSafeFocus)
                                 .onGloballyPositioned { coords -> primaryCtaAttached = coords.isAttached }
                                 .then(downTargetMod)
                                 .clip(RoundedCornerShape(999.dp))
@@ -1177,6 +1187,7 @@ fun LumaHeroBanner(
                             .then(ctaMinHeightMod)
                             .heroPrimaryFocus { detailsFocused }
                             .focusRequester(primaryCtaFocus)
+                            .safeFocusRequester(viewDetailsCtaSafeFocus)
                             .onGloballyPositioned { coords -> primaryCtaAttached = coords.isAttached }
                             .then(downTargetMod)
                             .clip(RoundedCornerShape(999.dp))

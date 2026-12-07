@@ -812,4 +812,5 @@
     <string name="settings_about_tagline">مشغّل وسائط أصلي لهواتف Android وتلفاز Android TV</string>
     <string name="profiles_pin_migrating">جارٍ تأمين رموز PIN للملفات…</string>
     <string name="profiles_pin_migration_failed">تعذر ترقية رمز PIN قديم. اختر الملف لإعادة المحاولة أو إعادة تعيين الرمز.</string>
+    <string name="player_back_again_to_exit">اضغط رجوع مرة ثانية للخروج</string>
 </resources>

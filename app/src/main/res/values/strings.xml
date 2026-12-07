@@ -812,4 +812,5 @@
     <string name="settings_about_tagline">Client-only Native Android &amp; Android TV Media Player</string>
     <string name="profiles_pin_migrating">Securing profile PINs…</string>
     <string name="profiles_pin_migration_failed">A legacy profile PIN could not be upgraded. Select the profile to retry or reset its PIN.</string>
+    <string name="player_back_again_to_exit">Press BACK again to exit</string>
 </resources>
