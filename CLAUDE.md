@@ -1,6 +1,6 @@
 # Quern TV
 
-Native Android phone + Android TV client compatible with Stremio addons (protocol v3), Debrid services and personal media servers. Package `com.quern.app`, version 1.13.1 (code 23).
+Native Android phone + Android TV client compatible with Stremio addons (protocol v3), Debrid services and personal media servers. Package `com.quern.app`, version 1.14.0 (code 24).
 
 ## Repository
 
@@ -59,7 +59,7 @@ Run `.\tools\measure.ps1` from the repo root after installing the release build,
 5. Discards runs with fewer than 100 frames.
 6. Prints cold starts, per-run frames, janky %, p50/p90/p95/p99, totals and TOTAL PSS.
 
-Latest baseline (19 Home rows, Glossy Black, after the first-launch speed-profile compile): cold start 591–598 ms, janky 3.8–6%, p50 30–34 ms, PSS ~110 MB. Compare builds on the same day with the same content. The first run after launch often has a p99 spike.
+Latest baseline (v1.14.0, 2026-12-07, after the first-launch speed-profile compile): cold start 635–666 ms, janky 3.8–4.0%, p50 21–22 ms, PSS ~164 MB. Compare builds on the same day with the same content. The first run after launch often has a p99 spike.
 
 ## How key pieces work (don't regress)
 
@@ -106,7 +106,7 @@ Latest baseline (19 Home rows, Glossy Black, after the first-launch speed-profil
 - Full JSON backup export (history, favorites, servers, profiles, optional keys) so users can move devices without losing data.
 - French, Spanish, German, Turkish, Russian and Portuguese lack the new settings strings (only `values` and `values-ar` exist).
 - All theme presets now have a transparent `borderTint` (design choice from the settings redesign).
-- v1.7.0 was the first public release. The current version code is 23. Version rule: patch for fixes only, minor for a real new feature, never skip numbers.
+- v1.7.0 was the first public release. The current version code is 24. Version rule: patch for fixes only, minor for a real new feature, never skip numbers.
 - Fixed in PART 1: "QUERN" logo wrap (`maxLines = 1, softWrap = false`), race-free `firstRowFocusRequester` targeting Continue Watching (or first catalog row) on DOWN from "View Details", rail focus syncing back to Home on BACK from another tab, LEFT from lower rows entering the rail on the selected tab instead of the profile button, and removal of the legacy BYO Supabase sign-in/push/pull path from `CloudSyncManager` (keeping Stremio import, JSON/backup import, and `QUERN1:` portable sync code).
 
 ## Step reports
