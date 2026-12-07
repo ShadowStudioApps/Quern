@@ -127,6 +127,7 @@ import com.quern.app.ui.components.ContentFocusMemory
 import com.quern.app.ui.components.DeviceLinkApproveDialog
 import com.quern.app.ui.components.DiagnosticReportDialog
 import com.quern.app.ui.components.HomeAmbientBackdropState
+import com.quern.app.ui.components.SafeFocusRequester
 import com.quern.app.ui.components.CardActionMenuDialog
 import com.quern.app.ui.components.CardActionMenuPolicy
 import com.quern.app.ui.components.CardActionTarget
@@ -252,6 +253,9 @@ fun QuernApp(
         val detailsBackStack = remember { DetailsBackStack() }
         var pendingDetailRestore by remember { mutableStateOf<DetailsBackStackEntry?>(null) }
         var detailRestoreNonce by remember { mutableIntStateOf(0) }
+        var detailPlayerReturnEpisodeId by rememberSaveable { mutableStateOf<String?>(null) }
+        var detailPlayerReturnNonce by remember { mutableIntStateOf(0) }
+        var detailEntryFocus by remember { mutableStateOf<SafeFocusRequester?>(null) }
         // Single host for the poster / Continue Watching long-press menu so opening it never recomposes rows.
         var cardMenuTarget by remember { mutableStateOf<CardActionTarget?>(null) }
         var cardMenuRelatedSnapshot by remember { mutableStateOf<DetailsBackStackEntry?>(null) }
@@ -350,8 +354,17 @@ fun QuernApp(
                 wasPlaying = true
             } else if (wasPlaying) {
                 wasPlaying = false
-                if (!showingDetail) {
-                    screenMemory.requestRestoreForTab(currentTab)
+                val target = DetailPlayerReturnPolicy.resolvePlayerCloseRestoreTarget(showingDetail)
+                if (com.quern.app.BuildConfig.DEBUG) {
+                    Log.d("QuernFocus", "PlayerClosed restoreTarget=$target tab=$currentTab")
+                }
+                when (target) {
+                    PlayerCloseRestoreTarget.DETAIL -> {
+                        detailPlayerReturnNonce += 1
+                    }
+                    PlayerCloseRestoreTarget.TAB_CONTENT -> {
+                        screenMemory.requestRestoreForTab(currentTab)
+                    }
                 }
             }
         }
@@ -732,12 +745,33 @@ fun QuernApp(
             Box(modifier = Modifier.fillMaxSize()) {
                 // Keep the active tab (especially Home) alive while Details is open so BACK
                 // never rebuilds all Home rows from scratch (~1s freeze). Hidden tabs do zero
-                // drawing (alpha = 0f) and cannot steal focus (canFocus = false).
+                // drawing (alpha = 0f) and block descendant focus entry via focusGroup + Cancel.
+                val tabFocusable = DetailPlayerReturnPolicy.isUnderlyingTabFocusable(
+                    showingDetail = showingDetail,
+                    showingPlayer = activePlayback != null
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = if (showingDetail) 0f else 1f }
-                        .focusProperties { canFocus = !showingDetail }
+                        .graphicsLayer { alpha = if (tabFocusable) 1f else 0f }
+                        .focusProperties {
+                            canFocus = tabFocusable
+                            enter = {
+                                when (
+                                    DetailPlayerReturnPolicy.resolveHiddenTabEnterAction(
+                                        tabFocusable = tabFocusable,
+                                        showingDetail = showingDetail,
+                                        detailEntryAttached = detailEntryFocus?.isAttached == true
+                                    )
+                                ) {
+                                    HiddenTabEnterAction.ALLOW_DEFAULT -> FocusRequester.Default
+                                    HiddenTabEnterAction.REDIRECT_TO_DETAIL ->
+                                        detailEntryFocus?.destination() ?: FocusRequester.Cancel
+                                    HiddenTabEnterAction.CANCEL -> FocusRequester.Cancel
+                                }
+                            }
+                        }
+                        .focusGroup()
                 ) {
                     AnimatedContent(
                         targetState = currentTab,
@@ -875,6 +909,7 @@ fun QuernApp(
                                     onRestartNormally = { viewModel.restartNormally(context) },
                                     onOpenDiagnosticReport = { showDiagnosticReportDialog = true },
                                     hasCustomProfileBackground = !isSafeMode && settings.activeProfile.hasCustomBackground(),
+                                    isVisible = tabFocusable,
                                     screenMemory = screenMemory
                                 )
                             } else {
@@ -1129,6 +1164,11 @@ fun QuernApp(
                         pendingRestore = pendingDetailRestore,
                         restoreNonce = detailRestoreNonce,
                         onRestoreConsumed = { pendingDetailRestore = null },
+                        playerReturnEpisodeId = detailPlayerReturnEpisodeId,
+                        playerReturnNonce = detailPlayerReturnNonce,
+                        onPlayerReturnConsumed = { detailPlayerReturnEpisodeId = null },
+                        onRememberPlaybackOrigin = { epId -> detailPlayerReturnEpisodeId = epId },
+                        onRegisterEntryFocus = { detailEntryFocus = it },
                         onBack = handleDetailBack,
                         onOpenRelatedItem = openRelatedDetail,
                         onRelatedItemLongClick = { recItem, snapshot ->

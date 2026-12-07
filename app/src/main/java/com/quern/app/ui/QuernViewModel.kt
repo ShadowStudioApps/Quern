@@ -90,6 +90,7 @@ import com.quern.app.domain.model.TraktDeviceCode
 import com.quern.app.domain.model.WatchProgress
 import com.quern.app.player.HomeFeaturesPolicy
 import com.quern.app.player.PlaybackRequest
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -1508,6 +1509,8 @@ class QuernViewModel(
         }
     }
 
+    @Volatile private var activeStreamFlush: (suspend () -> Unit)? = null
+
     private suspend fun fetchStreamsForCurrentDetail(sessionId: Long, detail: MediaDetail, episode: Episode?) {
         pluginStreamsJob?.cancel()
         pluginStreamsJob = null
@@ -1515,6 +1518,8 @@ class QuernViewModel(
         val mergeMutex = Mutex()
         val publishMutex = Mutex()
         val publishSeq = java.util.concurrent.atomic.AtomicLong(0L)
+        val rawCallbackCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val publishedEmissionCount = java.util.concurrent.atomic.AtomicInteger(0)
         var lastAppliedSeq = 0L
         var baseStreams: List<StreamSource> = emptyList()
         var pluginStreams: List<StreamSource> = emptyList()
@@ -1522,37 +1527,42 @@ class QuernViewModel(
 
         suspend fun publishMerged() {
             val seq = publishSeq.incrementAndGet()
-            val combined = mergeMutex.withLock { baseStreams + pluginStreams }
+            val (combined, subsSnapshot) = mergeMutex.withLock {
+                (baseStreams + pluginStreams) to baseSubs
+            }
             val deviceFilter = currentDeviceSourceFilter()
             val prefService = preferredConnectedDebridOrigin()
             val prefAddon = preferredAddonIdFor(detail.item)
-            val ranked = runSuspendCatching {
-                repository.rankPlaybackSources(
-                    title = detail.item,
-                    sources = combined,
-                    preferredService = prefService,
-                    deviceFilter = deviceFilter,
-                    preferredAddonId = prefAddon
-                )
-            }.getOrDefault(combined)
-            val unranked = combined.filter { c -> ranked.none { it.id == c.id } }
-            val ordered = ranked + unranked
-            val suspectIds = SourceStreamGuard.findSuspectSourceIds(ordered)
-            val topRecommended = ranked.firstOrNull { it.id !in suspectIds }
-            val topReason = topRecommended?.let { top ->
-                runSuspendCatching {
-                    repository.explainBestSourceReason(
+            val (ordered, topRecommended, topReason, allSubs) = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                val ranked = runSuspendCatching {
+                    repository.rankPlaybackSources(
                         title = detail.item,
-                        chosen = top,
-                        allSources = ordered,
+                        sources = combined,
                         preferredService = prefService,
                         deviceFilter = deviceFilter,
                         preferredAddonId = prefAddon
                     )
-                }.getOrNull()
+                }.getOrDefault(combined)
+                val unranked = combined.filter { c -> ranked.none { it.id == c.id } }
+                val ord = ranked + unranked
+                val suspectIds = SourceStreamGuard.findSuspectSourceIds(ord)
+                val topRec = ranked.firstOrNull { it.id !in suspectIds }
+                val reason = topRec?.let { top ->
+                    runSuspendCatching {
+                        repository.explainBestSourceReason(
+                            title = detail.item,
+                            chosen = top,
+                            allSources = ord,
+                            preferredService = prefService,
+                            deviceFilter = deviceFilter,
+                            preferredAddonId = prefAddon
+                        )
+                    }.getOrNull()
+                }
+                val embeddedSubs = ord.flatMap { it.subtitles }
+                val mergedSubs = (subsSnapshot + embeddedSubs).distinctBy { it.url }
+                DetailMergeResult(ord, topRec, reason, mergedSubs)
             }
-            val embeddedSubs = ordered.flatMap { it.subtitles }
-            val allSubs = mergeMutex.withLock { (baseSubs + embeddedSubs).distinctBy { it.url } }
             publishMutex.withLock {
                 val cur = _detailState.value
                 if (!DetailSessionGuard.isEpisodeTargetCurrent(cur.sessionId, sessionId, cur.selectedEpisode?.id, episode?.id)) {
@@ -1562,6 +1572,13 @@ class QuernViewModel(
                     return@withLock
                 }
                 lastAppliedSeq = seq
+                val count = publishedEmissionCount.incrementAndGet()
+                if (BuildConfig.DEBUG) {
+                    android.util.Log.d(
+                        "QuernDetailPerf",
+                        "streamEmission=$count rawCallbacks=${rawCallbackCount.get()} streams=${ordered.size} session=$sessionId"
+                    )
+                }
                 _detailState.value = cur.copy(
                     streams = ordered,
                     subtitles = allSubs,
@@ -1573,45 +1590,65 @@ class QuernViewModel(
             }
         }
 
+        val coalescer = DetailStreamCoalescer(
+            scope = viewModelScope,
+            windowMs = DetailStreamCoalescer.DEFAULT_WINDOW_MS,
+            onPublish = { publishMerged() }
+        )
+        activeStreamFlush = { coalescer.flush() }
+
         // Launch plugins on their own independent Job so Play/Resume and addon isLoadingStreams
         // never wait on a hanging plugin. Safe Mode disables plugins for this session without
         // changing the saved pluginsEnabled preference.
         if (settingsStore.settings.value.pluginsEnabled && !isSafeMode) {
             pluginStreamsJob = viewModelScope.launch {
-                runSuspendCatching {
-                    pluginStreamRunner.fetchStreamsProgressive(
-                        detail = detail,
-                        episode = episode,
-                        pluginsEnabled = settingsStore.settings.value.pluginsEnabled && !isSafeMode,
-                        onStreamsUpdated = { latestPluginStreams ->
-                            mergeMutex.withLock { pluginStreams = latestPluginStreams }
-                            publishMerged()
-                        }
-                    )
+                try {
+                    runSuspendCatching {
+                        pluginStreamRunner.fetchStreamsProgressive(
+                            detail = detail,
+                            episode = episode,
+                            pluginsEnabled = settingsStore.settings.value.pluginsEnabled && !isSafeMode,
+                            onStreamsUpdated = { latestPluginStreams ->
+                                rawCallbackCount.incrementAndGet()
+                                mergeMutex.withLock { pluginStreams = latestPluginStreams }
+                                coalescer.submit()
+                            }
+                        )
+                    }
+                } finally {
+                    coalescer.flush()
                 }
             }
         }
 
-        coroutineScope {
-            val scope = this
-            runSuspendCatching {
-                repository.loadStreamsAndSubtitlesProgressive(
-                    detail = detail,
-                    episodeId = episode?.id,
-                    onStreamsUpdated = { latestStreams ->
-                        scope.launch {
-                            mergeMutex.withLock { baseStreams = latestStreams }
-                            publishMerged()
+        try {
+            coroutineScope {
+                val scope = this
+                runSuspendCatching {
+                    repository.loadStreamsAndSubtitlesProgressive(
+                        detail = detail,
+                        episodeId = episode?.id,
+                        onStreamsUpdated = { latestStreams ->
+                            scope.launch {
+                                rawCallbackCount.incrementAndGet()
+                                mergeMutex.withLock { baseStreams = latestStreams }
+                                coalescer.submit()
+                            }
+                        },
+                        onSubtitlesUpdated = { latestSubs ->
+                            scope.launch {
+                                rawCallbackCount.incrementAndGet()
+                                mergeMutex.withLock { baseSubs = latestSubs }
+                                coalescer.submit()
+                            }
                         }
-                    },
-                    onSubtitlesUpdated = { latestSubs ->
-                        scope.launch {
-                            mergeMutex.withLock { baseSubs = latestSubs }
-                            publishMerged()
-                        }
-                    }
-                )
+                    )
+                }
             }
+            coalescer.flush()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            coalescer.cancel()
+            throw e
         }
 
         val cur = _detailState.value
@@ -1619,6 +1656,12 @@ class QuernViewModel(
             return
         }
         val finalStreams = cur.streams
+        if (BuildConfig.DEBUG) {
+            android.util.Log.d(
+                "QuernDetailPerf",
+                "streamsDone session=$sessionId rawCallbacks=${rawCallbackCount.get()} publishedEmissions=${publishedEmissionCount.get()} finalStreams=${finalStreams.size}"
+            )
+        }
         _detailState.value = cur.copy(
             isLoadingStreams = false,
             statusMessage = if (finalStreams.isEmpty()) {
@@ -1780,27 +1823,33 @@ class QuernViewModel(
             try {
                 detailJob?.takeIf { it.isActive }?.join()
                 streamsJob?.takeIf { it.isActive }?.join()
+                activeStreamFlush?.invoke()
 
                 var state = _detailState.value
                 val detail = state.detail ?: return@launch
-                var ranked = repository.rankPlaybackSources(
-                    title = detail.item,
-                    sources = state.streams,
-                    preferredService = preferredConnectedDebridOrigin(),
-                    deviceFilter = currentDeviceSourceFilter(),
-                    preferredAddonId = preferredAddonIdFor(detail.item)
-                )
-                var suspectIds = SourceStreamGuard.findSuspectSourceIds(state.streams)
-                if (ranked.none { it.id !in suspectIds } && pluginStreamsJob?.isActive == true) {
-                    pluginStreamsJob?.join()
-                    state = _detailState.value
-                    ranked = repository.rankPlaybackSources(
+                var ranked = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                    repository.rankPlaybackSources(
                         title = detail.item,
                         sources = state.streams,
                         preferredService = preferredConnectedDebridOrigin(),
                         deviceFilter = currentDeviceSourceFilter(),
                         preferredAddonId = preferredAddonIdFor(detail.item)
                     )
+                }
+                var suspectIds = SourceStreamGuard.findSuspectSourceIds(state.streams)
+                if (ranked.none { it.id !in suspectIds } && pluginStreamsJob?.isActive == true) {
+                    pluginStreamsJob?.join()
+                    activeStreamFlush?.invoke()
+                    state = _detailState.value
+                    ranked = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                        repository.rankPlaybackSources(
+                            title = detail.item,
+                            sources = state.streams,
+                            preferredService = preferredConnectedDebridOrigin(),
+                            deviceFilter = currentDeviceSourceFilter(),
+                            preferredAddonId = preferredAddonIdFor(detail.item)
+                        )
+                    }
                     suspectIds = SourceStreamGuard.findSuspectSourceIds(state.streams)
                 }
                 if (ranked.isEmpty()) {
@@ -2630,7 +2679,9 @@ class QuernViewModel(
 
     fun saveDebridKey(type: DebridServiceType, apiKey: String) {
         viewModelScope.launch {
-            val status = repository.debridManager.saveAndValidate(type, apiKey)
+            val status = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                repository.debridManager.saveAndValidate(type, apiKey)
+            }
             _toastMessage.value = if (status.isConnected) {
                 val label = status.username ?: status.plan ?: localizedMessage(R.string.toast_debrid_active_fallback)
                 localizedMessage(R.string.toast_debrid_connected, type.displayName, label)
@@ -2657,7 +2708,9 @@ class QuernViewModel(
 
     fun saveMediaServer(config: MediaServerConfig, onResult: (ServerTestResult) -> Unit) {
         viewModelScope.launch {
-            val result = repository.serverManager.testAndSaveServer(config)
+            val result = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                repository.serverManager.testAndSaveServer(config)
+            }
             _toastMessage.value = result.message
             if (result.success) refreshHome()
             onResult(result)
@@ -2666,7 +2719,9 @@ class QuernViewModel(
 
     fun deleteMediaServer(id: String) {
         viewModelScope.launch {
-            repository.serverManager.deleteServer(id)
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                repository.serverManager.deleteServer(id)
+            }
             val prefix = "server_${id}_"
             settingsStore.update { curr ->
                 val nextOrder = curr.homeRowOrder.filterNot { it.startsWith(prefix) }
@@ -2688,8 +2743,10 @@ class QuernViewModel(
     fun saveTmdbConfig(apiKey: String, language: String) {
         viewModelScope.launch {
             if (apiKey.isBlank()) {
-                repository.tmdbClient.saveConfig(TmdbConfig("", language))
-                val updated = repository.tmdbClient.getConfig()
+                val updated = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    repository.tmdbClient.saveConfig(TmdbConfig("", language))
+                    repository.tmdbClient.getConfig()
+                }
                 _tmdbConfig.value = updated
                 _toastMessage.value = localizedMessage(
                     if (updated.isUsingBuiltInKey) R.string.toast_tmdb_using_builtin
@@ -2700,8 +2757,11 @@ class QuernViewModel(
             }
             val check = repository.tmdbClient.testConnection(apiKey)
             check.onSuccess {
-                repository.tmdbClient.saveConfig(TmdbConfig(apiKey.trim(), language))
-                _tmdbConfig.value = repository.tmdbClient.getConfig()
+                val updated = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    repository.tmdbClient.saveConfig(TmdbConfig(apiKey.trim(), language))
+                    repository.tmdbClient.getConfig()
+                }
+                _tmdbConfig.value = updated
                 _toastMessage.value = it
                 refreshHome()
             }.onFailure {
@@ -2712,7 +2772,9 @@ class QuernViewModel(
 
     fun startTraktDeviceAuth(clientId: String, clientSecret: String) {
         viewModelScope.launch {
-            repository.traktClient.saveClientCredentials(clientId, clientSecret)
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                repository.traktClient.saveClientCredentials(clientId, clientSecret)
+            }
             val result = repository.traktClient.requestDeviceCode(clientId)
             result.onSuccess { code ->
                 _traktDeviceCode.value = code
@@ -2739,10 +2801,15 @@ class QuernViewModel(
     }
 
     fun disconnectTrakt() {
-        repository.traktClient.disconnect()
-        _traktState.value = repository.traktClient.getState()
-        _traktDeviceCode.value = null
-        _toastMessage.value = localizedMessage(R.string.toast_trakt_disconnected)
+        viewModelScope.launch {
+            val nextState = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                repository.traktClient.disconnect()
+                repository.traktClient.getState()
+            }
+            _traktState.value = nextState
+            _traktDeviceCode.value = null
+            _toastMessage.value = localizedMessage(R.string.toast_trakt_disconnected)
+        }
     }
 
 

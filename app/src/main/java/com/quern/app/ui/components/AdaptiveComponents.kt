@@ -1,6 +1,9 @@
 package com.quern.app.ui.components
 
+import android.util.Log
+import com.quern.app.BuildConfig
 import com.quern.app.R
+import com.quern.app.ui.DetailPlayerReturnPolicy
 import com.quern.app.data.PosterArtworkResolver
 import com.quern.app.data.ReleaseAlertHelper
 import com.quern.app.data.WatchedPolicy
@@ -17,6 +20,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import com.quern.app.ui.theme.qString
 import android.app.UiModeManager
 import android.content.Context
@@ -1431,6 +1435,7 @@ fun LumaMediaCarouselRow(
     restoreItemKey: String? = null,
     restoreItemIndex: Int = 0,
     restoreNonce: Int = 0,
+    isVisible: Boolean = true,
     onRestoreConsumed: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -1482,19 +1487,30 @@ fun LumaMediaCarouselRow(
             val exact = uniqueItems.indexOfFirst { "${row.id}_${it.type}_${it.id}" == restoreItemKey }
             if (exact >= 0) exact else restoreItemIndex.coerceIn(0, uniqueItems.lastIndex)
         } else -1
-        val restoreRequester = remember(row.id) { FocusRequester() }
-        LaunchedEffect(restoreNonce, resolvedRestoreIndex, restoreItemKey) {
-            if (isTv && restoreItemKey != null && resolvedRestoreIndex >= 0) {
+        val hostView = LocalView.current
+        val restoreRequester = rememberSafeFocusRequester(row.id)
+        LaunchedEffect(isVisible, restoreNonce, resolvedRestoreIndex, restoreItemKey) {
+            if (DetailPlayerReturnPolicy.shouldRunHomeRestore(
+                    isTv = isTv,
+                    tabFocusable = isVisible,
+                    hasPendingRestore = restoreItemKey != null
+                ) && resolvedRestoreIndex >= 0
+            ) {
                 withFrameNanos { }
                 val alreadyVisible = rowListState.layoutInfo.visibleItemsInfo.any { it.index == resolvedRestoreIndex }
                 if (!alreadyVisible) {
                     rowListState.scrollToItem(resolvedRestoreIndex)
                     withFrameNanos { }
                 }
-                val ok = runCatching { restoreRequester.requestFocus(); true }.getOrDefault(false)
-                if (!ok) {
-                    withFrameNanos { }
-                    runCatching { restoreRequester.requestFocus() }
+                val ok = restoreRequester.requestFocusWhenAttached(
+                    hostView = hostView,
+                    timeoutMs = 1_000L
+                )
+                if (BuildConfig.DEBUG) {
+                    Log.d(
+                        "QuernFocus",
+                        "Home restore target=ROW idx=$resolvedRestoreIndex ok=$ok viewHasFocus=${hostView.hasFocus()} attached=${restoreRequester.isAttached}"
+                    )
                 }
                 onRestoreConsumed?.invoke()
             }
@@ -1574,7 +1590,7 @@ fun LumaMediaCarouselRow(
                                         }
                                 } else Modifier
                             )
-                            .then(if (isRestoreTarget) Modifier.focusRequester(restoreRequester) else Modifier)
+                            .then(if (isRestoreTarget) Modifier.safeFocusRequester(restoreRequester) else Modifier)
                     )
                 }
             }

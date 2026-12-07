@@ -276,6 +276,7 @@ class QuernSyncEngine(
                 if (error != null) return@withLock AccountUiMessage.SignOutSaveFailed
             }
             withContext(NonCancellable) {
+                settingsStore.flush()
                 vault.commitStrings(mapOf(KEY_RESET_PENDING to "true"))
                 _accountResetPending.value = true
                 val sessionCleared = runSuspendCatching { account.signOut() }
@@ -291,6 +292,7 @@ class QuernSyncEngine(
         lock.withLock {
             withContext(NonCancellable) {
                 account.deleteAccount().onSuccess {
+                    settingsStore.flush()
                     vault.commitStrings(mapOf(KEY_RESET_PENDING to "true"))
                     _accountResetPending.value = true
                     val sessionCleared = runSuspendCatching { account.forgetSession() }
@@ -330,7 +332,10 @@ class QuernSyncEngine(
         val debridCleared = runCatching { debridManager.applySyncedKeys(emptyMap()) }
             .onFailure { Log.w(TAG, "Failed to clear debrid state: ${it.javaClass.simpleName}") }
             .isSuccess
-        val settingsCleared = runCatching { settingsStore.reset() }
+        val settingsCleared = runCatching {
+            settingsStore.flushBlocking()
+            settingsStore.reset()
+        }
             .onFailure { Log.w(TAG, "Failed to reset SettingsStore: ${it.javaClass.simpleName}") }
             .isSuccess
         val prerequisitesOk = sessionCleared && roomCleared && debridCleared && settingsCleared

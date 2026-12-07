@@ -1,6 +1,6 @@
 # Quern TV
 
-Native Android phone + Android TV client compatible with Stremio addons (protocol v3), Debrid services and personal media servers. Package `com.quern.app`, version 1.14.0 (code 24).
+Native Android phone + Android TV client compatible with Stremio addons (protocol v3), Debrid services and personal media servers. Package `com.quern.app`, version 1.14.1 (code 25).
 
 ## Repository
 
@@ -59,7 +59,7 @@ Run `.\tools\measure.ps1` from the repo root after installing the release build,
 5. Discards runs with fewer than 100 frames.
 6. Prints cold starts, per-run frames, janky %, p50/p90/p95/p99, totals and TOTAL PSS.
 
-Latest baseline (v1.14.0, 2026-12-07, after the first-launch speed-profile compile): cold start 635–666 ms, janky 3.8–4.0%, p50 21–22 ms, PSS ~164 MB. Compare builds on the same day with the same content. The first run after launch often has a p99 spike.
+Latest baseline (v1.14.1, 2026-12-08, after the first-launch speed-profile compile): cold start 616–696 ms, janky 3.8–4.9% (first run spike; runs 2–3 3.8–4.1%), p50 21–22 ms, PSS ~158 MB. Compare builds on the same day with the same content. The first run after launch often has a p99 spike.
 
 ## How key pieces work (don't regress)
 
@@ -95,6 +95,7 @@ Latest baseline (v1.14.0, 2026-12-07, after the first-launch speed-profile compi
 - **Stability** (`data/stability/`): an `UncaughtExceptionHandler` (main process only) keeps the last 5 sanitized crashes on the device. Two crashes within 60 s of launch, before Home has been shown for 10 s, start Safe Mode (plugins, manifest auto-refresh, background Home batches and profile backgrounds off for that session; saved settings untouched; Home banner with Restart normally / Send report). Crash recovery reopens the last tab (Details only if the crash was outside it); picking the same profile in the launch picker must not reset it. Settings > About > Diagnostic report is local only, sanitized by `DiagnosticSanitizer`, shared via the phone share sheet or the pair-protected companion `/diagnostics.txt` on TV. Test crashes on a release build with `adb shell am crash com.quern.app`.
 - **Honest sources** (`data/SourceStreamGuard.kt`): placeholder streams ("sign in", "configure", "expired"... or missing size/resolution/file name while others have them) rank last with a "May not play" badge and are never auto-played; a stream under 25% of a known runtime of 20+ min counts as failed and fails over. SourceMemory records success only after real playback (60 s or 10% of runtime). Progress at 92%+ restarts at 0 (`effectiveStartPositionMs`); inside the player, BACK dismisses one visible layer at a time (panels/dialogs → control bar) and with nothing on screen shows a non-focusable "Press BACK again to exit" pill where a second BACK within 2.5 s leaves the player (error screen still exits on one BACK, and UP on the top-most HUD row hides the control bar), while an ended movie returns to Details. Room v8 (`MIGRATION_7_8` adds `source_memory.lastTitle`).
 - **Hero image:** decoded at 1024×576 (`HERO_DECODE_*`), fetching at least the TMDB w1280 bucket. 1280×720 was sharper but +19 MB PSS.
+- **Player return focus** (`ui/DetailPlayerReturnPolicy.kt`, `SafeFocusRequester.requestFocusWhenAttached`): during playback `QuernApp` returns early, so Details and Home are recomposed when the player closes. Focus is restored to the element that started playback (Play/Resume, the episode card, or the Home hero/card) after the requester attaches and the host view holds Android focus. The hidden tab container under Details is not focusable and redirects framework entry to Details; Details' root `focusGroup` enters Play/Resume as a safety net. The pause screen keys off `playWhenReady`, not `isPlaying`, so it never flashes during a seek.
 - **Profile PIN at launch** (`ProfilePickerScreen.kt` `ProfileLaunchGatePolicy` / `SingleProfileLaunchPinGate`, `QuernApp.kt`): a locked profile needs its PIN on every cold start, also when it is already the active profile, and with a single profile. `unlockedProfileId` lives in `rememberSaveable` so background -> foreground doesn't ask again. BACK from the launch picker never reveals Home while the active profile is locked. Test with Cancel/Back only.
 - **Kids profiles were removed** (in 1.13.1): age-rating filtering was not reliable enough. Old synced profiles may still carry `isKids` / `kidsMaturityLevel` and the `addons` section `trustedKidsCatalogKeys`; parsers ignore them. `AppContainer` deletes the old `kids_rating_cache_v1.json` once. Don't reintroduce Kids filtering without the owner's request.
 - **Create profile dialog** (`SettingsScreen.kt`, `CreateProfileDialog`): focus is trapped in the dialog; text fields (name, PIN, avatar URL) stay read-only on TV until OK so the IME can't capture DPAD. Test it with Cancel only: created profiles sync to the account.
@@ -106,7 +107,7 @@ Latest baseline (v1.14.0, 2026-12-07, after the first-launch speed-profile compi
 - Full JSON backup export (history, favorites, servers, profiles, optional keys) so users can move devices without losing data.
 - French, Spanish, German, Turkish, Russian and Portuguese lack the new settings strings (only `values` and `values-ar` exist).
 - All theme presets now have a transparent `borderTint` (design choice from the settings redesign).
-- v1.7.0 was the first public release. The current version code is 24. Version rule: patch for fixes only, minor for a real new feature, never skip numbers.
+- v1.7.0 was the first public release. The current version code is 25. Version rule: patch for fixes only, minor for a real new feature, never skip numbers.
 - Fixed in PART 1: "QUERN" logo wrap (`maxLines = 1, softWrap = false`), race-free `firstRowFocusRequester` targeting Continue Watching (or first catalog row) on DOWN from "View Details", rail focus syncing back to Home on BACK from another tab, LEFT from lower rows entering the rail on the selected tab instead of the profile button, and removal of the legacy BYO Supabase sign-in/push/pull path from `CloudSyncManager` (keeping Stremio import, JSON/backup import, and `QUERN1:` portable sync code).
 
 ## Step reports

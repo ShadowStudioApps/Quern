@@ -37,6 +37,15 @@ class QuernApplication : Application(), ImageLoaderFactory {
         super.onCreate()
         if (isPluginSandboxProcess()) return
 
+        if (BuildConfig.DEBUG) {
+            android.os.StrictMode.setThreadPolicy(
+                android.os.StrictMode.ThreadPolicy.Builder()
+                    .detectDiskWrites()
+                    .penaltyLog()
+                    .build()
+            )
+        }
+
         val stabilityDir = File(filesDir, "stability")
         crashStore = CrashStore(File(stabilityDir, CrashStore.FILE_NAME))
         safeModeController = SafeModeController(
@@ -72,6 +81,9 @@ class QuernApplication : Application(), ImageLoaderFactory {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
+                if (::container.isInitialized) {
+                    container.settingsStore.flushBlocking()
+                }
                 safeModeController.onUncaughtCrash()
                 val knownSecrets = collectKnownSecretsSafe()
                 crashStore.recordCrash(

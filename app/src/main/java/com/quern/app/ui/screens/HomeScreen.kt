@@ -1,6 +1,11 @@
 package com.quern.app.ui.screens
 
+import android.util.Log
+import com.quern.app.BuildConfig
+import com.quern.app.ui.DetailPlayerReturnPolicy
 import com.quern.app.ui.components.compactTouchTarget
+import com.quern.app.ui.components.rememberSafeFocusRequester
+import com.quern.app.ui.components.safeFocusRequester
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -87,6 +92,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -177,10 +183,12 @@ fun HomeScreen(
     hasCustomProfileBackground: Boolean = false,
     readyTitleKeys: Set<String> = emptySet(),
     watchedMovieIds: Set<String> = emptySet(),
+    isVisible: Boolean = true,
     screenMemory: ScreenMemory? = null
 ) {
     val palette = LocalQuernPalette.current
     val context = LocalContext.current
+    val hostView = LocalView.current
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     var localSelectedCategory by remember { mutableStateOf("All") }
     val rawSelectedCategory = screenMemory?.homeSelectedCategory ?: localSelectedCategory
@@ -502,8 +510,16 @@ fun HomeScreen(
             }
             val pendingRestore = screenMemory?.homePendingRestore
             val restoreNonce = screenMemory?.homeRestoreNonce ?: 0
-            LaunchedEffect(restoreNonce, pendingRestore, filteredRows.size, hasContinueWatching) {
+            LaunchedEffect(isVisible, restoreNonce, pendingRestore, filteredRows.size, hasContinueWatching) {
                 val target = pendingRestore ?: return@LaunchedEffect
+                if (!DetailPlayerReturnPolicy.shouldRunHomeRestore(
+                        isTv = isTv,
+                        tabFocusable = isVisible,
+                        hasPendingRestore = true
+                    )
+                ) {
+                    return@LaunchedEffect
+                }
                 withFrameNanos { }
                 when (target.rowKey) {
                     HOME_ROW_HERO -> {
@@ -512,11 +528,34 @@ fun HomeScreen(
                             tvListState.scrollToItem(heroItemIndex)
                             withFrameNanos { }
                         }
-                        if (target.itemKey == HERO_CTA_DETAILS) {
-                            runCatching { heroDetailsCtaFocus.requestFocus() }
-                                .onFailure { runCatching { heroPrimaryCtaFocus.requestFocus() } }
+                        if (!hostView.hasFocus()) {
+                            hostView.requestFocus()
+                            withFrameNanos { }
+                        }
+                        var ok = if (target.itemKey == HERO_CTA_DETAILS) {
+                            runCatching { heroDetailsCtaFocus.requestFocus(); true }
+                                .getOrElse { runCatching { heroPrimaryCtaFocus.requestFocus(); true }.getOrDefault(false) }
                         } else {
-                            runCatching { heroPrimaryCtaFocus.requestFocus() }
+                            runCatching { heroPrimaryCtaFocus.requestFocus(); true }.getOrDefault(false)
+                        }
+                        if (!ok) {
+                            withFrameNanos { }
+                            if (!hostView.hasFocus()) {
+                                hostView.requestFocus()
+                                withFrameNanos { }
+                            }
+                            ok = if (target.itemKey == HERO_CTA_DETAILS) {
+                                runCatching { heroDetailsCtaFocus.requestFocus(); true }
+                                    .getOrElse { runCatching { heroPrimaryCtaFocus.requestFocus(); true }.getOrDefault(false) }
+                            } else {
+                                runCatching { heroPrimaryCtaFocus.requestFocus(); true }.getOrDefault(false)
+                            }
+                        }
+                        if (BuildConfig.DEBUG) {
+                            Log.d(
+                                "QuernFocus",
+                                "Home restore target=HERO cta=${target.itemKey} ok=$ok viewHasFocus=${hostView.hasFocus()}"
+                            )
                         }
                         screenMemory.clearHomeRestore()
                     }
@@ -529,10 +568,20 @@ fun HomeScreen(
                             }
                             // ContinueWatchingRow restores the exact card and calls clearHomeRestore().
                         } else {
-                            if (hasAnyContentRow) {
-                                runCatching { firstRowFocusRequester.requestFocus() }
+                            if (!hostView.hasFocus()) {
+                                hostView.requestFocus()
+                                withFrameNanos { }
+                            }
+                            val ok = if (hasAnyContentRow) {
+                                runCatching { firstRowFocusRequester.requestFocus(); true }.getOrDefault(false)
                             } else {
-                                runCatching { heroPrimaryCtaFocus.requestFocus() }
+                                runCatching { heroPrimaryCtaFocus.requestFocus(); true }.getOrDefault(false)
+                            }
+                            if (BuildConfig.DEBUG) {
+                                Log.d(
+                                    "QuernFocus",
+                                    "Home restore target=CW_FALLBACK ok=$ok viewHasFocus=${hostView.hasFocus()}"
+                                )
                             }
                             screenMemory.clearHomeRestore()
                         }
@@ -547,11 +596,21 @@ fun HomeScreen(
                             }
                             // LumaMediaCarouselRow restores the exact card and calls clearHomeRestore().
                         } else {
+                            if (!hostView.hasFocus()) {
+                                hostView.requestFocus()
+                                withFrameNanos { }
+                            }
                             val fallbackOk = if (hasAnyContentRow) {
                                 runCatching { firstRowFocusRequester.requestFocus(); true }.getOrDefault(false)
                             } else false
-                            if (!fallbackOk) {
-                                runCatching { heroPrimaryCtaFocus.requestFocus() }
+                            val ok = if (fallbackOk) true else {
+                                runCatching { heroPrimaryCtaFocus.requestFocus(); true }.getOrDefault(false)
+                            }
+                            if (BuildConfig.DEBUG) {
+                                Log.d(
+                                    "QuernFocus",
+                                    "Home restore target=ROW_FALLBACK ok=$ok viewHasFocus=${hostView.hasFocus()}"
+                                )
                             }
                             screenMemory.clearHomeRestore()
                         }
@@ -672,6 +731,7 @@ fun HomeScreen(
                                 restoreItemKey = cwRestore?.itemKey,
                                 restoreItemIndex = cwRestore?.itemIndex ?: 0,
                                 restoreNonce = restoreNonce,
+                                isVisible = isVisible,
                                 onRestoreConsumed = { screenMemory?.clearHomeRestore() }
                             )
                         }
@@ -704,6 +764,7 @@ fun HomeScreen(
                             restoreItemKey = rowRestore?.itemKey,
                             restoreItemIndex = rowRestore?.itemIndex ?: 0,
                             restoreNonce = restoreNonce,
+                            isVisible = isVisible,
                             onRestoreConsumed = { screenMemory?.clearHomeRestore() }
                         )
                     }
@@ -715,10 +776,18 @@ fun HomeScreen(
             val restoreNonce = screenMemory?.homeRestoreNonce ?: 0
             val topBannerCount = (if (isSafeMode) 1 else 0) + (if (updateBannerRelease != null) 1 else 0)
             val heroItemIndex = topBannerCount
-            LaunchedEffect(restoreNonce, pendingRestore, filteredRows.size, hasContinueWatching, isTv) {
+            LaunchedEffect(isVisible, restoreNonce, pendingRestore, filteredRows.size, hasContinueWatching, isTv) {
                 val target = pendingRestore ?: return@LaunchedEffect
                 if (!isTv) {
                     screenMemory.clearHomeRestore()
+                    return@LaunchedEffect
+                }
+                if (!DetailPlayerReturnPolicy.shouldRunHomeRestore(
+                        isTv = true,
+                        tabFocusable = isVisible,
+                        hasPendingRestore = true
+                    )
+                ) {
                     return@LaunchedEffect
                 }
                 withFrameNanos { }
@@ -840,6 +909,7 @@ fun HomeScreen(
                                 restoreItemKey = cwRestore?.itemKey,
                                 restoreItemIndex = cwRestore?.itemIndex ?: 0,
                                 restoreNonce = restoreNonce,
+                                isVisible = isVisible,
                                 onRestoreConsumed = { screenMemory?.clearHomeRestore() }
                             )
                         }
@@ -868,6 +938,7 @@ fun HomeScreen(
                             restoreItemKey = rowRestore?.itemKey,
                             restoreItemIndex = rowRestore?.itemIndex ?: 0,
                             restoreNonce = restoreNonce,
+                            isVisible = isVisible,
                             onRestoreConsumed = { screenMemory?.clearHomeRestore() }
                         )
                     }
@@ -1357,9 +1428,11 @@ private fun ContinueWatchingRow(
     restoreItemKey: String? = null,
     restoreItemIndex: Int = 0,
     restoreNonce: Int = 0,
+    isVisible: Boolean = true,
     onRestoreConsumed: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val hostView = LocalView.current
     val density = LocalDensity.current
     val palette = LocalQuernPalette.current
     val strings = LocalQuernStrings.current
@@ -1406,19 +1479,29 @@ private fun ContinueWatchingRow(
             }
             if (exact >= 0) exact else restoreItemIndex.coerceIn(0, items.lastIndex)
         } else -1
-        val restoreRequester = remember { FocusRequester() }
-        LaunchedEffect(restoreNonce, resolvedRestoreIndex, restoreItemKey) {
-            if (isTv && restoreItemKey != null && resolvedRestoreIndex >= 0) {
+        val restoreRequester = rememberSafeFocusRequester()
+        LaunchedEffect(isVisible, restoreNonce, resolvedRestoreIndex, restoreItemKey) {
+            if (DetailPlayerReturnPolicy.shouldRunHomeRestore(
+                    isTv = isTv,
+                    tabFocusable = isVisible,
+                    hasPendingRestore = restoreItemKey != null
+                ) && resolvedRestoreIndex >= 0
+            ) {
                 withFrameNanos { }
                 val alreadyVisible = cwListState.layoutInfo.visibleItemsInfo.any { it.index == resolvedRestoreIndex }
                 if (!alreadyVisible) {
                     cwListState.scrollToItem(resolvedRestoreIndex)
                     withFrameNanos { }
                 }
-                val ok = runCatching { restoreRequester.requestFocus(); true }.getOrDefault(false)
-                if (!ok) {
-                    withFrameNanos { }
-                    runCatching { restoreRequester.requestFocus() }
+                val ok = restoreRequester.requestFocusWhenAttached(
+                    hostView = hostView,
+                    timeoutMs = 1_000L
+                )
+                if (BuildConfig.DEBUG) {
+                    Log.d(
+                        "QuernFocus",
+                        "Home restore target=CW idx=$resolvedRestoreIndex ok=$ok viewHasFocus=${hostView.hasFocus()} attached=${restoreRequester.isAttached}"
+                    )
                 }
                 onRestoreConsumed?.invoke()
             }
@@ -1493,7 +1576,7 @@ private fun ContinueWatchingRow(
                                         }
                                 } else Modifier
                             )
-                            .then(if (isRestoreTarget) Modifier.focusRequester(restoreRequester) else Modifier)
+                            .then(if (isRestoreTarget) Modifier.safeFocusRequester(restoreRequester) else Modifier)
                             .width(cwWidth)
                             .aspectRatio(16f / 9f)
                             .zIndex(if (focused) 10f else 0f)

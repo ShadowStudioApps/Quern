@@ -13,6 +13,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,6 +63,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -74,16 +76,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontWeight
@@ -128,9 +136,12 @@ import com.quern.app.ui.components.LumaBadgeChip
 import com.quern.app.ui.components.LumaPosterCard
 import com.quern.app.ui.components.QuernAlertDialog
 import com.quern.app.ui.components.QuernHomeSpacing
+import com.quern.app.ui.DetailPlayerReturnPolicy
+import com.quern.app.ui.DetailPlayerReturnTarget
 import com.quern.app.ui.components.SafeFocusRequester
 import com.quern.app.ui.components.rememberSafeFocusRequester
 import com.quern.app.ui.components.safeFocusRequester
+import kotlinx.coroutines.withTimeoutOrNull
 import com.quern.app.ui.components.tvClickable
 import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LumaAmber
@@ -152,6 +163,7 @@ private const val FILTER_ALL = "__ALL__"
 private const val FILTER_4K = "__4K__"
 private const val FILTER_CACHED = "__CACHED__"
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun DetailScreen(
     state: DetailUiState,
@@ -168,6 +180,11 @@ fun DetailScreen(
     pendingRestore: DetailsBackStackEntry? = null,
     restoreNonce: Int = 0,
     onRestoreConsumed: () -> Unit = {},
+    playerReturnEpisodeId: String? = null,
+    playerReturnNonce: Int = 0,
+    onPlayerReturnConsumed: () -> Unit = {},
+    onRememberPlaybackOrigin: (String?) -> Unit = {},
+    onRegisterEntryFocus: ((SafeFocusRequester?) -> Unit)? = null,
     onBack: () -> Unit,
     onOpenRelatedItem: (MediaItem, DetailsBackStackEntry) -> Unit = { _, _ -> },
     onRelatedItemLongClick: ((MediaItem, DetailsBackStackEntry) -> Unit)? = null,
@@ -563,8 +580,14 @@ fun DetailScreen(
                 // Title + Metadata + Big White Play Pill + Cast Circles + Trailers + Movie Details
                 // =========================================================================
                 val sessionKey = state.sessionId
-                val playCtaFocus = remember(sessionKey) { FocusRequester() }
+                val hostView = LocalView.current
+                val playCtaFocus = rememberSafeFocusRequester(sessionKey)
                 val moreBtnFocus = remember(sessionKey) { FocusRequester() }
+                var detailHasFocus by remember(sessionKey) { mutableStateOf(false) }
+                DisposableEffect(playCtaFocus, onRegisterEntryFocus) {
+                    onRegisterEntryFocus?.invoke(playCtaFocus)
+                    onDispose { onRegisterEntryFocus?.invoke(null) }
+                }
                 var showMoreMenu by remember(sessionKey) { mutableStateOf(false) }
                 var episodeMenuTarget by remember(sessionKey) { mutableStateOf<Episode?>(null) }
                 var pendingMoreFocusReturn by remember(sessionKey) { mutableStateOf(false) }
@@ -587,10 +610,91 @@ fun DetailScreen(
                     state.savedDurationMs
                 ) > 5_000L
 
-                LaunchedEffect(sessionKey) {
-                    if (isTv && !restoreInProgress && !initialFocusHandled) {
+                val detailsListState = remember(sessionKey) {
+                    LazyListState(
+                        firstVisibleItemIndex = matchingRestore?.scrollIndex ?: 0,
+                        firstVisibleItemScrollOffset = matchingRestore?.scrollOffset ?: 0
+                    )
+                }
+                val episodesListState = remember(sessionKey, state.selectedSeason) { LazyListState() }
+                val episodeFocusRequesters = remember(sessionKey) {
+                    HashMap<String, SafeFocusRequester>()
+                }
+                val seasonEpisodesForFocus = detail.episodesForSeason(state.selectedSeason)
+
+                LaunchedEffect(sessionKey, playerReturnNonce) {
+                    if (!isTv) return@LaunchedEffect
+                    if (playerReturnNonce > 0) {
                         initialFocusHandled = true
-                        runCatching { playCtaFocus.requestFocus() }
+                        val target = DetailPlayerReturnPolicy.resolveFocusTarget(
+                            playbackOriginEpisodeId = playerReturnEpisodeId,
+                            visibleEpisodeIds = seasonEpisodesForFocus.map { it.id }
+                        )
+                        var restored = false
+                        when (target) {
+                            is DetailPlayerReturnTarget.Episode -> {
+                                val epIdx = seasonEpisodesForFocus.indexOfFirst { it.id == target.episodeId }
+                                if (epIdx >= 0) {
+                                    if (detailsListState.layoutInfo.visibleItemsInfo.none { it.key == "episodes_section" }) {
+                                        detailsListState.scrollToItem(2)
+                                        withFrameNanos { }
+                                    }
+                                    if (episodesListState.layoutInfo.visibleItemsInfo.none { it.index == epIdx }) {
+                                        episodesListState.scrollToItem(epIdx)
+                                        withFrameNanos { }
+                                    }
+                                    val epSafe = withTimeoutOrNull(1_000L) {
+                                        var req = episodeFocusRequesters[target.episodeId]
+                                        while (req == null || !req.isAttached) {
+                                            withFrameNanos { }
+                                            req = episodeFocusRequesters[target.episodeId]
+                                        }
+                                        req
+                                    }
+                                    if (epSafe != null) {
+                                        restored = epSafe.requestFocusWhenAttached(
+                                            hostView = hostView,
+                                            timeoutMs = 500L,
+                                            isFocusedNow = { detailHasFocus }
+                                        )
+                                    }
+                                }
+                            }
+                            DetailPlayerReturnTarget.PlayCta -> Unit
+                        }
+                        if (!restored) {
+                            restored = playCtaFocus.requestFocusWhenAttached(
+                                hostView = hostView,
+                                timeoutMs = 1_000L,
+                                isFocusedNow = { detailHasFocus }
+                            )
+                        }
+                        if (BuildConfig.DEBUG) {
+                            val targetKind = when (target) {
+                                is DetailPlayerReturnTarget.Episode -> "Episode"
+                                DetailPlayerReturnTarget.PlayCta -> "PlayCta"
+                            }
+                            Log.d(
+                                "QuernFocus",
+                                "Detail playerReturn target=$targetKind restored=$restored viewHasFocus=${hostView.hasFocus()} detailHasFocus=$detailHasFocus playAttached=${playCtaFocus.isAttached}"
+                            )
+                        }
+                        onPlayerReturnConsumed()
+                    } else if (!restoreInProgress && !initialFocusHandled) {
+                        val ok = playCtaFocus.requestFocusWhenAttached(
+                            hostView = hostView,
+                            timeoutMs = 1_000L,
+                            isFocusedNow = { detailHasFocus }
+                        )
+                        if (ok) {
+                            initialFocusHandled = true
+                        }
+                        if (BuildConfig.DEBUG) {
+                            Log.d(
+                                "QuernFocus",
+                                "Detail initialFocus ok=$ok viewHasFocus=${hostView.hasFocus()} detailHasFocus=$detailHasFocus playAttached=${playCtaFocus.isAttached}"
+                            )
+                        }
                     }
                 }
 
@@ -606,7 +710,45 @@ fun DetailScreen(
                     }
                 }
 
-                Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onFocusChanged { detailHasFocus = it.hasFocus }
+                        .focusProperties {
+                            enter = { playCtaFocus.destination() }
+                        }
+                        .focusGroup()
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.type == KeyEventType.KeyDown) {
+                                val isDpad = ev.key == Key.DirectionUp ||
+                                    ev.key == Key.DirectionDown ||
+                                    ev.key == Key.DirectionLeft ||
+                                    ev.key == Key.DirectionRight ||
+                                    ev.key == Key.DirectionCenter ||
+                                    ev.key == Key.Enter
+                                if (DetailPlayerReturnPolicy.shouldSafetyNetClaimDetailFocus(
+                                        isTv = isTv,
+                                        detailHasFocus = detailHasFocus,
+                                        isDpadActionKey = isDpad
+                                    )
+                                ) {
+                                    if (!hostView.hasFocus()) hostView.requestFocus()
+                                    val claimed = playCtaFocus.requestFocusSafe()
+                                    if (BuildConfig.DEBUG) {
+                                        Log.d(
+                                            "QuernFocus",
+                                            "Detail safetyNet claimed=$claimed viewHasFocus=${hostView.hasFocus()}"
+                                        )
+                                    }
+                                    claimed
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            }
+                        }
+                ) {
                     // Compact phones keep their melted upper hero artwork over AmbientBlurredBackdrop.
                     if (compactBackdropReq != null) {
                         AsyncImage(
@@ -621,12 +763,6 @@ fun DetailScreen(
                     }
 
                     val navBarBottom = if (isTv) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                    val detailsListState = remember(sessionKey) {
-                        LazyListState(
-                            firstVisibleItemIndex = matchingRestore?.scrollIndex ?: 0,
-                            firstVisibleItemScrollOffset = matchingRestore?.scrollOffset ?: 0
-                        )
-                    }
                     val castListState = remember(sessionKey) { LazyListState() }
                     val moreLikeThisListState = remember(sessionKey) {
                         LazyListState(
@@ -655,7 +791,7 @@ fun DetailScreen(
                             onRestoreConsumed()
                             if (isTv) {
                                 withFrameNanos { }
-                                runCatching { playCtaFocus.requestFocus() }
+                                playCtaFocus.requestFocusSafe()
                             }
                             return@LaunchedEffect
                         }
@@ -853,12 +989,15 @@ fun DetailScreen(
                                         modifier = Modifier
                                             .then(if (LocalQuernLayout.current == QuernLayoutClass.COMPACT) Modifier.weight(1f) else Modifier.width(if (isTv) 268.dp else 220.dp))
                                             .height(if (LocalQuernLayout.current == QuernLayoutClass.COMPACT) 48.dp else 46.dp)
-                                            .focusRequester(playCtaFocus)
+                                            .safeFocusRequester(playCtaFocus)
                                             .clip(RoundedCornerShape(999.dp))
                                             .tvClickable(
                                                 enabled = !state.isFindingBestSource,
                                                 onFocusChangedState = { playFocused = it },
-                                                onClick = { onPlayBestSource(false) { showStreamsOverlay = true } }
+                                                onClick = {
+                                                    onRememberPlaybackOrigin(null)
+                                                    onPlayBestSource(false) { showStreamsOverlay = true }
+                                                }
                                             )
                                     ) {
                                         Box(modifier = Modifier.fillMaxSize()) {
@@ -1043,6 +1182,7 @@ fun DetailScreen(
                                         }
                                     } else {
                                         LazyRow(
+                                            state = episodesListState,
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                             modifier = Modifier.onPreviewKeyEvent { event ->
                                                 if (!isTv || detail.cast.isEmpty() || event.key != Key.DirectionDown) {
@@ -1079,9 +1219,13 @@ fun DetailScreen(
                                             val isEpWatched = ep.id in watchedEpisodeIds
                                             val epProgress = episodeProgressMap[ep.id] ?: 0f
                                             var focused by remember { mutableStateOf(false) }
+                                            val epRequester = remember(sessionKey, ep.id) {
+                                                episodeFocusRequesters.getOrPut(ep.id) { SafeFocusRequester() }
+                                            }
                                             Column(
                                                 modifier = Modifier
                                                     .width(if (isTv) 210.dp else 176.dp)
+                                                    .safeFocusRequester(epRequester)
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .background(if (focused) palette.accent else Color(0xCC131720))
                                                     .border(
@@ -1093,6 +1237,7 @@ fun DetailScreen(
                                                         onFocusChangedState = { focused = it },
                                                         onLongClick = { episodeMenuTarget = ep },
                                                         onClick = {
+                                                            onRememberPlaybackOrigin(ep.id)
                                                             onSelectEpisode(ep)
                                                             showStreamsOverlay = true
                                                         }
@@ -1703,11 +1848,13 @@ fun DetailScreen(
                             onAllSources = {
                                 pendingMoreFocusReturn = false
                                 showMoreMenu = false
+                                onRememberPlaybackOrigin(null)
                                 showStreamsOverlay = true
                             },
                             onStartOver = {
                                 pendingMoreFocusReturn = false
                                 showMoreMenu = false
+                                onRememberPlaybackOrigin(null)
                                 onPlayBestSource(true) { showStreamsOverlay = true }
                             },
                             onToggleFavorite = {

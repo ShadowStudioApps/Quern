@@ -192,6 +192,9 @@ class SettingsStore(context: Context) {
                     check(committed) { "Failed to persist migrated profiles_json" }
                     _settings.value = next
                     _pinMigrationState.value = PinMigrationState.DONE
+                    // Enqueue the hashed snapshot onto the single-thread writer while still holding
+                    // stateLock so any earlier queued plaintext snapshot cannot overwrite it.
+                    enqueuePersist(next)
                 }
             } catch (_: Throwable) {
                 // Preserve original profiles_json intact and surface FAILED so UI can offer retry/reset instead of locking out
@@ -200,17 +203,61 @@ class SettingsStore(context: Context) {
         }
     }
 
-    fun update(transform: (AppSettings) -> AppSettings) {
-        synchronized(stateLock) {
-            val next = transform(_settings.value)
-            save(next)
-            _settings.value = next
+    private val diskWriter = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "quern-settings-io").apply { isDaemon = true }
+    }
+    private val pendingSnapshot = java.util.concurrent.atomic.AtomicReference<AppSettings?>(null)
+
+    private fun enqueuePersist(snapshot: AppSettings) {
+        val hadPending = pendingSnapshot.getAndSet(snapshot) != null
+        if (!hadPending) {
+            diskWriter.execute {
+                val latest = pendingSnapshot.getAndSet(null) ?: return@execute
+                save(latest)
+            }
         }
     }
 
-    fun reset() = synchronized(stateLock) {
-        check(prefs.edit().clear().commit()) { "Could not reset settings" }
-        _settings.value = AppSettings(matchFrameRate = isTvDevice, sidebarAutoHide = isTvDevice)
+    /** Waits until all queued settings writes have been persisted to disk. */
+    suspend fun flush() = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        flushBlocking()
+    }
+
+    /** Blocks until all queued settings writes have been persisted (used by crash handler & tests). */
+    fun flushBlocking() {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        diskWriter.execute {
+            val latest = pendingSnapshot.getAndSet(null)
+            if (latest != null) save(latest)
+            latch.countDown()
+        }
+        runCatching { latch.await(5, java.util.concurrent.TimeUnit.SECONDS) }
+    }
+
+    fun update(transform: (AppSettings) -> AppSettings) {
+        val next = synchronized(stateLock) {
+            val updated = transform(_settings.value)
+            _settings.value = updated
+            updated
+        }
+        enqueuePersist(next)
+    }
+
+    fun reset() {
+        val cleared = synchronized(stateLock) {
+            pendingSnapshot.set(null)
+            val defaults = AppSettings(matchFrameRate = isTvDevice, sidebarAutoHide = isTvDevice)
+            _settings.value = defaults
+            defaults
+        }
+        // Serialize the synchronous clear().commit() on the single-thread writer so it never runs
+        // on the main thread and cannot race with an earlier queued write.
+        val future = diskWriter.submit<Boolean> {
+            pendingSnapshot.set(null)
+            prefs.edit().clear().commit()
+        }
+        check(future.get()) { "Could not reset settings" }
+        synchronized(stateLock) { _settings.value = cleared }
     }
 
     fun applyPreset(preset: QuernDevicePreset) {
@@ -560,9 +607,11 @@ class SettingsStore(context: Context) {
         val amoled = if (prefs.getBoolean("amoled_mode_v1", false)) {
             prefs.getBoolean("amoled_black", false)
         } else {
-            prefs.edit().putBoolean("amoled_mode_v1", true).putBoolean("amoled_black", false)
-                .putString("theme", theme.name).putString("accent_color", AccentColorChoice.THEME_DEFAULT.name)
-                .commit()
+            diskWriter.execute {
+                prefs.edit().putBoolean("amoled_mode_v1", true).putBoolean("amoled_black", false)
+                    .putString("theme", theme.name).putString("accent_color", AccentColorChoice.THEME_DEFAULT.name)
+                    .apply()
+            }
             false
         }
         val fontChoice = prefs.getString("font_choice", defaults.fontChoice.name)
