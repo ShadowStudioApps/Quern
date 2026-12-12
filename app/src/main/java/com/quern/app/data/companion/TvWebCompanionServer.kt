@@ -1,5 +1,7 @@
 package com.quern.app.data.companion
 
+import com.quern.app.data.servers.ServerUrlSanitizer
+import com.quern.app.data.stability.DiagnosticSanitizer
 import android.util.Log
 import com.quern.app.data.QuernRepository
 import com.quern.app.data.local.PinHasher
@@ -1253,7 +1255,9 @@ class TvWebCompanionServer(
         }
         "/json-import" -> {
             val data = form["data"].orEmpty()
-            cloudSyncManager.importJsonBackup(data).fold({ it }, { "Error: ${it.message}" })
+            cloudSyncManager.importJsonBackup(data).fold({ it }, {
+                "Error: ${DiagnosticSanitizer.sanitizeMessage(it.message.orEmpty())}"
+            })
         }
         else -> "Saved."
     }
@@ -1385,7 +1389,7 @@ class TvWebCompanionServer(
                 """<div class="list-row">
                     <div>
                       <div class="p-name">${escapeHtml(srv.name)} <span class="badge">${escapeHtml(srv.type.displayName)}</span></div>
-                      <div class="p-sub mono">${escapeHtml(srv.baseUrl)}</div>
+                      <div class="p-sub mono">${escapeHtml(ServerUrlSanitizer.strip(srv.baseUrl))}</div>
                     </div>
                     <form method="POST" action="/server-remove" style="margin:0">
                       $pairField

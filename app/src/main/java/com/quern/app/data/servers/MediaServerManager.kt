@@ -16,6 +16,13 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 class MediaServerManager(
     private val dao: MediaServerDao,
@@ -24,11 +31,36 @@ class MediaServerManager(
     private val plexClient: PlexClient,
     private val webDavClient: WebDavClient
 ) {
-    val servers: Flow<List<MediaServerConfig>> = dao.observeAll().map { entities ->
-        entities.map { it.toConfig() }
+    private val authCache = AtomicReference<List<ServerCredential>?>(null)
+    private val serverWrites = Mutex()
+
+    // Called by OkHttp workers. Only a cold cache needs Room and the vault.
+    internal fun credentials(): List<ServerCredential> = authCache.get() ?: runBlocking(Dispatchers.IO) {
+        serverWrites.withLock {
+            authCache.get() ?: run {
+                val loaded = try {
+                    getAllServers().mapNotNull { it.credential() }
+                } catch (e: Exception) {
+                    // Leave the cache cold for a retry. Never attach stale credentials on failure.
+                    return@withLock emptyList()
+                }
+                authCache.compareAndSet(null, loaded)
+                authCache.get().orEmpty()
+            }
+        }
     }
 
-    suspend fun getAllServers(): List<MediaServerConfig> = dao.getAll().map { it.toConfig() }
+    internal suspend fun configuredOrigins(): Set<ServerOrigin> = dao.getAll().serverOrigins()
+
+    internal fun clearCredentials() = authCache.set(emptyList())
+
+    val servers: Flow<List<MediaServerConfig>> = dao.observeAll().map { entities ->
+        entities.map { it.toConfig() }
+    }.flowOn(Dispatchers.IO)
+
+    suspend fun getAllServers(): List<MediaServerConfig> = withContext(Dispatchers.IO) {
+        dao.getAll().map { it.toConfig() }
+    }
 
     suspend fun getServerById(id: String): MediaServerConfig? =
         getAllServers().firstOrNull { it.id == id }
@@ -53,27 +85,33 @@ class MediaServerManager(
         return result
     }
 
-    suspend fun saveServer(config: MediaServerConfig) {
-        val id = config.id.ifBlank { UUID.randomUUID().toString() }
-        vault.putString(tokenKey(id), config.apiKeyOrToken)
-        vault.putString(passKey(id), config.password)
-        dao.upsert(
-            MediaServerEntity(
-                id = id,
-                name = config.name.ifBlank { config.type.displayName },
-                type = config.type.name,
-                baseUrl = config.baseUrl.trim(),
-                username = config.username.trim(),
-                userId = config.userId.trim(),
-                enabled = config.enabled
+    suspend fun saveServer(config: MediaServerConfig) = withContext(Dispatchers.IO) {
+        serverWrites.withLock {
+            authCache.set(null)
+            val id = config.id.ifBlank { UUID.randomUUID().toString() }
+            vault.putString(tokenKey(id), config.apiKeyOrToken)
+            vault.putString(passKey(id), config.password)
+            dao.upsert(
+                MediaServerEntity(
+                    id = id,
+                    name = config.name.ifBlank { config.type.displayName },
+                    type = config.type.name,
+                    baseUrl = ServerUrlSanitizer.strip(config.baseUrl.trim()),
+                    username = config.username.trim(),
+                    userId = config.userId.trim(),
+                    enabled = config.enabled
+                )
             )
-        )
+        }
     }
 
-    suspend fun deleteServer(id: String) {
-        vault.remove(tokenKey(id))
-        vault.remove(passKey(id))
-        dao.delete(id)
+    suspend fun deleteServer(id: String) = withContext(Dispatchers.IO) {
+        serverWrites.withLock {
+            authCache.set(null)
+            vault.remove(tokenKey(id))
+            vault.remove(passKey(id))
+            dao.delete(id)
+        }
     }
 
     suspend fun getEnabledServers(): List<MediaServerConfig> =
@@ -119,7 +157,7 @@ class MediaServerManager(
         id = id,
         name = name,
         type = runCatching { MediaServerType.valueOf(type) }.getOrDefault(MediaServerType.JELLYFIN),
-        baseUrl = baseUrl,
+        baseUrl = ServerUrlSanitizer.strip(baseUrl),
         apiKeyOrToken = vault.getString(tokenKey(id)),
         username = username,
         password = vault.getString(passKey(id)),

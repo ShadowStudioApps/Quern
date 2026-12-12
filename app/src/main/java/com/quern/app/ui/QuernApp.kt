@@ -199,6 +199,7 @@ fun QuernTab.navIcon(active: Boolean): ImageVector =
 fun QuernApp(
     viewModel: QuernViewModel,
     okHttpClient: OkHttpClient,
+    mediaHttpClient: OkHttpClient,
     pendingDeepLinkAddonUrl: String? = null,
     onDeepLinkConsumed: () -> Unit = {},
     pendingDeviceLink: PendingDeviceLink? = null,
@@ -630,14 +631,14 @@ fun QuernApp(
         }
 
         val introDbClient = remember(okHttpClient) { IntroDbClient(okHttpClient) }
-        val mkvChapterReader = remember(okHttpClient) { MkvChapterReader(okHttpClient) }
+        val mkvChapterReader = remember(mediaHttpClient) { MkvChapterReader(mediaHttpClient) }
         val playback = activePlayback
         val watchTogetherProfileIds by viewModel.watchTogetherProfileIds.collectAsState()
         if (playback != null) {
             QuernPlayerScreen(
                 request = playback,
                 settings = settings,
-                okHttpClient = okHttpClient,
+                okHttpClient = mediaHttpClient,
                 mkvChapterReader = mkvChapterReader,
                 watchTogetherProfileIds = watchTogetherProfileIds,
                 onToggleWatchTogetherProfile = { id -> viewModel.toggleWatchTogetherProfile(id) },

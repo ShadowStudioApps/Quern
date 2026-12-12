@@ -199,6 +199,7 @@ class CloudSyncManager(
                     val body = resp.body?.string().orEmpty()
                     val root = runCatching { json.parseToJsonElement(body).asJsonObjectOrNull() }.getOrNull()
                     val items = root?.arrOrNull("result")
+                    // The repository checks server origins on write. Preserve signed addon URLs here.
                     items?.take(200)?.forEach { elem ->
                         val obj = elem as? JsonObject ?: return@forEach
                         val removed = obj.boolOrNull("removed") == true
@@ -343,6 +344,7 @@ class CloudSyncManager(
                     }
                 }
 
+                // As for favorites, let the repository scope URL cleanup to server rows and origins.
                 // Import Watch Progress
                 listOf("watchProgress", "continueWatching", "history").forEach { key ->
                     val arr = parsed[key] as? JsonArray ?: return@forEach

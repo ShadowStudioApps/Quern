@@ -1,5 +1,7 @@
 package com.quern.app
 
+import coil.imageLoader
+import com.quern.app.data.servers.cleanStoredServerUrls
 import android.app.Application
 import android.os.Process
 import android.os.SystemClock
@@ -33,6 +35,7 @@ class QuernApplication : Application(), ImageLoaderFactory {
         private set
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
     override fun onCreate() {
         super.onCreate()
         if (isPluginSandboxProcess()) return
@@ -71,6 +74,19 @@ class QuernApplication : Application(), ImageLoaderFactory {
                 runBlocking { container.syncEngine.finishPendingAccountReset() }
             }.onFailure { err ->
                 Log.w("QuernApp", "Pending account reset failed at startup: ${err.javaClass.simpleName}")
+            }
+        }
+        appScope.launch {
+            val prefs = getSharedPreferences("local_migrations", MODE_PRIVATE)
+            val key = "server_urls_clean_v2"
+            if (!prefs.getBoolean(key, false)) {
+                try {
+                    container.database.cleanStoredServerUrls()
+                    checkNotNull(imageLoader.diskCache).clear()
+                    check(prefs.edit().putBoolean(key, true).commit())
+                } catch (e: Exception) {
+                    Log.w("QuernApp", "URL cleanup will retry: ${e.javaClass.simpleName}")
+                }
             }
         }
         applySavedLauncherIcon()
@@ -129,7 +145,7 @@ class QuernApplication : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
-        .okHttpClient { container.httpClient }
+        .okHttpClient { container.mediaHttpClient }
         .memoryCache {
             MemoryCache.Builder(this)
                 // 36 MB cap avoids poster eviction during 85% scrolling while bounding TV Native Heap + GL mtrack.

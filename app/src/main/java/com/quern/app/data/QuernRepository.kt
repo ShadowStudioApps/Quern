@@ -1,5 +1,6 @@
 package com.quern.app.data
 
+import com.quern.app.data.servers.cleanServerUrl
 import androidx.room.withTransaction
 import com.quern.app.data.addons.AddonRepository
 import com.quern.app.data.addons.HomeCatalogSpec
@@ -173,18 +174,19 @@ class QuernRepository(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val continueWatching: Flow<List<WatchProgress>> = profileId.flatMapLatest { historyDao.observeRecent(it) }.map { list ->
+        val origins = serverManager.configuredOrigins()
         list.map {
             WatchProgress(
                 contentId = it.contentId,
                 title = it.title,
                 type = MediaType.fromStremio(it.mediaType),
-                posterUrl = it.posterUrl,
-                backdropUrl = it.backdropUrl,
+                posterUrl = it.posterUrl.cleanServerUrl(it.contentId, origins),
+                backdropUrl = it.backdropUrl.cleanServerUrl(it.contentId, origins),
                 positionMs = it.positionMs,
                 durationMs = it.durationMs,
                 episodeId = it.episodeId,
                 episodeLabel = it.episodeLabel,
-                lastStreamUrl = it.lastStreamUrl,
+                lastStreamUrl = it.lastStreamUrl.cleanServerUrl(it.contentId, origins),
                 updatedAt = it.updatedAt
             )
         }
@@ -216,6 +218,7 @@ class QuernRepository(
     @OptIn(ExperimentalCoroutinesApi::class)
     val watchedMovieIds: Flow<Set<String>> = profileId.flatMapLatest { pid ->
         historyDao.observeAllForProfile(pid).map { rows ->
+            val origins = serverManager.configuredOrigins()
             val nextCache = HashMap<String, WatchProgress>(rows.size)
             val watchedMovies = HashSet<String>()
             for (row in rows) {
@@ -223,13 +226,13 @@ class QuernRepository(
                     contentId = row.contentId,
                     title = row.title,
                     type = MediaType.fromStremio(row.mediaType),
-                    posterUrl = row.posterUrl,
-                    backdropUrl = row.backdropUrl,
+                    posterUrl = row.posterUrl.cleanServerUrl(row.contentId, origins),
+                    backdropUrl = row.backdropUrl.cleanServerUrl(row.contentId, origins),
                     positionMs = row.positionMs,
                     durationMs = row.durationMs,
                     episodeId = row.episodeId,
                     episodeLabel = row.episodeLabel,
-                    lastStreamUrl = row.lastStreamUrl,
+                    lastStreamUrl = row.lastStreamUrl.cleanServerUrl(row.contentId, origins),
                     updatedAt = row.updatedAt
                 )
                 nextCache[row.contentId] = wp
@@ -277,13 +280,14 @@ class QuernRepository(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val favorites: Flow<List<MediaItem>> = profileId.flatMapLatest { favoriteDao.observeAll(it) }.map { list ->
+        val origins = serverManager.configuredOrigins()
         list.map {
             MediaItem(
                 id = it.contentId,
                 title = it.title,
                 type = MediaType.fromStremio(it.mediaType),
-                posterUrl = it.posterUrl,
-                backdropUrl = it.backdropUrl,
+                posterUrl = it.posterUrl.cleanServerUrl(it.contentId, origins),
+                backdropUrl = it.backdropUrl.cleanServerUrl(it.contentId, origins),
                 year = it.year,
                 rating = it.rating,
                 origin = runCatching { SourceOrigin.valueOf(it.origin) }.getOrDefault(SourceOrigin.ADDON),
@@ -303,6 +307,7 @@ class QuernRepository(
             // Lets account sync remove it on the other devices too.
             tombstoneDao.upsert(TombstoneEntity(KIND_FAVORITE, pid, item.id, System.currentTimeMillis()))
         } else {
+            val origins = serverManager.configuredOrigins()
             tombstoneDao.delete(KIND_FAVORITE, pid, item.id)
             favoriteDao.upsert(
                 FavoriteEntity(
@@ -310,8 +315,8 @@ class QuernRepository(
                     contentId = item.id,
                     title = item.title,
                     mediaType = item.type.stremioValue,
-                    posterUrl = item.posterUrl,
-                    backdropUrl = item.backdropUrl,
+                    posterUrl = item.posterUrl.cleanServerUrl(item.id, origins),
+                    backdropUrl = item.backdropUrl.cleanServerUrl(item.id, origins),
                     year = item.year,
                     rating = item.rating,
                     origin = item.origin.name,
@@ -320,6 +325,15 @@ class QuernRepository(
                 )
             )
         }
+    }
+
+    private suspend fun WatchProgress.withCleanServerUrls(): WatchProgress {
+        val origins = serverManager.configuredOrigins()
+        return copy(
+            posterUrl = posterUrl.cleanServerUrl(contentId, origins),
+            backdropUrl = backdropUrl.cleanServerUrl(contentId, origins),
+            lastStreamUrl = lastStreamUrl.cleanServerUrl(contentId, origins)
+        )
     }
 
     suspend fun saveWatchProgress(
@@ -333,6 +347,7 @@ class QuernRepository(
             add(pid)
             extraProfileIds.forEach { if (it.isNotBlank()) add(it) }
         }
+        val cleanProgress = progress.withCleanServerUrls()
         database.withTransaction {
             for (profile in targetProfiles) {
                 val entity = WatchHistoryEntity(
@@ -340,20 +355,20 @@ class QuernRepository(
                     contentId = progress.contentId,
                     title = progress.title,
                     mediaType = progress.type.stremioValue,
-                    posterUrl = progress.posterUrl,
-                    backdropUrl = progress.backdropUrl,
+                    posterUrl = cleanProgress.posterUrl,
+                    backdropUrl = cleanProgress.backdropUrl,
                     positionMs = progress.positionMs,
                     durationMs = progress.durationMs,
                     episodeId = progress.episodeId,
                     episodeLabel = progress.episodeLabel,
-                    lastStreamUrl = progress.lastStreamUrl,
+                    lastStreamUrl = cleanProgress.lastStreamUrl,
                     updatedAt = now
                 )
                 tombstoneDao.delete(KIND_PROGRESS, profile, progress.contentId)
                 historyDao.upsert(entity)
             }
         }
-        putProgressCache(progress.contentId, progress.copy(updatedAt = now))
+        putProgressCache(progress.contentId, cleanProgress.copy(updatedAt = now))
     }
 
     suspend fun markMovieWatched(item: MediaItem) {
@@ -365,6 +380,7 @@ class QuernRepository(
         val pid = currentProfileId()
         val now = System.currentTimeMillis()
         val duration = WatchedPolicy.MANUAL_WATCHED_DURATION_MS
+        val origins = serverManager.configuredOrigins()
         database.withTransaction {
             for (cid in ids) {
                 tombstoneDao.delete(KIND_PROGRESS, pid, cid)
@@ -374,8 +390,8 @@ class QuernRepository(
                         contentId = cid,
                         title = item.title,
                         mediaType = MediaType.MOVIE.stremioValue,
-                        posterUrl = item.posterUrl,
-                        backdropUrl = item.backdropUrl,
+                        posterUrl = item.posterUrl.cleanServerUrl(cid, origins),
+                        backdropUrl = item.backdropUrl.cleanServerUrl(cid, origins),
                         positionMs = duration,
                         durationMs = duration,
                         episodeId = null,
@@ -390,8 +406,8 @@ class QuernRepository(
                         contentId = cid,
                         title = item.title,
                         type = MediaType.MOVIE,
-                        posterUrl = item.posterUrl,
-                        backdropUrl = item.backdropUrl,
+                        posterUrl = item.posterUrl.cleanServerUrl(cid, origins),
+                        backdropUrl = item.backdropUrl.cleanServerUrl(cid, origins),
                         positionMs = duration,
                         durationMs = duration,
                         updatedAt = now
@@ -423,6 +439,7 @@ class QuernRepository(
         val pid = currentProfileId()
         val now = System.currentTimeMillis()
         val duration = WatchedPolicy.MANUAL_WATCHED_DURATION_MS
+        val origins = serverManager.configuredOrigins()
         database.withTransaction {
             episodes.forEachIndexed { idx, ep ->
                 val ts = now + idx
@@ -434,8 +451,8 @@ class QuernRepository(
                         contentId = ep.id,
                         title = item.title,
                         mediaType = MediaType.SERIES.stremioValue,
-                        posterUrl = item.posterUrl,
-                        backdropUrl = item.backdropUrl,
+                        posterUrl = item.posterUrl.cleanServerUrl(ep.id, origins),
+                        backdropUrl = item.backdropUrl.cleanServerUrl(ep.id, origins),
                         positionMs = duration,
                         durationMs = duration,
                         episodeId = ep.id,
@@ -450,8 +467,8 @@ class QuernRepository(
                         contentId = ep.id,
                         title = item.title,
                         type = MediaType.SERIES,
-                        posterUrl = item.posterUrl,
-                        backdropUrl = item.backdropUrl,
+                        posterUrl = item.posterUrl.cleanServerUrl(ep.id, origins),
+                        backdropUrl = item.backdropUrl.cleanServerUrl(ep.id, origins),
                         positionMs = duration,
                         durationMs = duration,
                         episodeId = ep.id,
@@ -491,6 +508,7 @@ class QuernRepository(
         val now = System.currentTimeMillis()
         val duration = WatchedPolicy.MANUAL_WATCHED_DURATION_MS
         val epId = progress.episodeId?.takeIf { it.isNotBlank() } ?: progress.contentId
+        val cleanProgress = progress.withCleanServerUrls()
         database.withTransaction {
             tombstoneDao.delete(KIND_PROGRESS, pid, progress.contentId)
             historyDao.upsert(
@@ -499,19 +517,19 @@ class QuernRepository(
                     contentId = progress.contentId,
                     title = progress.title,
                     mediaType = MediaType.SERIES.stremioValue,
-                    posterUrl = progress.posterUrl,
-                    backdropUrl = progress.backdropUrl,
+                    posterUrl = cleanProgress.posterUrl,
+                    backdropUrl = cleanProgress.backdropUrl,
                     positionMs = duration,
                     durationMs = duration,
                     episodeId = epId,
                     episodeLabel = progress.episodeLabel,
-                    lastStreamUrl = progress.lastStreamUrl,
+                    lastStreamUrl = cleanProgress.lastStreamUrl,
                     updatedAt = now
                 )
             )
             putProgressCache(
                 progress.contentId,
-                progress.copy(
+                cleanProgress.copy(
                     positionMs = duration,
                     durationMs = duration,
                     episodeId = epId,
@@ -545,6 +563,7 @@ class QuernRepository(
             }
             return
         }
+        val origins = serverManager.configuredOrigins()
         val profileRows = historyDao.getAllRows()
             .asSequence()
             .filter { it.profileId == pid }
@@ -553,13 +572,13 @@ class QuernRepository(
                     contentId = it.contentId,
                     title = it.title,
                     type = MediaType.fromStremio(it.mediaType),
-                    posterUrl = it.posterUrl,
-                    backdropUrl = it.backdropUrl,
+                    posterUrl = it.posterUrl.cleanServerUrl(it.contentId, origins),
+                    backdropUrl = it.backdropUrl.cleanServerUrl(it.contentId, origins),
                     positionMs = it.positionMs,
                     durationMs = it.durationMs,
                     episodeId = it.episodeId,
                     episodeLabel = it.episodeLabel,
-                    lastStreamUrl = it.lastStreamUrl,
+                    lastStreamUrl = it.lastStreamUrl.cleanServerUrl(it.contentId, origins),
                     updatedAt = it.updatedAt
                 )
             }
@@ -600,17 +619,18 @@ class QuernRepository(
 
     suspend fun getSavedWatchProgress(contentId: String): WatchProgress? =
         historyDao.getById(currentProfileId(), contentId)?.let {
+            val origins = serverManager.configuredOrigins()
             WatchProgress(
                 contentId = it.contentId,
                 title = it.title,
                 type = MediaType.fromStremio(it.mediaType),
-                posterUrl = it.posterUrl,
-                backdropUrl = it.backdropUrl,
+                posterUrl = it.posterUrl.cleanServerUrl(it.contentId, origins),
+                backdropUrl = it.backdropUrl.cleanServerUrl(it.contentId, origins),
                 positionMs = it.positionMs,
                 durationMs = it.durationMs,
                 episodeId = it.episodeId,
                 episodeLabel = it.episodeLabel,
-                lastStreamUrl = it.lastStreamUrl,
+                lastStreamUrl = it.lastStreamUrl.cleanServerUrl(it.contentId, origins),
                 updatedAt = it.updatedAt
             )
         }

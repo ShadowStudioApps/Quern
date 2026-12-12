@@ -49,6 +49,7 @@ class MainActivity : ComponentActivity() {
             QuernApp(
                 viewModel = viewModel,
                 okHttpClient = container.httpClient,
+                mediaHttpClient = container.mediaHttpClient,
                 pendingDeepLinkAddonUrl = pendingAddonUrl.value,
                 onDeepLinkConsumed = { pendingAddonUrl.value = null },
                 pendingDeviceLink = pendingDeviceLink.value,

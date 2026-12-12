@@ -41,6 +41,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Response
 import java.io.IOException
 import java.net.URLEncoder
@@ -692,13 +693,11 @@ class TmdbClient(
     }
 
     private fun buildRequest(path: String, apiKey: String, language: String): Request {
-        val separator = if ('?' in path) '&' else '?'
         val isBearer = apiKey.length > 45
-        val url = if (isBearer) {
-            "$BASE_URL$path${separator}language=$language"
-        } else {
-            "$BASE_URL$path${separator}api_key=$apiKey&language=$language"
-        }
+        val url = "$BASE_URL$path".toHttpUrl().newBuilder().apply {
+            if (!isBearer) addQueryParameter("api_key", apiKey)
+            addQueryParameter("language", language)
+        }.build()
         return Request.Builder().url(url).apply {
             if (isBearer) header("Authorization", "Bearer $apiKey")
             header("Accept", "application/json")

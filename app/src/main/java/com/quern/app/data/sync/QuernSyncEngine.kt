@@ -1,5 +1,6 @@
 package com.quern.app.data.sync
 
+import com.quern.app.data.servers.cleanServerUrl
 import android.content.Context
 import android.os.Build
 import android.os.SystemClock
@@ -324,6 +325,7 @@ class QuernSyncEngine(
 
     private fun clearLocalAccountData(sessionCleared: Boolean = true): Boolean {
         val roomCleared = runCatching {
+            serverManager.clearCredentials()
             pluginManager.invalidateAccount()
             clearPluginAccountData(releasePluginSandbox, database::clearAllTables)
         }
@@ -571,12 +573,16 @@ class QuernSyncEngine(
      * newer than, or missing from, the server copy.
      */
     private suspend fun mergeItems(s: Section, remoteObj: JsonObject): Boolean {
+        val origins = serverManager.configuredOrigins()
         val remote = itemsByKey(remoteObj)
         val local = itemsByKey(buildLocal(s))
         val kind = if (s == Section.FAVORITES) KIND_FAVORITE else KIND_PROGRESS
         var localWins = local.keys.any { it !in remote }
 
-        for ((key, r) in remote) {
+        for ((key, raw) in remote) {
+            val r = raw.cleanSyncedMediaUrls(origins)
+            // Force a clean write-back even when timestamps tie and the local item wins.
+            if (r["posterUrl"] != raw["posterUrl"] || r["backdropUrl"] != raw["backdropUrl"]) localWins = true
             val l = local[key]
             val rTime = r.updatedAt()
             val lTime = l?.updatedAt() ?: Long.MIN_VALUE
@@ -621,7 +627,7 @@ class QuernSyncEngine(
                             durationMs = r.longOrNull("durationMs") ?: 0L,
                             episodeId = r.strOrNull("episodeId"),
                             episodeLabel = r.strOrNull("episodeLabel"),
-                            lastStreamUrl = existing?.lastStreamUrl,
+                            lastStreamUrl = existing?.lastStreamUrl.cleanServerUrl(contentId, origins),
                             updatedAt = rTime
                         )
                     )
@@ -1130,6 +1136,7 @@ class QuernSyncEngine(
 
     /** Live rows plus tombstones; for each item only the newer of the two. Sorted so the hash is stable. */
     private suspend fun buildItems(s: Section): JsonObject {
+        val origins = serverManager.configuredOrigins()
         tombstoneDao.pruneOlderThan(System.currentTimeMillis() - TOMBSTONE_TTL_MS)
         val kind = if (s == Section.FAVORITES) KIND_FAVORITE else KIND_PROGRESS
         val items = HashMap<Pair<String, String>, JsonObject>()
@@ -1183,7 +1190,7 @@ class QuernSyncEngine(
         val sorted = items.entries.sortedWith(compareBy({ it.key.first }, { it.key.second })).map { it.value }
         return buildJsonObject {
             put("formatVersion", 1)
-            put("items", JsonArray(sorted))
+            put("items", JsonArray(sorted.map { it.cleanSyncedMediaUrls(origins) }))
         }
     }
 

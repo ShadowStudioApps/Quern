@@ -47,6 +47,9 @@ object DiagnosticSanitizer {
     )
 
     // Key/value pairs mentioning secret/token/key/debrid/auth/password/cookie/session
+    private val serverSecretRegex = Regex(
+        """(?i)\b(?:api_?key|x-(?:plex|emby)-token|token)\b["']?\s*[:=]\s*["']?[^\s"',;}&\]]+"""
+    )
     private val keyValueSecretRegex = Regex(
         """(?i)\b(api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|token|secret|password|passwd|pwd|debrid[_-]?key|real[_-]?debrid|all[_-]?debrid|torbox|premiumize|x-api-key|authorization|session[_-]?id|cookie)\b(\s*[:=]\s*["']?)([^\s"',;}\])]{4,})(["']?)"""
     )
@@ -113,6 +116,7 @@ object DiagnosticSanitizer {
         out = authHeaderRegex.replace(out) { m -> "${m.groupValues[1]} $REDACTED_TOKEN" }
         out = jwtRegex.replace(out, REDACTED_TOKEN)
         out = quernSecretPrefixRegex.replace(out, REDACTED_TOKEN)
+        out = serverSecretRegex.replace(out, REDACTED_TOKEN)
         out = keyValueSecretRegex.replace(out) { m ->
             "${m.groupValues[1]}${m.groupValues[2]}$REDACTED_TOKEN${m.groupValues[4]}"
         }
@@ -140,7 +144,7 @@ object DiagnosticSanitizer {
         return text.lineSequence().joinToString("\n") { line ->
             if (stackFrameLineRegex.matches(line)) {
                 // Keep class/method/file:line intact, only scrub literal known secrets if ever present
-                var frame = line
+                var frame = serverSecretRegex.replace(line, REDACTED_TOKEN)
                 for (secret in knownSecrets) {
                     val trimmed = secret.trim()
                     if (trimmed.length >= 4 && frame.contains(trimmed)) {

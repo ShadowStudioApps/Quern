@@ -5,6 +5,7 @@ import com.quern.app.domain.model.CatalogRow
 import com.quern.app.domain.model.Episode
 import com.quern.app.domain.model.MediaDetail
 import com.quern.app.domain.model.MediaItem
+import com.quern.app.data.stability.DiagnosticSanitizer
 import com.quern.app.domain.model.MediaServerConfig
 import com.quern.app.domain.model.MediaServerType
 import com.quern.app.domain.model.MediaType
@@ -39,7 +40,7 @@ class JellyfinEmbyClient(
 ) : MediaServerClient {
 
     override suspend fun testConnection(config: MediaServerConfig): ServerTestResult = withContext(Dispatchers.IO) {
-        val base = config.baseUrl.trimEnd('/')
+        val base = ServerUrlSanitizer.strip(config.baseUrl).trimEnd('/')
         if (base.isBlank()) return@withContext ServerTestResult(false, "Server URL is required")
 
         runSuspendCatching {
@@ -91,11 +92,15 @@ class JellyfinEmbyClient(
                     resolvedUserId = userId
                 )
             }
-        }.getOrElse { ServerTestResult(false, it.message ?: "Connection failed") }
+        }.getOrElse {
+            ServerTestResult(false, DiagnosticSanitizer.sanitizeMessage(
+                it.message ?: "Connection failed", listOf(config.apiKeyOrToken, config.password)
+            ))
+        }
     }
 
     override suspend fun getCatalogRows(config: MediaServerConfig): List<CatalogRow> = withContext(Dispatchers.IO) {
-        val base = config.baseUrl.trimEnd('/')
+        val base = ServerUrlSanitizer.strip(config.baseUrl).trimEnd('/')
         val token = config.apiKeyOrToken
         val userId = config.userId.ifBlank { fetchFirstUserId(base, token).orEmpty() }
         if (base.isBlank() || token.isBlank() || userId.isBlank()) return@withContext emptyList()
@@ -111,7 +116,7 @@ class JellyfinEmbyClient(
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use
                 val root = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
-                val items = parseItems(root["Items"] as? JsonArray, base, token, origin, config.id)
+                val items = parseItems(root["Items"] as? JsonArray, base, origin, config.id)
                 if (items.isNotEmpty()) {
                     rows += CatalogRow(
                         id = "server_${config.id}_latest",
@@ -126,7 +131,7 @@ class JellyfinEmbyClient(
     }
 
     override suspend fun search(config: MediaServerConfig, query: String): List<MediaItem> = withContext(Dispatchers.IO) {
-        val base = config.baseUrl.trimEnd('/')
+        val base = ServerUrlSanitizer.strip(config.baseUrl).trimEnd('/')
         val token = config.apiKeyOrToken
         val userId = config.userId.ifBlank { fetchFirstUserId(base, token).orEmpty() }
         if (base.isBlank() || token.isBlank() || userId.isBlank() || query.isBlank()) return@withContext emptyList()
@@ -141,13 +146,13 @@ class JellyfinEmbyClient(
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext emptyList()
                 val root = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
-                parseItems(root["Items"] as? JsonArray, base, token, origin, config.id)
+                parseItems(root["Items"] as? JsonArray, base, origin, config.id)
             }
         }.getOrDefault(emptyList())
     }
 
     override suspend fun getDetail(config: MediaServerConfig, itemId: String): MediaDetail? = withContext(Dispatchers.IO) {
-        val base = config.baseUrl.trimEnd('/')
+        val base = ServerUrlSanitizer.strip(config.baseUrl).trimEnd('/')
         val token = config.apiKeyOrToken
         val userId = config.userId.ifBlank { fetchFirstUserId(base, token).orEmpty() }
         val rawId = itemId.substringAfterLast(":")
@@ -162,7 +167,7 @@ class JellyfinEmbyClient(
                 if (!resp.isSuccessful) return@withContext null
                 json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
             }
-            val mediaItem = parseSingleItem(itemObj, base, token, origin, config.id) ?: return@withContext null
+            val mediaItem = parseSingleItem(itemObj, base, origin, config.id) ?: return@withContext null
             val episodes = if (mediaItem.type == MediaType.SERIES) {
                 fetchEpisodes(base, token, userId, rawId, config.id)
             } else {
@@ -173,14 +178,14 @@ class JellyfinEmbyClient(
     }
 
     override suspend fun getStreams(config: MediaServerConfig, itemId: String): List<StreamSource> {
-        val base = config.baseUrl.trimEnd('/')
+        val base = ServerUrlSanitizer.strip(config.baseUrl).trimEnd('/')
         val token = config.apiKeyOrToken
         val rawId = itemId.substringAfterLast(":")
         if (base.isBlank() || token.isBlank() || rawId.isBlank()) return emptyList()
 
         val origin = if (config.type == MediaServerType.EMBY) SourceOrigin.EMBY else SourceOrigin.JELLYFIN
-        val directUrl = "$base/Videos/$rawId/stream?static=true&api_key=$token"
-        val hlsUrl = "$base/Videos/$rawId/master.m3u8?api_key=$token&MediaSourceId=$rawId"
+        val directUrl = "$base/Videos/$rawId/stream?static=true"
+        val hlsUrl = "$base/Videos/$rawId/master.m3u8?MediaSourceId=$rawId"
 
         return listOf(
             StreamSource(
@@ -188,7 +193,6 @@ class JellyfinEmbyClient(
                 title = "${config.name} • Direct Play (Original Quality)",
                 subtitle = "Zero-transcode native ExoPlayer stream",
                 url = directUrl,
-                headers = mapOf("X-Emby-Token" to token),
                 providerName = config.name,
                 origin = origin,
                 qualityBadges = listOf(config.type.displayName, "Direct Play"),
@@ -199,7 +203,6 @@ class JellyfinEmbyClient(
                 title = "${config.name} • Adaptive HLS",
                 subtitle = "Adaptive bitrate stream from your server",
                 url = hlsUrl,
-                headers = mapOf("X-Emby-Token" to token),
                 providerName = config.name,
                 origin = origin,
                 qualityBadges = listOf(config.type.displayName, "HLS"),
@@ -244,7 +247,7 @@ class JellyfinEmbyClient(
                     episodeNumber = obj["IndexNumber"]?.jsonPrimitive?.intOrNull ?: 1,
                     title = obj["Name"]?.jsonPrimitive?.contentOrNull ?: "Episode",
                     overview = obj["Overview"]?.jsonPrimitive?.contentOrNull,
-                    thumbnailUrl = "$base/Items/$epId/Images/Primary?api_key=$token"
+                    thumbnailUrl = "$base/Items/$epId/Images/Primary"
                 )
             }
         }
@@ -253,17 +256,15 @@ class JellyfinEmbyClient(
     private fun parseItems(
         arr: JsonArray?,
         base: String,
-        token: String,
         origin: SourceOrigin,
         serverId: String
     ): List<MediaItem> = arr?.mapNotNull { elem ->
-        (elem as? JsonObject)?.let { parseSingleItem(it, base, token, origin, serverId) }
+        (elem as? JsonObject)?.let { parseSingleItem(it, base, origin, serverId) }
     }.orEmpty()
 
     private fun parseSingleItem(
         obj: JsonObject,
         base: String,
-        token: String,
         origin: SourceOrigin,
         serverId: String
     ): MediaItem? {
@@ -280,8 +281,8 @@ class JellyfinEmbyClient(
             id = "srv:$serverId:$rawId",
             title = name,
             type = type,
-            posterUrl = "$base/Items/$rawId/Images/Primary?api_key=$token",
-            backdropUrl = "$base/Items/$rawId/Images/Backdrop?api_key=$token",
+            posterUrl = "$base/Items/$rawId/Images/Primary",
+            backdropUrl = "$base/Items/$rawId/Images/Backdrop",
             overview = obj["Overview"]?.jsonPrimitive?.contentOrNull,
             year = year,
             rating = rating,

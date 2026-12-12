@@ -5,6 +5,7 @@ import com.quern.app.domain.model.CatalogRow
 import com.quern.app.domain.model.Episode
 import com.quern.app.domain.model.MediaDetail
 import com.quern.app.domain.model.MediaItem
+import com.quern.app.data.stability.DiagnosticSanitizer
 import com.quern.app.domain.model.MediaServerConfig
 import com.quern.app.domain.model.MediaType
 import com.quern.app.domain.model.SourceOrigin
@@ -34,7 +35,7 @@ class PlexClient(
 ) : MediaServerClient {
 
     override suspend fun testConnection(config: MediaServerConfig): ServerTestResult = withContext(Dispatchers.IO) {
-        val base = config.baseUrl.trimEnd('/')
+        val base = ServerUrlSanitizer.strip(config.baseUrl).trimEnd('/')
         if (base.isBlank() || config.apiKeyOrToken.isBlank()) {
             return@withContext ServerTestResult(false, "Server URL and X-Plex-Token are required")
         }
@@ -47,11 +48,15 @@ class PlexClient(
                 val friendlyName = container?.get("friendlyName")?.jsonPrimitive?.contentOrNull ?: config.name
                 ServerTestResult(true, "Connected to Plex: $friendlyName")
             }
-        }.getOrElse { ServerTestResult(false, it.message ?: "Connection failed") }
+        }.getOrElse {
+            ServerTestResult(false, DiagnosticSanitizer.sanitizeMessage(
+                it.message ?: "Connection failed", listOf(config.apiKeyOrToken, config.password)
+            ))
+        }
     }
 
     override suspend fun getCatalogRows(config: MediaServerConfig): List<CatalogRow> = withContext(Dispatchers.IO) {
-        val base = config.baseUrl.trimEnd('/')
+        val base = ServerUrlSanitizer.strip(config.baseUrl).trimEnd('/')
         val token = config.apiKeyOrToken
         if (base.isBlank() || token.isBlank()) return@withContext emptyList()
 
@@ -62,7 +67,7 @@ class PlexClient(
                 if (!resp.isSuccessful) return@use
                 val arr = json.parseToJsonElement(resp.body?.string().orEmpty())
                     .jsonObject["MediaContainer"]?.jsonObject?.get("Metadata") as? JsonArray
-                val items = parseMetadataArray(arr, base, token, config.id)
+                val items = parseMetadataArray(arr, base, config.id)
                 if (items.isNotEmpty()) {
                     rows += CatalogRow(
                         id = "server_${config.id}_recent",
@@ -77,7 +82,7 @@ class PlexClient(
     }
 
     override suspend fun search(config: MediaServerConfig, query: String): List<MediaItem> = withContext(Dispatchers.IO) {
-        val base = config.baseUrl.trimEnd('/')
+        val base = ServerUrlSanitizer.strip(config.baseUrl).trimEnd('/')
         val token = config.apiKeyOrToken
         if (base.isBlank() || token.isBlank() || query.isBlank()) return@withContext emptyList()
 
@@ -88,13 +93,13 @@ class PlexClient(
                 if (!resp.isSuccessful) return@withContext emptyList()
                 val arr = json.parseToJsonElement(resp.body?.string().orEmpty())
                     .jsonObject["MediaContainer"]?.jsonObject?.get("Metadata") as? JsonArray
-                parseMetadataArray(arr, base, token, config.id)
+                parseMetadataArray(arr, base, config.id)
             }
         }.getOrDefault(emptyList())
     }
 
     override suspend fun getDetail(config: MediaServerConfig, itemId: String): MediaDetail? = withContext(Dispatchers.IO) {
-        val base = config.baseUrl.trimEnd('/')
+        val base = ServerUrlSanitizer.strip(config.baseUrl).trimEnd('/')
         val token = config.apiKeyOrToken
         val ratingKey = itemId.substringAfterLast(":")
         runSuspendCatching {
@@ -106,7 +111,7 @@ class PlexClient(
                     ?.get("Metadata")?.jsonArray?.firstOrNull()?.jsonObject
             } ?: return@withContext null
 
-            val item = parseMetadataObject(metaObj, base, token, config.id) ?: return@withContext null
+            val item = parseMetadataObject(metaObj, base, config.id) ?: return@withContext null
             val episodes = if (item.type == MediaType.SERIES) {
                 fetchAllLeaves(base, token, ratingKey, config.id)
             } else {
@@ -118,7 +123,7 @@ class PlexClient(
 
     override suspend fun getStreams(config: MediaServerConfig, itemId: String): List<StreamSource> =
         withContext(Dispatchers.IO) {
-            val base = config.baseUrl.trimEnd('/')
+            val base = ServerUrlSanitizer.strip(config.baseUrl).trimEnd('/')
             val token = config.apiKeyOrToken
             val ratingKey = itemId.substringAfterLast(":")
             runSuspendCatching {
@@ -142,8 +147,7 @@ class PlexClient(
                             id = "${config.id}_plex_${ratingKey}_$idx",
                             title = "${config.name} • Direct Stream ${res ?: ""}".trim(),
                             subtitle = "Original Plex media file",
-                            url = "$base$partKey?X-Plex-Token=$token",
-                            headers = mapOf("X-Plex-Token" to token),
+                            url = ServerUrlSanitizer.strip("$base$partKey"),
                             providerName = config.name,
                             origin = SourceOrigin.PLEX,
                             qualityBadges = badges,
@@ -165,7 +169,7 @@ class PlexClient(
                 arr.mapNotNull { elem ->
                     val obj = elem as? JsonObject ?: return@mapNotNull null
                     val epKey = obj["ratingKey"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                    val thumb = obj["thumb"]?.jsonPrimitive?.contentOrNull?.let { "$base$it?X-Plex-Token=$token" }
+                    val thumb = obj["thumb"]?.jsonPrimitive?.contentOrNull?.let { ServerUrlSanitizer.strip("$base$it") }
                     Episode(
                         id = "srv:$serverId:$epKey",
                         seasonNumber = obj["parentIndex"]?.jsonPrimitive?.intOrNull ?: 1,
@@ -178,10 +182,10 @@ class PlexClient(
             }
         }.getOrDefault(emptyList())
 
-    private fun parseMetadataArray(arr: JsonArray?, base: String, token: String, serverId: String): List<MediaItem> =
-        arr?.mapNotNull { (it as? JsonObject)?.let { obj -> parseMetadataObject(obj, base, token, serverId) } }.orEmpty()
+    private fun parseMetadataArray(arr: JsonArray?, base: String, serverId: String): List<MediaItem> =
+        arr?.mapNotNull { (it as? JsonObject)?.let { obj -> parseMetadataObject(obj, base, serverId) } }.orEmpty()
 
-    private fun parseMetadataObject(obj: JsonObject, base: String, token: String, serverId: String): MediaItem? {
+    private fun parseMetadataObject(obj: JsonObject, base: String, serverId: String): MediaItem? {
         val ratingKey = obj["ratingKey"]?.jsonPrimitive?.contentOrNull ?: return null
         val title = obj["title"]?.jsonPrimitive?.contentOrNull ?: return null
         val typeRaw = obj["type"]?.jsonPrimitive?.contentOrNull
@@ -189,8 +193,8 @@ class PlexClient(
             "show", "season", "episode" -> MediaType.SERIES
             else -> MediaType.MOVIE
         }
-        val thumb = obj["thumb"]?.jsonPrimitive?.contentOrNull?.let { "$base$it?X-Plex-Token=$token" }
-        val art = obj["art"]?.jsonPrimitive?.contentOrNull?.let { "$base$it?X-Plex-Token=$token" }
+        val thumb = obj["thumb"]?.jsonPrimitive?.contentOrNull?.let { ServerUrlSanitizer.strip("$base$it") }
+        val art = obj["art"]?.jsonPrimitive?.contentOrNull?.let { ServerUrlSanitizer.strip("$base$it") }
         return MediaItem(
             id = "srv:$serverId:$ratingKey",
             title = title,

@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
+import com.quern.app.data.servers.MediaServerAuthInterceptor
 import java.util.concurrent.TimeUnit
 
 class AppContainer(
@@ -75,8 +76,11 @@ class AppContainer(
         premiumizeClient = premiumizeClient
     )
 
-    val jellyfinEmbyClient = JellyfinEmbyClient(httpClient, json)
-    val plexClient = PlexClient(httpClient, json)
+    private val serverApiClient = httpClient.newBuilder()
+        .addNetworkInterceptor(MediaServerAuthInterceptor())
+        .build()
+    val jellyfinEmbyClient = JellyfinEmbyClient(serverApiClient, json)
+    val plexClient = PlexClient(serverApiClient, json)
     val webDavClient = WebDavClient(httpClient)
 
     val serverManager = MediaServerManager(
@@ -86,6 +90,10 @@ class AppContainer(
         plexClient = plexClient,
         webDavClient = webDavClient
     )
+
+    val mediaHttpClient = httpClient.newBuilder()
+        .addNetworkInterceptor(MediaServerAuthInterceptor(serverManager::credentials))
+        .build()
 
     val stremioAddonClient = StremioAddonClient(httpClient, json)
     val addonRepository = AddonRepository(
