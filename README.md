@@ -2,17 +2,21 @@
 
 A native media client for **Android TV / Google TV** and **Android phones**, built with Kotlin, Jetpack Compose and Media3 ExoPlayer. One APK runs on both, with a D-Pad-first TV interface and a touch interface for phones.
 
-[Download Quern v1.13.1](https://github.com/ShadowStudioApps/Quern/releases/download/v1.13.1/Quern-v1.13.1-release.apk) · [Release notes](https://github.com/ShadowStudioApps/Quern/releases/tag/v1.13.1)
+[Download Quern v1.14.2](https://github.com/ShadowStudioApps/Quern/releases/download/v1.14.2/Quern-v1.14.2-release.apk) · [Release notes](https://github.com/ShadowStudioApps/Quern/releases/tag/v1.14.2) · Beta: [v1.14.3](https://github.com/ShadowStudioApps/Quern/releases/tag/v1.14.3)
 
 > **Quern ships empty.** It does not host, provide, bundle or recommend any content, catalog, addon or plugin. You connect your own Stremio-compatible addons, plugin repositories, media servers and services you are authorised to use.
 
 | Home | Details |
 |---|---|
 | ![Home on Android TV](docs/screenshots/home.jpg) | ![Details page](docs/screenshots/details.jpg) |
-| **Crystal themes** | **Plugins** |
-| ![Six crystal themes](docs/screenshots/themes.jpg) | ![Plugins settings](docs/screenshots/plugins.jpg) |
-| **Previously on** | **Honest source badges** |
-| ![Previously on recap in Details](docs/screenshots/previously-on.jpg) | ![Source badges for cache, resolution, Dolby Vision, audio, codec and size](docs/screenshots/sources.jpg) |
+| **Crystal themes** | **App icons and TV banners** |
+| ![Six crystal themes](docs/screenshots/themes.jpg) | ![Six crystal app icons with matching TV banners](docs/screenshots/app-icons.jpg) |
+| **Previously on** | **Plugins** |
+| ![Previously on recap in Details](docs/screenshots/previously-on.jpg) | ![Plugins settings](docs/screenshots/plugins.jpg) |
+
+**Honest source badges**
+
+![Source badges for cache, resolution, Dolby Vision, audio, codec and size](docs/screenshots/sources.jpg)
 
 <sub>Screenshots from a Google TV Streamer. Artwork comes from TMDB through the user's own setup.</sub>
 
@@ -23,10 +27,13 @@ A native media client for **Android TV / Google TV** and **Android phones**, bui
 ### TV-first interface
 - Full D-Pad navigation with clear focus states. Focus returns to where you left it when you come back from the side rail.
 - Three navigation styles: left sidebar, auto-hide sidebar, or top bar.
-- Home with a hero spotlight that follows the focused title, Continue Watching, custom Home row order, and configurable card size, shape, labels and corners across Home, Search and Library.
+- Home with a hero spotlight that follows the focused title (title logo, a smart Resume / Details button and a clock), Continue Watching, custom Home row order, and configurable card size, shape, labels and corners across Home, Search and Library.
+- Details with full-screen artwork, cast photos, trailers and **More like this**. Select a cast member to see their other titles.
+- After playback, focus returns to the exact button or card you started from.
 - **Collections:** build your own folders from TV networks, studios, genres, addon catalogs or TMDB lists and pin them as Home rows.
 - TV, wide-screen and compact phone layouts, with interface size adjustable from 75% to 100%.
-- Six crystal themes (Onyx, Slate, Silver, Sapphire, Aurora, Amber) with matching backgrounds and logo colour, an independent **AMOLED black** mode, and Q launcher icons with matching TV banners.
+- Six crystal themes (Onyx, Slate, Silver, Sapphire, Aurora, Amber) with matching backgrounds and logo colour, and an independent **AMOLED black** mode.
+- Six crystal app icons with matching TV banners (Slate, Amethyst, Ruby, Topaz, Aurora, Amber), chosen in **Settings → Appearance**.
 - Settings in nine groups (Account, Profile, Addons & Catalogs, Appearance, Layout, Playback, Integrations, Advanced, About) with search that jumps straight to the option.
 
 ### Addons
@@ -71,6 +78,7 @@ A native media client for **Android TV / Google TV** and **Android phones**, bui
 ## Privacy and security
 
 - Debrid keys, server passwords and tokens are encrypted with AES-256-GCM through the Android Keystore and are never stored in plain text.
+- Jellyfin, Emby and Plex access keys are never placed in image or video links. They are sent as a header only to the exact server you added, and never follow a redirect to another address. Saved history, favorites, sync and diagnostic reports carry clean links.
 - Official service endpoints are HTTPS-only. Plain HTTP is allowed only for user-entered addresses such as LAN media servers and self-hosted addons.
 - Plugins run in a separate isolated process with no access to your account, keys or files, and their network access is limited to declared public hosts.
 - Quern includes no ads or analytics. It checks GitHub for app updates and uses the Quern account service when you sign in.
@@ -84,7 +92,7 @@ A native media client for **Android TV / Google TV** and **Android phones**, bui
 2. **Phone:** open the APK and allow installing from your browser or file manager.
 3. **Android TV / Google TV:** use a sideloading app such as Downloader with the APK link, or install over adb: `adb install -r Quern-vX.Y.Z-release.apk`.
 
-Requires Android 7.0 (API 24) or newer. Tested on a Google TV Streamer (Android 14). Existing users can check **Settings → About** for updates and release notes.
+Requires Android 7.0 (API 24) or newer. Tested on a Google TV Streamer (Android 14). Existing users can check **Settings → About** for updates and release notes. Choose **Release Channel → Beta** there to get beta builds before they become stable.
 
 ### Signing
 
