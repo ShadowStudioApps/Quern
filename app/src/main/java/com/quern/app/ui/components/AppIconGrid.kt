@@ -136,11 +136,13 @@ internal fun appIconArtwork(option: AppIconOption): IconArtwork = when (option) 
     AppIconOption.SUNSET_GRADIENT -> IconArtwork(R.mipmap.prism_icon_sunset_foreground, R.mipmap.prism_icon_sunset_background, R.drawable.prism_tv_banner_sunset)
 }
 
+// Brand mark per theme follows the theme's accent, not the launcher icon names:
+// neutral and blue themes use the cyan gem; the red, purple and gold gems stay on their own icons.
 internal fun themeBrandMarkRes(theme: AppThemePreset): Int = when (theme) {
-    AppThemePreset.ONYX -> R.mipmap.prism_icon_glossy_foreground
+    AppThemePreset.ONYX -> R.mipmap.prism_icon_slate_foreground
     AppThemePreset.SLATE -> R.mipmap.prism_icon_slate_foreground
-    AppThemePreset.SILVER -> R.mipmap.prism_icon_platinum_foreground
-    AppThemePreset.SAPPHIRE -> R.mipmap.prism_icon_ocean_foreground
+    AppThemePreset.SILVER -> R.mipmap.prism_icon_slate_foreground
+    AppThemePreset.SAPPHIRE -> R.mipmap.prism_icon_slate_foreground
     AppThemePreset.AURORA -> R.mipmap.prism_icon_aurora_foreground
     AppThemePreset.AMBER -> R.mipmap.prism_icon_sunset_foreground
 }

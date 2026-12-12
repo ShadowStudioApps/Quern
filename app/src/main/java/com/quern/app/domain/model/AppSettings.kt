@@ -164,9 +164,9 @@ enum class AppIconOption(
     val displayNameAr: String
 ) {
     SLATE_BLUE("com.quern.app.IconSlateBlue", "Slate", "سليت"),
-    LIGHT_GRAY("com.quern.app.IconLightGray", "Silver", "فضي"),
-    AMOLED("com.quern.app.IconAmoled", "Onyx", "أونيكس"),
-    OCEAN_BLUE("com.quern.app.IconOceanBlue", "Sapphire", "ياقوت أزرق"),
+    LIGHT_GRAY("com.quern.app.IconLightGray", "Amethyst", "جمشت"),
+    AMOLED("com.quern.app.IconAmoled", "Ruby", "ياقوت أحمر"),
+    OCEAN_BLUE("com.quern.app.IconOceanBlue", "Topaz", "توباز"),
     AURORA_GRADIENT("com.quern.app.IconAuroraGradient", "Aurora", "الشفق"),
     SUNSET_GRADIENT("com.quern.app.IconSunsetGradient", "Amber", "كهرماني")
 }
