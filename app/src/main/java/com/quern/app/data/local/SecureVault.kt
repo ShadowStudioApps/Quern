@@ -151,6 +151,14 @@ class SecureVault(context: Context) {
         }
     }
 
+    /** A local restore keeps the current account session and optimistic sync revisions. */
+    @Synchronized
+    internal fun clearForBackupReplace() {
+        commitStrings(prefs.all.keys.filterNot {
+            it.startsWith("acct_") || it.startsWith("sync_rev_") || it == "sync_user" || it == "backup_replace_pending"
+        }.associateWith { "" })
+    }
+
     @Synchronized
     fun commitRemoveExcept(keep: Set<String>) {
         commitStrings(prefs.all.keys.filterNot(keep::contains).associateWith { "" })

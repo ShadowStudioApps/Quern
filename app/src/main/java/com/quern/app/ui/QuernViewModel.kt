@@ -422,6 +422,7 @@ class QuernViewModel(
     }
 
     private val companionServer = TvWebCompanionServer(
+        backupEngine = syncEngine,
         repository = repository,
         settingsStore = settingsStore,
         cloudSyncManager = cloudSyncManager,

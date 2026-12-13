@@ -90,6 +90,11 @@ class QuernApplication : Application(), ImageLoaderFactory {
             }
         }
         applySavedLauncherIcon()
+        appScope.launch {
+            cacheDir.resolve("backups").listFiles()?.forEach { file ->
+                if (file.isFile && file.name.startsWith("quern-backup-") && file.extension == "json") file.delete()
+            }
+        }
         container.syncEngine.start()
     }
 

@@ -42,8 +42,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import okio.buffer
+import okio.source
+import com.quern.app.data.sync.QuernSyncEngine
+import com.quern.app.data.sync.BackupFailure
+import com.quern.app.data.sync.backupFilename
 import java.net.Inet4Address
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -118,6 +121,7 @@ class TvWebCompanionServer(
     private val quernAccount: QuernAccount,
     private val pluginRepositoryManager: PluginRepositoryManager? = null,
     appContext: android.content.Context? = null,
+    backupEngine: QuernSyncEngine? = null,
     private val diagnosticReportProvider: (() -> String)? = null,
     private val onDataChanged: () -> Unit
 ) {
@@ -517,8 +521,11 @@ class TvWebCompanionServer(
         }
     }
 
+    private val backups = CompanionBackup(backupEngine)
+
     @Synchronized
     fun stop() {
+        backups.clear()
         serverJob?.cancel()
         serverJob = null
         runCatching { serverSocket?.close() }
@@ -620,52 +627,18 @@ class TvWebCompanionServer(
     private suspend fun serveClient(socket: Socket) {
         socket.use { s ->
             s.soTimeout = 10_000
-            val reader = BufferedReader(InputStreamReader(s.getInputStream()))
-            val requestLine = reader.readLine() ?: return
-            val parts = requestLine.split(" ")
-            if (parts.size < 2) return
-            val method = parts[0]
-            val rawPath = parts[1]
-            val path = rawPath.substringBefore("?")
-            val queryString = rawPath.substringAfter("?", "")
-
+            val reader = s.getInputStream().source().buffer()
+            val (method, path, queryString, contentLength, headerCode, cookieCode) =
+                readCompanionRequest(reader) ?: return
             if (path.equals("/favicon.ico", ignoreCase = true)) {
                 writeHttpResponse(s, "404 Not Found", "")
                 return
             }
 
-            var contentLength = 0
-            var headerCode = ""
-            var cookieCode = ""
-            while (true) {
-                val line = reader.readLine() ?: break
-                if (line.isBlank()) break
-                if (line.startsWith("Content-Length:", ignoreCase = true)) {
-                    contentLength = line.substringAfter(":").trim().toIntOrNull() ?: 0
-                } else if (line.startsWith("X-Quern-Code:", ignoreCase = true)) {
-                    headerCode = line.substringAfter(":").trim()
-                } else if (line.startsWith("Cookie:", ignoreCase = true)) {
-                    val cookies = line.substringAfter(":").split(";")
-                    cookieCode = cookies.firstNotNullOfOrNull { c ->
-                        val kv = c.trim().split("=", limit = 2)
-                        if (kv.size == 2 && kv[0] == "quern_pair") kv[1].trim() else null
-                    }.orEmpty()
-                }
-            }
-
             val remoteIp = s.inetAddress?.hostAddress
-            val rawBody = if (method.equals("POST", ignoreCase = true) && contentLength > 0 && contentLength <= 2_000_000) {
-                val buf = CharArray(contentLength)
-                var read = 0
-                while (read < contentLength) {
-                    val r = reader.read(buf, read, contentLength - read)
-                    if (r == -1) break
-                    read += r
-                }
-                String(buf, 0, read)
-            } else {
-                ""
-            }
+            val rawBody = if (!backups.handles(path) && method.equals("POST", true) && contentLength in 1..2_000_000) {
+                reader.readUtf8(contentLength.toLong())
+            } else ""
 
             // Dedicated QR device-linking endpoints (active ONLY while TV QR is on screen; zero secrets exposed).
             when {
@@ -734,6 +707,33 @@ class TvWebCompanionServer(
             val activeCode = currentSession.shortCode
             val remainingCookieSec = currentSession.remainingSeconds().coerceIn(1L, sessionTtlMs / 1000L)
             val sessionCookie = "quern_pair=$activeCode; HttpOnly; SameSite=Strict; Path=/; Max-Age=$remainingCookieSec"
+
+            if (backups.handles(path)) {
+                if (!isPost || headerCode.isBlank()) {
+                    writeJsonResponse(s, "403 Forbidden", "{}")
+                    return
+                }
+                val result = try {
+                    backups.handle(path, activeCode, reader, contentLength)
+                } catch (e: BackupFailure) {
+                    val failure = buildJsonObject {
+                        put("failure", e.part)
+                        put("locked", e.seconds)
+                        put("writing", e.duringWrite)
+                    }
+                    writeJsonResponse(s, "200 OK", failure.toString())
+                    return
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    writeJsonResponse(s, "400 Bad Request", "{}")
+                    return
+                }
+                if (path == "/backup/restore") onDataChanged()
+                if (path == "/backup/download") writeTextDownloadResponse(s, backupFilename(), result)
+                else writeJsonResponse(s, "200 OK", result)
+                return
+            }
 
             if (method.equals("GET", ignoreCase = true) && path == "/diagnostics.txt") {
                 val report = diagnosticReportProvider?.invoke().orEmpty()
@@ -1108,17 +1108,6 @@ class TvWebCompanionServer(
         </body>
         </html>
     """.trimIndent()
-
-    private fun tabForPath(path: String): String = when (path) {
-        "/addon", "/addon-remove", "/plugin-repo" -> "addons"
-        "/debrid", "/tmdb" -> "debrid"
-        "/server", "/server-remove" -> "servers"
-        "/profile-switch", "/profile-create" -> "profiles"
-        "/tv-settings" -> "settings"
-        "/stremio-sync", "/json-import" -> "import"
-        "/sync-account", "/sync-import" -> "account"
-        else -> "overview"
-    }
 
     private suspend fun handlePost(path: String, form: Map<String, String>): String = when (path) {
         "/addon" -> {
@@ -1671,6 +1660,7 @@ class TvWebCompanionServer(
 
             <div class="nav-section">
               <div class="nav-label">Sync Data</div>
+              <button class="nav-item" data-tab="backup" onclick="openTab('backup')"><span>Backup / النسخ الاحتياطي</span></button>
               <button class="nav-item" data-tab="import" onclick="openTab('import')"><span>Stremio / Backup Sync</span></button>
               <button class="nav-item" data-tab="debrid" onclick="openTab('debrid')"><span>Debrid &amp; API Keys</span><span class="nav-count">$connectedDebrid</span></button>
               <button class="nav-item" data-tab="addons" onclick="openTab('addons')"><span>Addons &amp; Plugins</span><span class="nav-count">${installedAddons.size}</span></button>
@@ -1728,6 +1718,7 @@ class TvWebCompanionServer(
               <div class="profiles-row">$profilesOverviewHtml</div>
             </section>
 
+            ${backupPanel(escapeHtml(activeCode))}
             <!-- STREMIO / BACKUP SYNC -->
             <section id="panel-import" class="panel">
               <h1>Stremio &amp; Backup Sync</h1>
@@ -2028,7 +2019,7 @@ class TvWebCompanionServer(
             }
             (function init() {
               const hash = (location.hash || '').replace('#', '').toLowerCase();
-              const valid = ['overview','profiles','import','debrid','addons','servers','settings','account','diagnostics'];
+              const valid = ['overview','profiles','backup','import','debrid','addons','servers','settings','account','diagnostics'];
               const serverTab = '${escapeHtml(initialTab)}';
               if (valid.includes(hash)) {
                 openTab(hash);
@@ -2063,8 +2054,59 @@ class TvWebCompanionServer(
         private const val TAG = "TvCompanion"
         private const val MAX_CONCURRENT_CLIENTS = 16
         private val VALID_DASHBOARD_TABS = setOf(
-            "overview", "profiles", "import", "debrid", "addons",
+            "overview", "profiles", "backup", "import", "debrid", "addons",
             "servers", "settings", "account", "diagnostics"
         )
     }
+}
+
+internal data class CompanionRequest(
+    val method: String, val path: String, val query: String,
+    val length: Int, val pairingHeader: String, val cookie: String
+)
+
+// An incomplete request has no route and must not reach pairing or diagnostics.
+internal fun readCompanionRequest(reader: okio.BufferedSource): CompanionRequest? {
+    return try {
+        val requestLine = reader.readUtf8LineStrict(8192)
+        val parts = requestLine.split(" ")
+        if (parts.size < 2) return null
+        val method = parts[0]
+        val rawPath = parts[1]
+        val path = rawPath.substringBefore("?")
+        val queryString = rawPath.substringAfter("?", "")
+
+        var contentLength = 0
+        var headerCode = ""
+        var cookieCode = ""
+        while (true) {
+            val line = reader.readUtf8LineStrict(8192)
+            if (line.isBlank()) break
+            if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                contentLength = line.substringAfter(":").trim().toIntOrNull() ?: 0
+            } else if (line.startsWith("X-Quern-Code:", ignoreCase = true)) {
+                headerCode = line.substringAfter(":").trim()
+            } else if (line.startsWith("Cookie:", ignoreCase = true)) {
+                val cookies = line.substringAfter(":").split(";")
+                cookieCode = cookies.firstNotNullOfOrNull { c ->
+                    val kv = c.trim().split("=", limit = 2)
+                    if (kv.size == 2 && kv[0] == "quern_pair") kv[1].trim() else null
+                }.orEmpty()
+            }
+        }
+        CompanionRequest(method, path, queryString, contentLength, headerCode, cookieCode)
+    } catch (_: java.io.EOFException) {
+        null
+    }
+}
+
+internal fun tabForPath(path: String): String = when (path) {
+    "/addon", "/addon-remove", "/plugin-repo" -> "addons"
+    "/debrid", "/tmdb" -> "debrid"
+    "/server", "/server-remove" -> "servers"
+    "/profile-switch", "/profile-create" -> "profiles"
+    "/tv-settings" -> "settings"
+    "/stremio-sync", "/json-import" -> "import"
+    "/sync-account", "/sync-import" -> "account"
+    else -> "overview"
 }

@@ -1,6 +1,6 @@
 # Quern TV
 
-Native Android phone + Android TV client compatible with Stremio addons (protocol v3), Debrid services and personal media servers. Package `com.quern.app`, version 1.14.3 (code 27).
+Native Android phone + Android TV client compatible with Stremio addons (protocol v3), Debrid services and personal media servers. Package `com.quern.app`, version 1.15.0 (code 28).
 
 ## Repository
 
@@ -97,6 +97,7 @@ Latest baseline (v1.14.1, 2026-12-08, after the first-launch speed-profile compi
 - **Hero image:** decoded at 1024×576 (`HERO_DECODE_*`), fetching at least the TMDB w1280 bucket. 1280×720 was sharper but +19 MB PSS.
 - **Player return focus** (`ui/DetailPlayerReturnPolicy.kt`, `SafeFocusRequester.requestFocusWhenAttached`): during playback `QuernApp` returns early, so Details and Home are recomposed when the player closes. Focus is restored to the element that started playback (Play/Resume, the episode card, or the Home hero/card) after the requester attaches and the host view holds Android focus. The hidden tab container under Details is not focusable and redirects framework entry to Details; Details' root `focusGroup` enters Play/Resume as a safety net. The pause screen keys off `playWhenReady`, not `isPlaying`, so it never flashes during a seek.
 - **Media server credentials** (`data/servers/MediaServerAuthInterceptor.kt`, `ServerUrlSanitizer.kt`): Jellyfin/Emby/Plex URLs never carry tokens. `mediaHttpClient` (Coil, Media3, `MkvChapterReader`) has a network interceptor that adds `X-Emby-Token`/`X-Plex-Token` only on an exact scheme+host+port match with a configured server, re-checked on every redirect hop. `stripIfServer` removes credential query params only from server URLs (matching origin or `srv:` content IDs); addon and Debrid URLs stay byte-for-byte. A one-time `server_urls_clean_v2` pass cleans stored rows and clears the Coil disk cache once; sync pushes and pulls clean server URLs and never sends `lastStreamUrl`.
+- **Full backup** (`data/sync/FullBackup.kt`, `BackupPreflight.kt`, `docs/backup-format.md`): Settings > Account > Full backup exports one `quern-backup` v1 JSON (phone: create/open document or share; TV: pair-protected companion `/backup/*`, header code only). With a password the whole `sections` object is AES-256-GCM sealed (PBKDF2-HMAC-SHA256 210k); without one a warning says addon links can hold personal keys. Import previews first; Merge uses sync rules and skips failed sections; Replace preflights (network, every addon manifest, collections, plugins) before clearing anything, keeps the account session, and blocks pushes via `backup_replace_pending` until the write finishes. Never export the built-in TMDB key, `lastStreamUrl` or server tokens in clear.
 - **Profile PIN at launch** (`ProfilePickerScreen.kt` `ProfileLaunchGatePolicy` / `SingleProfileLaunchPinGate`, `QuernApp.kt`): a locked profile needs its PIN on every cold start, also when it is already the active profile, and with a single profile. `unlockedProfileId` lives in `rememberSaveable` so background -> foreground doesn't ask again. BACK from the launch picker never reveals Home while the active profile is locked. Test with Cancel/Back only.
 - **Kids profiles were removed** (in 1.13.1): age-rating filtering was not reliable enough. Old synced profiles may still carry `isKids` / `kidsMaturityLevel` and the `addons` section `trustedKidsCatalogKeys`; parsers ignore them. `AppContainer` deletes the old `kids_rating_cache_v1.json` once. Don't reintroduce Kids filtering without the owner's request.
 - **Create profile dialog** (`SettingsScreen.kt`, `CreateProfileDialog`): focus is trapped in the dialog; text fields (name, PIN, avatar URL) stay read-only on TV until OK so the IME can't capture DPAD. Test it with Cancel only: created profiles sync to the account.
@@ -105,10 +106,9 @@ Latest baseline (v1.14.1, 2026-12-08, after the first-launch speed-profile compi
 
 ## Open items
 
-- Full JSON backup export (history, favorites, servers, profiles, optional keys) so users can move devices without losing data.
 - French, Spanish, German, Turkish, Russian and Portuguese lack the new settings strings (only `values` and `values-ar` exist).
 - All theme presets now have a transparent `borderTint` (design choice from the settings redesign).
-- v1.7.0 was the first public release. The current version code is 27. Version rule: patch for fixes only, minor for a real new feature, never skip numbers.
+- v1.7.0 was the first public release. The current version code is 28. Version rule: patch for fixes only, minor for a real new feature, never skip numbers.
 - Fixed in PART 1: "QUERN" logo wrap (`maxLines = 1, softWrap = false`), race-free `firstRowFocusRequester` targeting Continue Watching (or first catalog row) on DOWN from "View Details", rail focus syncing back to Home on BACK from another tab, LEFT from lower rows entering the rail on the selected tab instead of the profile button, and removal of the legacy BYO Supabase sign-in/push/pull path from `CloudSyncManager` (keeping Stremio import, JSON/backup import, and `QUERN1:` portable sync code).
 
 ## Step reports

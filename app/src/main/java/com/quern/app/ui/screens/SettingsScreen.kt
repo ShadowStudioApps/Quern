@@ -575,6 +575,7 @@ fun SettingsScreen(
             SettingsGroup.ACCOUNT, 1)
         if (!isTvDevice) entry(qString(R.string.qa_link_tv_btn), "link scan qr ربط تلفاز", SettingsGroup.ACCOUNT, 1)
         entry(qString(R.string.settings_export_import_title), "export import portable QUERN1 backup تصدير استيراد نسخ احتياطي", SettingsGroup.ACCOUNT, 2)
+        entry(qString(R.string.backup_full), "full backup restore نسخ احتياطي استعادة", SettingsGroup.ACCOUNT, 3)
         entry(qString(R.string.account_import_json_backup_btn), "json restore backup استيراد استعادة", SettingsGroup.ACCOUNT, 2)
 
         entry(qString(R.string.settings_group_profile), "profiles manage create edit rename delete avatar picture color PIN lock ملف بروفايل إنشاء تعديل حذف صورة لون قفل", SettingsGroup.PROFILE, 1)
@@ -3828,6 +3829,22 @@ private fun SettingsSubPageContent(
                     }
                 }
 
+                rememberedSettingsItem(screenMemory, SettingsGroup.ACCOUNT, "full_backup", 3) {
+                    if (isTvDevice) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(qString(R.string.backup_tv_hint), color = LumaTextSecondary)
+                            QuernCompanionSignInCard(
+                                url = companionUrl.substringBefore("#").trimEnd('/') + "/#backup",
+                                session = companionSession,
+                                onRefreshSession = onRefreshCompanionSession,
+                                onBindServer = onBindCompanionServer,
+                                onUnbindServer = onUnbindCompanionServer,
+                                titleRes = R.string.backup_full,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    } else PhoneBackupCard()
+                }
             }
 
             SettingsSubPage.INTEGRATION_HUB -> {

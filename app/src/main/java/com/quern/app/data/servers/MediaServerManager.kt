@@ -86,23 +86,31 @@ class MediaServerManager(
     }
 
     suspend fun saveServer(config: MediaServerConfig) = withContext(Dispatchers.IO) {
-        serverWrites.withLock {
-            authCache.set(null)
-            val id = config.id.ifBlank { UUID.randomUUID().toString() }
-            vault.putString(tokenKey(id), config.apiKeyOrToken)
-            vault.putString(passKey(id), config.password)
-            dao.upsert(
-                MediaServerEntity(
-                    id = id,
-                    name = config.name.ifBlank { config.type.displayName },
-                    type = config.type.name,
-                    baseUrl = ServerUrlSanitizer.strip(config.baseUrl.trim()),
-                    username = config.username.trim(),
-                    userId = config.userId.trim(),
-                    enabled = config.enabled
-                )
+        serverWrites.withLock { saveLocked(config) }
+    }
+
+    // Acquire the same lock as normal writes before opening a Room transaction.
+    // A cold credentials lookup must not observe a half-restored server list.
+    internal suspend fun withBackupWriter(block: suspend (suspend (MediaServerConfig) -> Unit) -> Unit) {
+        serverWrites.withLock { block(::saveLocked) }
+    }
+
+    private suspend fun saveLocked(config: MediaServerConfig) {
+        authCache.set(null)
+        val id = config.id.ifBlank { UUID.randomUUID().toString() }
+        vault.putString(tokenKey(id), config.apiKeyOrToken)
+        vault.putString(passKey(id), config.password)
+        dao.upsert(
+            MediaServerEntity(
+                id = id,
+                name = config.name.ifBlank { config.type.displayName },
+                type = config.type.name,
+                baseUrl = ServerUrlSanitizer.strip(config.baseUrl.trim()),
+                username = config.username.trim(),
+                userId = config.userId.trim(),
+                enabled = config.enabled
             )
-        }
+        )
     }
 
     suspend fun deleteServer(id: String) = withContext(Dispatchers.IO) {

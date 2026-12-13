@@ -41,6 +41,7 @@ import com.quern.app.data.metadata.TmdbClient
 import com.quern.app.data.metadata.TraktClient
 import com.quern.app.data.servers.MediaServerManager
 import com.quern.app.domain.model.DebridServiceType
+import com.quern.app.domain.model.InstalledAddon
 import com.quern.app.domain.model.MediaServerConfig
 import com.quern.app.domain.model.MediaServerType
 import com.quern.app.domain.model.TmdbConfig
@@ -75,6 +76,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
+import androidx.room.withTransaction
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -572,7 +574,7 @@ class QuernSyncEngine(
      * local tombstones so they keep spreading). Returns true when the local copy has items that are
      * newer than, or missing from, the server copy.
      */
-    private suspend fun mergeItems(s: Section, remoteObj: JsonObject): Boolean {
+    private suspend fun mergeItems(s: Section, remoteObj: JsonObject, restoring: Boolean = false): Boolean {
         val origins = serverManager.configuredOrigins()
         val remote = itemsByKey(remoteObj)
         val local = itemsByKey(buildLocal(s))
@@ -586,7 +588,7 @@ class QuernSyncEngine(
             val l = local[key]
             val rTime = r.updatedAt()
             val lTime = l?.updatedAt() ?: Long.MIN_VALUE
-            if (l != null && shouldKeepLocalItem(lTime, l.isDeleted(), rTime, r.isDeleted())) {
+            if (l != null && shouldKeepLocalItem(lTime, l.isDeleted(), rTime, r.isDeleted(), restoring)) {
                 if (lTime > rTime) localWins = true
                 continue
             }
@@ -669,7 +671,11 @@ class QuernSyncEngine(
         }
     }
 
-    private suspend fun applySecrets(obj: JsonObject, union: Boolean) {
+    private suspend fun applySecrets(
+        obj: JsonObject,
+        union: Boolean,
+        saveServer: suspend (MediaServerConfig) -> Unit = serverManager::saveServer
+    ) {
         // Debrid: whole map, blank/missing = removed (union keeps keys only this device has).
         val remoteDebrid = obj.objOrNull("debrid").orEmpty().mapNotNull { (name, value) ->
             val type = runCatching { DebridServiceType.valueOf(name) }.getOrNull() ?: return@mapNotNull null
@@ -702,7 +708,7 @@ class QuernSyncEngine(
         }
         val localServers = serverManager.getAllServers()
         remoteServers.forEach { r ->
-            if (localServers.firstOrNull { it.id == r.id } != r) serverManager.saveServer(r)
+            if (localServers.firstOrNull { it.id == r.id } != r) saveServer(r)
         }
         if (!union) {
             val keep = remoteServers.map { it.id }.toSet()
@@ -768,7 +774,9 @@ class QuernSyncEngine(
     private suspend fun applyAddons(
         obj: JsonObject,
         union: Boolean,
-        userId: String
+        userId: String,
+        restoring: Boolean = false,
+        prepared: Map<String, Pair<InstalledAddon, String>>? = null
     ): ApplyAddonsResult {
         val remote = obj.arrOrNull("addons").orEmpty()
             .mapNotNull { it as? JsonObject }
@@ -806,7 +814,7 @@ class QuernSyncEngine(
         }
         val alreadyInstalledRemote = remote.map { it.first }.distinct().filter { it in installed }
 
-        val fetched = coroutineScope {
+        val fetched = prepared ?: coroutineScope {
             val limiter = Semaphore(6)
             toFetch.associateWith { url ->
                 async {
@@ -845,95 +853,101 @@ class QuernSyncEngine(
             )
         }
 
-        // Persist fetched manifests and track what succeeded vs failed.
-        val resolved = LinkedHashMap<String, Boolean>()
-        val newlyInstalled = LinkedHashMap<String, Boolean>()
-        for ((url, enabled, _) in remote) {
-            when {
-                url in installed -> resolved[url] = enabled
-                url in toFetch -> {
-                    val saved = fetched[url]?.let { manifest ->
-                        try {
-                            addonRepository.storeFetchedAddon(manifest).manifestUrl.also {
-                                installed += it
-                                newlyInstalled[it] = enabled
+        // Fetch outside the transaction. A backup section must commit all its rows together.
+        suspend fun persist(): ApplyAddonsResult {
+            if (restoring) require(failedUrls.isEmpty())
+            // Persist fetched manifests and track what succeeded vs failed.
+            val resolved = LinkedHashMap<String, Boolean>()
+            val newlyInstalled = LinkedHashMap<String, Boolean>()
+            for ((url, enabled, _) in remote) {
+                when {
+                    url in installed -> resolved[url] = enabled
+                    url in toFetch -> {
+                        val saved = fetched[url]?.let { manifest ->
+                            try {
+                                addonRepository.storeFetchedAddon(manifest).manifestUrl.also {
+                                    installed += it
+                                    newlyInstalled[it] = enabled
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                null
                             }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            null
+                        }
+                        if (saved != null) {
+                            resolved[saved] = enabled
+                        } else {
+                            failedUrls += url
                         }
                     }
-                    if (saved != null) {
-                        resolved[saved] = enabled
-                    } else {
-                        failedUrls += url
+                    // Otherwise: URL was already applied before recovery and removed locally -> do not reinstall.
+                }
+            }
+
+            if (restoring) require(failedUrls.isEmpty())
+            if (hasLocalEdits) {
+                // Preserve local additions, removals, enabled flags, relative order, hidden catalogs,
+                // and homeRowOrder while integrating any remote addons that recovered on retry.
+                newlyInstalled.forEach { (url, enabled) ->
+                    addonDao.setEnabled(url, enabled)
+                }
+                val finalOrder = initialLocalUrls + newlyInstalled.keys.filterNot { it in initialLocalUrls }
+                finalOrder.forEachIndexed { index, url ->
+                    addonDao.setPriority(url, index)
+                }
+            } else {
+                val local = addonDao.getAll()
+                if (!union) {
+                    local.filter { it.manifestUrl !in resolved }.forEach { addonDao.delete(it.manifestUrl) }
+                }
+                val order = resolved.keys.toList() +
+                    if (union) local.map { it.manifestUrl }.filter { it !in resolved } else emptyList()
+                order.forEachIndexed { index, url ->
+                    addonDao.setPriority(url, index)
+                    resolved[url]?.let { addonDao.setEnabled(url, it) }
+                }
+                settingsStore.update { cur ->
+                    val nextRowOrder = when {
+                        union -> (remoteRowOrder + cur.homeRowOrder).distinct()
+                        hasRemoteRowOrder -> remoteRowOrder
+                        else -> cur.homeRowOrder
                     }
-                }
-                // Otherwise: URL was already applied before recovery and removed locally -> do not reinstall.
-            }
-        }
-
-        if (hasLocalEdits) {
-            // Preserve local additions, removals, enabled flags, relative order, hidden catalogs,
-            // and homeRowOrder while integrating any remote addons that recovered on retry.
-            newlyInstalled.forEach { (url, enabled) ->
-                addonDao.setEnabled(url, enabled)
-            }
-            val finalOrder = initialLocalUrls + newlyInstalled.keys.filterNot { it in initialLocalUrls }
-            finalOrder.forEachIndexed { index, url ->
-                addonDao.setPriority(url, index)
-            }
-        } else {
-            val local = addonDao.getAll()
-            if (!union) {
-                local.filter { it.manifestUrl !in resolved }.forEach { addonDao.delete(it.manifestUrl) }
-            }
-            val order = resolved.keys.toList() +
-                if (union) local.map { it.manifestUrl }.filter { it !in resolved } else emptyList()
-            order.forEachIndexed { index, url ->
-                addonDao.setPriority(url, index)
-                resolved[url]?.let { addonDao.setEnabled(url, it) }
-            }
-            settingsStore.update { cur ->
-                val nextRowOrder = when {
-                    union -> (remoteRowOrder + cur.homeRowOrder).distinct()
-                    hasRemoteRowOrder -> remoteRowOrder
-                    else -> cur.homeRowOrder
-                }
-                cur.copy(
-                    hiddenCatalogKeys = if (union) cur.hiddenCatalogKeys + hidden else hidden,
-                    homeRowOrder = nextRowOrder
-                )
-            }
-        }
-
-        if (failedUrls.isNotEmpty()) {
-            if (userId.isNotBlank()) {
-                val appliedNow = (existingApplied + alreadyInstalledRemote + newlyInstalled.keys - failedUrls).distinct()
-                val updatedBaseline = if (hasLocalEdits) {
-                    existingRecovery?.baselineHash
-                } else {
-                    hash(buildLocal(Section.ADDONS))
-                }
-                persistAddonsRecovery(
-                    AddonsRecoveryState(
-                        userId = userId,
-                        inProgress = false,
-                        pendingUrls = failedUrls.toList(),
-                        appliedRemoteUrls = appliedNow,
-                        baselineHash = updatedBaseline,
-                        localEdited = hasLocalEdits
+                    cur.copy(
+                        hiddenCatalogKeys = if (union) cur.hiddenCatalogKeys + hidden else hidden,
+                        homeRowOrder = nextRowOrder
                     )
-                )
+                }
             }
-            return ApplyAddonsResult(allResolved = false, needsUpload = false)
-        }
 
-        return ApplyAddonsResult(
-            allResolved = true,
-            needsUpload = union || hasLocalEdits
-        )
+            if (failedUrls.isNotEmpty()) {
+                if (userId.isNotBlank()) {
+                    val appliedNow = (existingApplied + alreadyInstalledRemote + newlyInstalled.keys - failedUrls).distinct()
+                    val updatedBaseline = if (hasLocalEdits) {
+                        existingRecovery?.baselineHash
+                    } else {
+                        hash(buildLocal(Section.ADDONS))
+                    }
+                    persistAddonsRecovery(
+                        AddonsRecoveryState(
+                            userId = userId,
+                            inProgress = false,
+                            pendingUrls = failedUrls.toList(),
+                            appliedRemoteUrls = appliedNow,
+                            baselineHash = updatedBaseline,
+                            localEdited = hasLocalEdits
+                        )
+                    )
+                }
+                return ApplyAddonsResult(allResolved = false, needsUpload = false)
+            }
+
+            return ApplyAddonsResult(
+                allResolved = true,
+                needsUpload = union || hasLocalEdits
+            )
+        }
+        return if (restoring) database.withTransaction { persist() } else persist()
     }
 
     private fun sanitizeHttpsImageUrl(raw: String?): String? {
@@ -982,6 +996,11 @@ class QuernSyncEngine(
     // ---------------------------------------------------------------- push
 
     private suspend fun pushIfChanged(s: Section, requireSaved: Boolean = false) {
+        // A storage failure or process death during Replace must not publish partial data.
+        if (vault.getString(KEY_REPLACE_PENDING).isNotBlank()) {
+            if (requireSaved) throw AccountException(AccountError.SERVER, "Local restore incomplete")
+            return
+        }
         if (s == Section.ADDONS && isAddonsPullIncomplete()) {
             if (requireSaved) {
                 throw AccountException(AccountError.SERVER, "Addons pull incomplete; cannot confirm addon changes are saved")
@@ -1082,6 +1101,164 @@ class QuernSyncEngine(
     }
 
     // ---------------------------------------------------------------- local snapshots
+
+    private val backupAttempts = BackupAttempts()
+    private val backupDevice get() = if (isTv()) "tv" else "phone"
+
+    internal suspend fun exportBackup(password: String?, repeat: String?): ByteArray = withContext(Dispatchers.IO) {
+        require(password == repeat && (password == null || password.isNotBlank()))
+        lock.withLock {
+            check(!hasPendingAccountReset())
+            val parts = linkedMapOf<String, JsonObject>()
+            for (s in Section.entries) {
+                if (s == Section.SECRETS) continue
+                parts[s.key] = if (s.isDeviceSettings && s != deviceSettingsSection) {
+                    buildJsonObject { put("formatVersion", 1); put("values", JsonObject(emptyMap())) }
+                } else buildLocal(s)
+            }
+            parts["servers"] = buildJsonObject {
+                put("formatVersion", 1)
+                put("servers", buildJsonArray {
+                    database.mediaServerDao().getAll().forEach { server ->
+                        add(buildJsonObject {
+                            put("id", server.id)
+                            put("type", server.type)
+                            put("name", server.name)
+                            put("baseUrl", FullBackup.cleanBase(server.baseUrl))
+                            put("enabled", server.enabled)
+                        })
+                    }
+                })
+            }
+            FullBackup.encode(parts, password?.let { buildSecrets() }, password, backupDevice, BuildConfig.VERSION_NAME)
+        }
+    }
+
+    internal suspend fun previewBackup(bytes: ByteArray) = withContext(Dispatchers.IO) {
+        FullBackup.parse(bytes, backupDevice)
+    }
+
+    internal suspend fun unlockBackup(plan: BackupPlan, password: String) = withContext(Dispatchers.Default) {
+        FullBackup.unlock(plan, password, backupDevice, backupAttempts)
+            ?: throw BackupFailure("password", backupAttempts.remaining())
+    }
+
+    internal suspend fun restoreBackup(plan: BackupPlan, password: String, replace: Boolean, confirmation: String) =
+        withContext(Dispatchers.IO + NonCancellable) {
+            require(!replace || confirmation == "Replace")
+            val skipped = plan.bad.toMutableSet()
+            lock.withLock {
+                check(!hasPendingAccountReset())
+                val sections = plan.sections
+                check(!plan.needsPassword)
+                val secrets = (sections["secrets"] as? JsonObject)?.let {
+                    if (plan.unlocked) it else backupAttempts.unlock(it, password)
+                }
+                if (plan.hasSecrets && secrets == null) {
+                    if (replace) throw BackupFailure("password", backupAttempts.remaining())
+                    skipped += "secrets"
+                }
+                suspend fun write(prepared: Replacement<Pair<InstalledAddon, String>>?) {
+                    if (replace) {
+                        vault.commitStrings(mapOf(KEY_REPLACE_PENDING to "true"))
+                        // Never sign out or delete the account. Keep its session and section revisions.
+                        serverManager.clearCredentials()
+                        pluginManager.invalidateAccount()
+                        clearPluginAccountData(releasePluginSandbox, database::clearAllTables)
+                        debridManager.applySyncedKeys(emptyMap())
+                        settingsStore.flush()
+                        settingsStore.reset()
+                        vault.clearForBackupReplace()
+                    }
+                    suspend fun restore(key: String, action: suspend (JsonObject) -> Unit) {
+                        val obj = sections[key] as? JsonObject ?: return
+                        try {
+                            action(obj)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            if (replace) throw BackupFailure(key, duringWrite = true)
+                            skipped += key
+                        }
+                    }
+                    restore("settings") { settingsStore.applySyncSettingsValues(it.getValue("values") as JsonObject) }
+                    restore(deviceSettingsSection.key) {
+                        settingsStore.applySyncDeviceSettingsValues(it.getValue("values") as JsonObject)
+                    }
+                    restore("profiles") { applyProfiles(it, union = !replace) }
+                    suspend fun serverSection(action: suspend (suspend (MediaServerConfig) -> Unit) -> Unit) {
+                        serverManager.withBackupWriter { save -> database.withTransaction { action(save) } }
+                    }
+                    restore("servers") { obj ->
+                        serverSection { save ->
+                            val dao = database.mediaServerDao()
+                            val known = dao.getAll().associateBy { it.id }
+                            for (el in obj.arrOrNull("servers").orEmpty()) {
+                                val row = el as JsonObject
+                                val id = row.str("id")
+                                // Never redirect existing vault credentials to an imported address.
+                                if (id in known) continue
+                                save(MediaServerConfig(
+                                    id = id, name = row.str("name"), type = MediaServerType.valueOf(row.str("type")),
+                                    baseUrl = FullBackup.cleanBase(row.str("baseUrl")), enabled = row.boolOrNull("enabled") ?: true
+                                ))
+                            }
+                        }
+                    }
+                    if (secrets != null) restore("secrets") {
+                        serverSection { save -> applySecrets(secrets, union = true, saveServer = save) }
+                    }
+                    restore("addons") {
+                        applyAddons(it, union = !replace, userId = "", restoring = true, prepared = prepared?.manifests)
+                    }
+                    restore("collections") { obj ->
+                        val incoming = prepared?.collections ?: collectionStore.decode(obj.toString())
+                        collectionStore.update { local ->
+                            if (replace) incoming else (incoming + local).distinctBy { it.id }.take(100)
+                        }
+                    }
+                    restore("plugins") { pluginManager.mergeSync(prepared?.plugins ?: PluginSync.decode(it)) }
+                    for (section in listOf(Section.FAVORITES, Section.PROGRESS)) {
+                        restore(section.key) { obj ->
+                            database.withTransaction { mergeItems(section, obj, restoring = true) }
+                        }
+                    }
+                    settingsStore.flush()
+                    if (replace) vault.commitStrings(mapOf(KEY_REPLACE_PENDING to ""))
+                    _addonsApplied.tryEmit(Unit)
+                    _secretsApplied.tryEmit(Unit)
+                    scope.launch {
+                        pushChangesNow()
+                        if ("plugins" in plan.sections) runSuspendCatching { pluginManager.restoreAccepted() }
+                    }
+                }
+                if (replace) {
+                    withPreparedReplacement(
+                        plan, deviceSettingsSection.key, collectionStore::decode,
+                        addonRepository::normalizeManifestUrl,
+                        fetch = { url -> addonRepository.fetchAddonManifest(url, timeoutMs = 8_000L) },
+                        connected = {
+                            context.getSystemService(android.net.ConnectivityManager::class.java)?.activeNetwork != null
+                        },
+                        commit = {
+                            try {
+                                write(it)
+                            } catch (e: BackupFailure) {
+                                throw e
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                throw BackupFailure("storage", duringWrite = true)
+                            }
+                        }
+                    )
+                } else write(null)
+            }
+            buildJsonObject {
+                put("skipped", skipped.joinToString())
+                put("locked", backupAttempts.remaining())
+            }
+        }
 
     private suspend fun buildLocal(s: Section): JsonObject = when (s) {
         Section.ADDONS -> {
@@ -1371,9 +1548,10 @@ class QuernSyncEngine(
             localUpdatedAt: Long,
             localDeleted: Boolean,
             remoteUpdatedAt: Long,
-            remoteDeleted: Boolean
+            remoteDeleted: Boolean,
+            restoring: Boolean = false
         ): Boolean = localUpdatedAt > remoteUpdatedAt ||
-            (localUpdatedAt == remoteUpdatedAt && localDeleted == remoteDeleted)
+            (localUpdatedAt == remoteUpdatedAt && (localDeleted == remoteDeleted || (restoring && localDeleted)))
 
         private const val TAG = "QuernSync"
         private const val TABLE = "quern_sync_sections"
@@ -1386,6 +1564,7 @@ class QuernSyncEngine(
         /** Vault keys owned by the `secrets` section (see DebridManager, MediaServerManager, TmdbClient, TraktClient). */
         private val SECRET_KEY_PREFIXES = listOf("debrid_key_", "srv_token_", "srv_pass_", "tmdb_", "trakt_")
 
+        private const val KEY_REPLACE_PENDING = "backup_replace_pending"
         private const val KEY_REV = "sync_rev_"
         private const val KEY_HASH = "sync_hash_"
         internal const val KEY_ADDONS_RECOVERY = "sync_addons_recovery"

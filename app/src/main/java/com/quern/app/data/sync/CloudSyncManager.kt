@@ -198,7 +198,7 @@ class CloudSyncManager(
                 if (resp.isSuccessful) {
                     val body = resp.body?.string().orEmpty()
                     val root = runCatching { json.parseToJsonElement(body).asJsonObjectOrNull() }.getOrNull()
-                    val items = root?.arrOrNull("result")
+                    val items = root?.let(::stremioLibraryItems)
                     // The repository checks server origins on write. Preserve signed addon URLs here.
                     items?.take(200)?.forEach { elem ->
                         val obj = elem as? JsonObject ?: return@forEach
@@ -283,6 +283,11 @@ class CloudSyncManager(
                 trimmed
             }
 
+            val parsed = runCatching { json.parseToJsonElement(payloadText) }.getOrNull()
+            require((parsed as? JsonObject)?.strOrNull("format") != "quern-backup") {
+                "Open Full backup to review this file before importing."
+            }
+
             // 1. Extract every manifest.json or stremio:// URL from JSON or plain text
             val manifestRegex = Regex("""(https?://[^\s"'<>]+manifest\.json[^\s"'<>]*|stremio://[^\s"'<>]+)""", RegexOption.IGNORE_CASE)
             val discoveredUrls = linkedSetOf<String>()
@@ -294,7 +299,6 @@ class CloudSyncManager(
             var progressImported = 0
 
             // 2. Parse structured backup JSON if valid JSON
-            val parsed = runCatching { json.parseToJsonElement(payloadText) }.getOrNull()
             if (parsed is JsonObject) {
                 // Collect addon/plugin URLs from structured arrays
                 listOf("addons", "installedAddons", "plugins", "addonUrls").forEach { key ->
@@ -315,8 +319,7 @@ class CloudSyncManager(
                 }
 
                 // Import Library / Watchlist / Favorites
-                listOf("library", "watchlist", "favorites", "libraryItems").forEach { key ->
-                    val arr = parsed[key] as? JsonArray ?: return@forEach
+                legacyLibraryArrays(parsed).forEach { arr ->
                     arr.take(200).forEach { el ->
                         val obj = el as? JsonObject ?: return@forEach
                         val id = obj.strOrNull("id")
@@ -402,3 +405,8 @@ class CloudSyncManager(
         private const val KEY_STREMIO_EMAIL = "stremio_email"
     }
 }
+
+internal fun stremioLibraryItems(root: JsonObject) = root["result"] as? JsonArray
+
+internal fun legacyLibraryArrays(root: JsonObject) =
+    listOf("library", "watchlist", "favorites", "libraryItems").mapNotNull { root[it] as? JsonArray }

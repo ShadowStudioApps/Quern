@@ -65,7 +65,7 @@ object AccountCrypto {
     }.getOrNull()
 
     /** PBKDF2 with a single 32-byte output block, implemented on HMAC so it runs on every API level. */
-    private fun pbkdf2HmacSha256(password: ByteArray, salt: ByteArray, iterations: Int): ByteArray {
+    internal fun pbkdf2HmacSha256(password: ByteArray, salt: ByteArray, iterations: Int): ByteArray {
         val mac = Mac.getInstance("HmacSHA256")
         // HMAC accepts an empty key per RFC 2104, but SecretKeySpec doesn't; passwords are validated
         // to be non-empty before we get here.
