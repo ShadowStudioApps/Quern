@@ -333,9 +333,9 @@ fun SearchScreen(
                         modifier = Modifier.align(Alignment.Center)
                     )
                 }
-                results.isEmpty() && (query.isNotBlank() || folderTitle != null) -> {
+                results.isEmpty() && (query.isNotBlank() || folderTitle != null || !personTitle.isNullOrBlank()) -> {
                     Text(
-                        text = qString(R.string.search_no_results, folderTitle ?: query),
+                        text = qString(R.string.search_no_results, folderTitle ?: personTitle ?: query),
                         color = LumaTextSecondary,
                         modifier = Modifier.align(Alignment.Center)
                     )

@@ -4,6 +4,7 @@ import com.quern.app.domain.model.Episode
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaType
 import com.quern.app.domain.model.WatchProgress
+import com.quern.app.player.SeriesPlaybackPolicy
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -129,6 +130,93 @@ object WatchedPolicy {
             }
         }
         return ordered.firstOrNull { it.id !in watchedEpisodeIds }
+    }
+
+    data class NextUpResolution(
+        val targetEpisode: Episode,
+        val existingProgress: WatchProgress?
+    )
+
+    /**
+     * Picks the next released unwatched episode for Continue Watching after marking an episode,
+     * season, or Continue Watching series card watched. Returns `null` when all released episodes
+     * are watched so the series leaves Continue Watching.
+     */
+    fun resolveNextContinueWatchingEpisode(
+        episodes: List<Episode>,
+        watchedEpisodeIds: Set<String>,
+        afterEpisode: Episode? = null,
+        todayIso: String = todayIso()
+    ): Episode? {
+        val released = releasedEpisodes(episodes, todayIso)
+        if (released.isEmpty()) return null
+        return nextUnwatchedEpisode(
+            episodes = released,
+            watchedEpisodeIds = watchedEpisodeIds,
+            afterEpisode = afterEpisode
+        )
+    }
+
+    /**
+     * Decides whether a manual watched mark on a series should advance Continue Watching to a
+     * "next up" episode, while preserving any existing in-progress record on that episode:
+     * - Returns `null` if the series was not already in Continue Watching (never-started series
+     *   must not be added to Continue Watching).
+     * - Returns `null` if no released unwatched episode remains (finished series leave CW).
+     * - Otherwise returns the next released unwatched episode along with any existing progress
+     *   row for it so its saved position/duration are never overwritten with 0.
+     */
+    fun resolveNextUpAfterManualMark(
+        episodes: List<Episode>,
+        priorSeriesHistory: List<WatchProgress>,
+        updatedWatchedIds: Set<String>,
+        afterEpisode: Episode? = null,
+        todayIso: String = todayIso()
+    ): NextUpResolution? {
+        if (SeriesPlaybackPolicy.latestContinueWatchingCards(priorSeriesHistory).isEmpty()) {
+            return null
+        }
+        val nextEp = resolveNextContinueWatchingEpisode(
+            episodes = episodes,
+            watchedEpisodeIds = updatedWatchedIds,
+            afterEpisode = afterEpisode,
+            todayIso = todayIso
+        ) ?: return null
+        val existing = priorSeriesHistory.firstOrNull {
+            it.contentId == nextEp.id || it.episodeId == nextEp.id
+        }
+        return NextUpResolution(targetEpisode = nextEp, existingProgress = existing)
+    }
+
+    /**
+     * Pure merge rule for writing a "next up" row: if a non-tombstoned row already exists for
+     * the target episode, preserve its saved position/duration (never overwrite with 0) and only
+     * bump `updatedAt` so it becomes the series' Continue Watching entry.
+     */
+    fun buildNextUpProgress(
+        item: MediaItem,
+        episode: Episode,
+        existingProgress: WatchProgress?,
+        updatedAtMs: Long
+    ): WatchProgress {
+        if (existingProgress != null) {
+            return existingProgress.copy(
+                updatedAt = maxOf(existingProgress.updatedAt, updatedAtMs)
+            )
+        }
+        val label = "S${episode.seasonNumber}E${episode.episodeNumber} · ${episode.title}"
+        return WatchProgress(
+            contentId = episode.id,
+            title = item.title,
+            type = MediaType.SERIES,
+            posterUrl = item.posterUrl,
+            backdropUrl = item.backdropUrl,
+            positionMs = 0L,
+            durationMs = 0L,
+            episodeId = episode.id,
+            episodeLabel = label,
+            updatedAt = updatedAtMs
+        )
     }
 
     /**

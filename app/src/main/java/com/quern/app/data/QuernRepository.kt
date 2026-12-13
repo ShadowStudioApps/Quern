@@ -434,15 +434,17 @@ class QuernRepository(
         }
     }
 
-    suspend fun markEpisodesWatched(item: MediaItem, episodes: List<Episode>) {
-        if (episodes.isEmpty()) return
+    suspend fun markEpisodesWatched(item: MediaItem, episodes: List<Episode>): Long {
+        if (episodes.isEmpty()) return System.currentTimeMillis()
         val pid = currentProfileId()
         val now = System.currentTimeMillis()
         val duration = WatchedPolicy.MANUAL_WATCHED_DURATION_MS
         val origins = serverManager.configuredOrigins()
+        var lastTs = now
         database.withTransaction {
             episodes.forEachIndexed { idx, ep ->
                 val ts = now + idx
+                lastTs = ts
                 tombstoneDao.delete(KIND_PROGRESS, pid, ep.id)
                 val label = "S${ep.seasonNumber}E${ep.episodeNumber} · ${ep.title}"
                 historyDao.upsert(
@@ -477,6 +479,113 @@ class QuernRepository(
                     )
                 )
             }
+        }
+        return lastTs
+    }
+
+    /**
+     * Returns all live (non-tombstoned) watch-history records in the active profile that belong
+     * to the given series [item] (matched by canonical series title ID).
+     */
+    suspend fun getSeriesWatchHistory(item: MediaItem): List<WatchProgress> {
+        val pid = currentProfileId()
+        val origins = serverManager.configuredOrigins()
+        val candidateTitleIds = buildSet {
+            item.id.trim().takeIf { it.isNotEmpty() }?.let { add(SeriesPlaybackPolicy.titleProgressKey(it)) }
+            item.imdbId?.trim()?.takeIf { it.isNotEmpty() }?.let { add(SeriesPlaybackPolicy.titleProgressKey(it)) }
+            item.tmdbId?.let { add(SeriesPlaybackPolicy.titleProgressKey("tmdb:series:$it")) }
+        }
+        if (candidateTitleIds.isEmpty()) return emptyList()
+        return historyDao.getAllRows()
+            .asSequence()
+            .filter { it.profileId == pid && MediaType.fromStremio(it.mediaType) == MediaType.SERIES }
+            .map {
+                WatchProgress(
+                    contentId = it.contentId,
+                    title = it.title,
+                    type = MediaType.SERIES,
+                    posterUrl = it.posterUrl.cleanServerUrl(it.contentId, origins),
+                    backdropUrl = it.backdropUrl.cleanServerUrl(it.contentId, origins),
+                    positionMs = it.positionMs,
+                    durationMs = it.durationMs,
+                    episodeId = it.episodeId,
+                    episodeLabel = it.episodeLabel,
+                    lastStreamUrl = it.lastStreamUrl.cleanServerUrl(it.contentId, origins),
+                    updatedAt = it.updatedAt
+                )
+            }
+            .filter { row ->
+                SeriesPlaybackPolicy.titleProgressKey(
+                    SeriesPlaybackPolicy.continueWatchingTitleId(row)
+                ) in candidateTitleIds
+            }
+            .toList()
+    }
+
+    /**
+     * Records the next unwatched episode for Continue Watching without ever erasing existing
+     * progress: if a row already exists for [episode], keeps its position/duration and only bumps
+     * `updatedAt`; otherwise inserts a zero-position "next up" entry and clears any tombstone.
+     */
+    suspend fun upsertNextUpEpisode(
+        item: MediaItem,
+        episode: Episode,
+        minTimestampMs: Long = System.currentTimeMillis()
+    ) {
+        val pid = currentProfileId()
+        val ts = maxOf(System.currentTimeMillis(), minTimestampMs)
+        val origins = serverManager.configuredOrigins()
+        database.withTransaction {
+            val existingEntity = historyDao.getById(pid, episode.id)
+            if (existingEntity != null) {
+                val bumpedTs = maxOf(existingEntity.updatedAt, ts)
+                val updated = existingEntity.copy(updatedAt = bumpedTs)
+                tombstoneDao.delete(KIND_PROGRESS, pid, episode.id)
+                historyDao.upsert(updated)
+                putProgressCache(
+                    episode.id,
+                    WatchProgress(
+                        contentId = updated.contentId,
+                        title = updated.title,
+                        type = MediaType.fromStremio(updated.mediaType),
+                        posterUrl = updated.posterUrl.cleanServerUrl(updated.contentId, origins),
+                        backdropUrl = updated.backdropUrl.cleanServerUrl(updated.contentId, origins),
+                        positionMs = updated.positionMs,
+                        durationMs = updated.durationMs,
+                        episodeId = updated.episodeId,
+                        episodeLabel = updated.episodeLabel,
+                        lastStreamUrl = updated.lastStreamUrl.cleanServerUrl(updated.contentId, origins),
+                        updatedAt = bumpedTs
+                    )
+                )
+                return@withTransaction
+            }
+            val cleanPoster = item.posterUrl.cleanServerUrl(episode.id, origins)
+            val cleanBackdrop = item.backdropUrl.cleanServerUrl(episode.id, origins)
+            val nextUp = WatchedPolicy.buildNextUpProgress(
+                item = item.copy(posterUrl = cleanPoster, backdropUrl = cleanBackdrop),
+                episode = episode,
+                existingProgress = null,
+                updatedAtMs = ts
+            )
+            tombstoneDao.delete(KIND_PROGRESS, pid, episode.id)
+            historyDao.upsert(
+                WatchHistoryEntity(
+                    profileId = pid,
+                    contentId = nextUp.contentId,
+                    title = nextUp.title,
+                    mediaType = MediaType.SERIES.stremioValue,
+                    posterUrl = nextUp.posterUrl,
+                    backdropUrl = nextUp.backdropUrl,
+                    positionMs = nextUp.positionMs,
+                    durationMs = nextUp.durationMs,
+                    episodeId = nextUp.episodeId,
+                    episodeLabel = nextUp.episodeLabel,
+                    lastStreamUrl = null,
+                    updatedAt = nextUp.updatedAt
+                )
+            )
+            putProgressCache(episode.id, nextUp)
         }
     }
 

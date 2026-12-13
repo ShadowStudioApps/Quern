@@ -2416,9 +2416,43 @@ class QuernViewModel(
         }
     }
 
-    fun markContinueWatchingWatched(progress: WatchProgress) {
+    fun markContinueWatchingWatched(
+        progress: WatchProgress,
+        onCompleted: (stayedInContinueWatching: Boolean) -> Unit = {}
+    ) {
         viewModelScope.launch {
+            val detailItem = if (progress.type == MediaType.SERIES) {
+                SeriesPlaybackPolicy.continueWatchingDetailItem(progress)
+            } else null
+            val priorSeriesHistory = if (detailItem != null) {
+                repository.getSeriesWatchHistory(detailItem)
+            } else emptyList()
             repository.markContinueWatchingWatched(progress)
+            if (detailItem != null) {
+                val detail = runCatching { repository.loadDetail(detailItem) }.getOrNull()
+                if (detail != null && detail.episodes.isNotEmpty()) {
+                    val markedEpId = progress.episodeId?.takeIf { it.isNotBlank() } ?: progress.contentId
+                    val markedEp = detail.episodes.firstOrNull { it.id == markedEpId }
+                    val updatedWatched = watchedEpisodeIds.value + markedEpId
+                    val nextUp = WatchedPolicy.resolveNextUpAfterManualMark(
+                        episodes = detail.episodes,
+                        priorSeriesHistory = priorSeriesHistory,
+                        updatedWatchedIds = updatedWatched,
+                        afterEpisode = markedEp,
+                        todayIso = WatchedPolicy.todayIso()
+                    )
+                    if (nextUp != null) {
+                        repository.upsertNextUpEpisode(
+                            item = detail.item,
+                            episode = nextUp.targetEpisode,
+                            minTimestampMs = System.currentTimeMillis() + 1L
+                        )
+                        onCompleted(true)
+                        return@launch
+                    }
+                }
+            }
+            onCompleted(false)
         }
     }
 
@@ -2440,9 +2474,26 @@ class QuernViewModel(
 
     fun toggleEpisodeWatched(detail: MediaDetail, episode: Episode, markWatched: Boolean) {
         viewModelScope.launch {
+            val today = WatchedPolicy.todayIso()
             val updatedWatched = if (markWatched) {
-                repository.markEpisodesWatched(detail.item, listOf(episode))
-                watchedEpisodeIds.value + episode.id
+                val priorSeriesHistory = repository.getSeriesWatchHistory(detail.item)
+                val lastTs = repository.markEpisodesWatched(detail.item, listOf(episode))
+                val nextWatched = watchedEpisodeIds.value + episode.id
+                val nextUp = WatchedPolicy.resolveNextUpAfterManualMark(
+                    episodes = detail.episodes,
+                    priorSeriesHistory = priorSeriesHistory,
+                    updatedWatchedIds = nextWatched,
+                    afterEpisode = episode,
+                    todayIso = today
+                )
+                if (nextUp != null) {
+                    repository.upsertNextUpEpisode(
+                        item = detail.item,
+                        episode = nextUp.targetEpisode,
+                        minTimestampMs = lastTs + 1L
+                    )
+                }
+                nextWatched
             } else {
                 repository.markEpisodesUnwatched(listOf(episode))
                 watchedEpisodeIds.value - episode.id
@@ -2472,10 +2523,25 @@ class QuernViewModel(
             if (seasonEpisodes.isEmpty()) return@launch
             if (markWatched) {
                 val today = WatchedPolicy.todayIso()
+                val priorSeriesHistory = repository.getSeriesWatchHistory(detail.item)
                 val targets = WatchedPolicy.releasedEpisodes(seasonEpisodes, today).ifEmpty { seasonEpisodes }
-                repository.markEpisodesWatched(detail.item, targets)
+                val lastTs = repository.markEpisodesWatched(detail.item, targets)
                 val updatedWatched = watchedEpisodeIds.value + targets.map { it.id }
-                val nextEp = WatchedPolicy.nextUnwatchedEpisode(
+                val nextUp = WatchedPolicy.resolveNextUpAfterManualMark(
+                    episodes = detail.episodes,
+                    priorSeriesHistory = priorSeriesHistory,
+                    updatedWatchedIds = updatedWatched,
+                    afterEpisode = targets.lastOrNull(),
+                    todayIso = today
+                )
+                if (nextUp != null) {
+                    repository.upsertNextUpEpisode(
+                        item = detail.item,
+                        episode = nextUp.targetEpisode,
+                        minTimestampMs = lastTs + 1L
+                    )
+                }
+                val nextEp = nextUp?.targetEpisode ?: WatchedPolicy.nextUnwatchedEpisode(
                     episodes = detail.episodes,
                     watchedEpisodeIds = updatedWatched,
                     afterEpisode = targets.lastOrNull()

@@ -200,7 +200,7 @@ fun DetailScreen(
     onPlayBestSource: (startOver: Boolean, onNoPlayableSource: () -> Unit) -> Unit = { _, onNoPlayableSource ->
         onNoPlayableSource()
     },
-    onCastClick: (String, Int?) -> Unit = { _, _ -> },
+    onCastClick: (String, Int?, DetailsBackStackEntry) -> Unit = { _, _, _ -> },
     onDebugTestFailover: ((onNoPlayableSource: () -> Unit) -> Unit)? = null
 ) {
     val palette = LocalQuernPalette.current
@@ -680,7 +680,7 @@ fun DetailScreen(
                             )
                         }
                         onPlayerReturnConsumed()
-                    } else if (!restoreInProgress && !initialFocusHandled) {
+                    } else if (!restoreInProgress && matchingRestore == null && !initialFocusHandled) {
                         val ok = playCtaFocus.requestFocusWhenAttached(
                             hostView = hostView,
                             timeoutMs = 1_000L,
@@ -763,7 +763,12 @@ fun DetailScreen(
                     }
 
                     val navBarBottom = if (isTv) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                    val castListState = remember(sessionKey) { LazyListState() }
+                    val castListState = remember(sessionKey) {
+                        LazyListState(
+                            firstVisibleItemIndex = matchingRestore?.castScrollIndex ?: 0,
+                            firstVisibleItemScrollOffset = matchingRestore?.castScrollOffset ?: 0
+                        )
+                    }
                     val moreLikeThisListState = remember(sessionKey) {
                         LazyListState(
                             firstVisibleItemIndex = matchingRestore?.moreLikeThisScrollIndex ?: 0,
@@ -772,6 +777,10 @@ fun DetailScreen(
                     }
                     val firstCastFocus = remember(sessionKey) { FocusRequester() }
                     val trailerFocus = rememberSafeFocusRequester(sessionKey)
+                    val castFocusRequesters = remember(sessionKey) {
+                        HashMap<String, SafeFocusRequester>()
+                    }
+                    var focusedCastActorNow by remember(sessionKey) { mutableStateOf<String?>(null) }
                     val moreLikeThisFocusRequesters = remember(sessionKey) {
                         HashMap<String, SafeFocusRequester>()
                     }
@@ -781,8 +790,73 @@ fun DetailScreen(
                     }
                     val detailFocusScope = rememberCoroutineScope()
 
+                    LaunchedEffect(sessionKey, restoreNonce, detail.cast.size, state.isLoading) {
+                        val restore = pendingRestore?.takeIf { it.matches(item) && it.isCastRestore }
+                            ?: return@LaunchedEffect
+                        val visibleCast = detail.cast.take(12)
+                        if (visibleCast.isEmpty()) {
+                            if (state.isLoading) return@LaunchedEffect
+                            restoreInProgress = false
+                            initialFocusHandled = true
+                            onRestoreConsumed()
+                            if (isTv) {
+                                playCtaFocus.requestFocusWhenAttached(hostView = hostView, timeoutMs = 1_000L)
+                            }
+                            return@LaunchedEffect
+                        }
+
+                        val targetIdx = restore.resolveRestoreCastIndex(visibleCast)
+                        detailsListState.scrollToItem(restore.scrollIndex, restore.scrollOffset)
+                        withFrameNanos { }
+                        withFrameNanos { }
+
+                        if (detailsListState.layoutInfo.visibleItemsInfo.none { it.key == "cast_section" }) {
+                            val total = detailsListState.layoutInfo.totalItemsCount
+                            for (probeIdx in 1 until total.coerceAtMost(6)) {
+                                detailsListState.scrollToItem(probeIdx)
+                                withFrameNanos { }
+                                if (detailsListState.layoutInfo.visibleItemsInfo.any { it.key == "cast_section" }) {
+                                    break
+                                }
+                            }
+                        }
+
+                        castListState.scrollToItem(restore.castScrollIndex, restore.castScrollOffset)
+                        withFrameNanos { }
+
+                        val targetVisible = castListState.layoutInfo.visibleItemsInfo.any { it.index == targetIdx }
+                        if (!targetVisible && targetIdx >= 0) {
+                            castListState.scrollToItem(targetIdx)
+                            withFrameNanos { }
+                        }
+
+                        if (isTv && targetIdx in visibleCast.indices) {
+                            val targetActor = visibleCast[targetIdx]
+                            val req = withTimeoutOrNull(1_000L) {
+                                var r = castFocusRequesters[targetActor]
+                                while (r == null || !r.isAttached) {
+                                    withFrameNanos { }
+                                    r = castFocusRequesters[targetActor]
+                                }
+                                r
+                            }
+                            val ok = req?.requestFocusWhenAttached(
+                                hostView = hostView,
+                                timeoutMs = 1_000L,
+                                isFocusedNow = { focusedCastActorNow == targetActor }
+                            ) == true
+                            if (!ok) {
+                                playCtaFocus.requestFocusWhenAttached(hostView = hostView, timeoutMs = 500L)
+                            }
+                        }
+                        restoreInProgress = false
+                        initialFocusHandled = true
+                        onRestoreConsumed()
+                    }
+
                     LaunchedEffect(sessionKey, restoreNonce, state.recommendationsLoaded, state.recommendations.size) {
-                        val restore = pendingRestore?.takeIf { it.matches(item) } ?: return@LaunchedEffect
+                        val restore = pendingRestore?.takeIf { it.matches(item) && !it.isCastRestore }
+                            ?: return@LaunchedEffect
                         if (!state.recommendationsLoaded && state.recommendations.isEmpty()) return@LaunchedEffect
 
                         if (state.recommendations.isEmpty()) {
@@ -1475,14 +1549,39 @@ fun DetailScreen(
                                                 }
                                             }
                                             var castFocused by remember { mutableStateOf(false) }
+                                            val castRequester = remember(sessionKey, actor) {
+                                                castFocusRequesters.getOrPut(actor) { SafeFocusRequester() }
+                                            }
                                             Column(
                                                 horizontalAlignment = Alignment.CenterHorizontally,
                                                 modifier = Modifier
                                                     .width(80.dp)
+                                                    .safeFocusRequester(castRequester)
                                                     .then(if (index == 0) Modifier.focusRequester(firstCastFocus) else Modifier)
                                                     .tvClickable(
-                                                        onFocusChangedState = { castFocused = it },
-                                                        onClick = { onCastClick(actor, detail.castPersonIds[actor]) }
+                                                        onFocusChangedState = { focused ->
+                                                            castFocused = focused
+                                                            if (focused) {
+                                                                focusedCastActorNow = actor
+                                                            } else if (focusedCastActorNow == actor) {
+                                                                focusedCastActorNow = null
+                                                            }
+                                                        },
+                                                        onClick = {
+                                                            onCastClick(
+                                                                actor,
+                                                                detail.castPersonIds[actor],
+                                                                DetailsBackStackEntry(
+                                                                    item = item,
+                                                                    scrollIndex = detailsListState.firstVisibleItemIndex,
+                                                                    scrollOffset = detailsListState.firstVisibleItemScrollOffset,
+                                                                    castScrollIndex = castListState.firstVisibleItemIndex,
+                                                                    castScrollOffset = castListState.firstVisibleItemScrollOffset,
+                                                                    focusedCastActor = actor,
+                                                                    focusedCastIndex = index
+                                                                )
+                                                            )
+                                                        }
                                                     )
                                             ) {
                                                 Box(

@@ -253,6 +253,10 @@ fun QuernApp(
         var openDetailType by rememberSaveable { mutableStateOf<String?>(null) }
         val detailsBackStack = remember { DetailsBackStack() }
         var pendingDetailRestore by remember { mutableStateOf<DetailsBackStackEntry?>(null) }
+        var pendingCastReturn by remember { mutableStateOf<CastReturnSnapshot?>(null) }
+        LaunchedEffect(currentTab) {
+            if (currentTab != QuernTab.SEARCH) pendingCastReturn = null
+        }
         var detailRestoreNonce by remember { mutableIntStateOf(0) }
         var detailPlayerReturnEpisodeId by rememberSaveable { mutableStateOf<String?>(null) }
         var detailPlayerReturnNonce by remember { mutableIntStateOf(0) }
@@ -406,8 +410,25 @@ fun QuernApp(
             if (com.quern.app.BuildConfig.DEBUG) {
                 Log.d("QuernFocus", "BACK consumed=QuernApp.BackHandler before=tab:$currentTab after=tab:HOME")
             }
+            pendingCastReturn = null
             currentTab = QuernTab.HOME
             railFocusSyncSignal += 1
+        }
+        BackHandler(enabled = !showingDetail && currentTab == QuernTab.SEARCH && pendingCastReturn != null) {
+            val saved = pendingCastReturn
+            pendingCastReturn = null
+            if (saved != null) {
+                if (com.quern.app.BuildConfig.DEBUG) {
+                    Log.d("QuernFocus", "BACK consumed=QuernApp.BackHandler(castReturn) before=tab:SEARCH after=detail:cast originTab=${saved.originTab}")
+                }
+                currentTab = saved.originTab
+                pendingDetailRestore = saved.detailEntry
+                detailRestoreNonce += 1
+                openDetailId = saved.detailEntry.item.id
+                openDetailType = saved.detailEntry.item.type.name
+                viewModel.openDetail(saved.detailEntry.item)
+                showingDetail = true
+            }
         }
 
         LaunchedEffect(toastMessage) {
@@ -951,7 +972,10 @@ fun QuernApp(
                                 screenMemory = screenMemory,
                                 onQueryChange = { viewModel.updateSearchQuery(it) },
                                 onExitToSidebar = { railFocusSyncSignal += 1 },
-                                onSearchSubmit = { viewModel.performSearch() },
+                                onSearchSubmit = {
+                                    pendingCastReturn = null
+                                    viewModel.performSearch()
+                                },
                                 onItemClick = openItemDetail,
                                 onItemLongClick = { item ->
                                     cardMenuRelatedSnapshot = null
@@ -1196,8 +1220,11 @@ fun QuernApp(
                         onPlayBestSource = { startOver, onNoPlayable ->
                             viewModel.playBestSource(startOver = startOver, onNoPlayableSource = onNoPlayable)
                         },
-                        onCastClick = { personName, personId ->
-                            detailsBackStack.clear()
+                        onCastClick = { personName, personId, castSnapshot ->
+                            pendingCastReturn = CastReturnSnapshot(
+                                detailEntry = castSnapshot,
+                                originTab = currentTab
+                            )
                             pendingDetailRestore = null
                             viewModel.closeDetail()
                             showingDetail = false
@@ -1503,8 +1530,18 @@ fun QuernApp(
                                     if (isTv) pendingCardMenuFocusReturn = true
                                 }
                                 is CardActionTarget.ContinueWatching -> {
-                                    scheduleCwRemovalFocus(target.progress, target.indexInRow)
-                                    viewModel.markContinueWatchingWatched(target.progress)
+                                    viewModel.markContinueWatchingWatched(target.progress) { stayedInCw ->
+                                        if (stayedInCw) {
+                                            screenMemory.recordHomeTarget(
+                                                HOME_ROW_CONTINUE,
+                                                SeriesPlaybackPolicy.continueWatchingCardKey(target.progress),
+                                                0
+                                            )
+                                            screenMemory.requestHomeRestore()
+                                        } else {
+                                            scheduleCwRemovalFocus(target.progress, target.indexInRow)
+                                        }
+                                    }
                                 }
                             }
                         }
