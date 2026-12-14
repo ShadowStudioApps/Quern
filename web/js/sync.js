@@ -9,6 +9,7 @@
  *   row with new key -> updates Supabase password; aborts without changing password if any step fails.
  */
 
+import { readPins } from "./pins.js";
 import { SYNC_TABLE, WEB_DEVICE_ID } from "./config.js";
 import { decryptPayload, encryptPayload } from "./crypto.js";
 import { ApiError, authorizedFetch, loadSession, updateUserPassword } from "./supabase.js";
@@ -105,6 +106,8 @@ export function parseProfilesPayload(jsonText) {
       .map((p) => ({
         id: String(p.id || ""),
         name: p.name.trim(),
+        avatarKey: typeof p.avatarKey === "string" ? p.avatarKey : "",
+        avatarUrl: Boolean(p.avatarUrl),
         avatarColorHex: typeof p.avatarColorHex === "number" ? p.avatarColorHex : 0xff345372,
       }));
   } catch {
@@ -386,7 +389,8 @@ export async function loadDashboardData(userId, encKeyBytes, transport = default
     .sort((a, b) => b.lastSeen - a.lastSeen);
 
   const encryptedRows = rows.filter((r) => r.encrypted);
-  return { addonsSection, profiles, devices, encryptedRowCount: encryptedRows.length };
+  const pins = await readPins(bySection.get("secrets"),encKeyBytes);
+  return { addonsSection, profiles, pins, collectionsRow:bySection.get("collections"), devices, encryptedRowCount: encryptedRows.length };
 }
 
 /**

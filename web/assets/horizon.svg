@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440" preserveAspectRatio="xMidYMid slice">
+ <defs>
+  <radialGradient id="sky" cx="70%" cy="46%" r="62%">
+   <stop stop-color="#9bbfd2"/><stop offset=".24" stop-color="#547b9a"/><stop offset=".6" stop-color="#192f4b"/><stop offset="1" stop-color="#080f1b"/>
+  </radialGradient>
+  <linearGradient id="ridge" x2=".3" y2="1">
+   <stop stop-color="#81b9d6"/><stop offset=".35" stop-color="#284964"/><stop offset="1" stop-color="#081425"/>
+  </linearGradient>
+  <linearGradient id="dark" x2="0" y2="1">
+   <stop stop-color="#12293e"/><stop offset="1" stop-color="#080f19"/>
+  </linearGradient>
+  <linearGradient id="moon" x2="0" y2="1">
+   <stop stop-color="#effaff"/><stop offset="1" stop-color="#b9d9eb" stop-opacity=".45"/>
+  </linearGradient>
+  <linearGradient id="fade"><stop stop-color="#070c14"/><stop offset=".5" stop-color="#070c14" stop-opacity="0"/></linearGradient>
+ </defs>
+ <path fill="url(#sky)" d="M0 0h1200v440H0z"/>
+ <circle fill="url(#moon)" cx="834" cy="181" r="109"/>
+ <path fill="#466885" d="M0 260L441 114 670 246 774 191 871 223 1060 138 1200 181V440H0Z"/>
+ <path fill="url(#ridge)" d="M0 53Q230 71 567 239T1200 238V440H0Z"/>
+ <path fill="url(#ridge)" d="M0 331C370 305 624 372 885 233S1084 116 1200 78V440H0Z"/>
+ <path fill="none" stroke="#b7e6fd" stroke-opacity=".55" stroke-width="2" d="M0 331C370 305 624 372 885 233S1084 116 1200 78"/>
+ <path fill="url(#dark)" d="M0 164C317 106 489 226 762 319S974 198 1200 172V440H0Z"/>
+ <path fill="#080f19" d="M0 308C455 151 601 381 809 363S1014 293 1200 237V440H0Z"/>
+ <path fill="url(#fade)" d="M0 0h1200v440H0z"/>
+</svg>

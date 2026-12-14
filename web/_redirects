@@ -1,3 +1,6 @@
+/account /account/index.html 200
+/account/* /account/index.html 200
+/news /news/index.html 200
 /confirmed /confirmed/index.html 200
 /reset /reset/index.html 200
 /privacy /privacy/index.html 200

@@ -1,3 +1,7 @@
+import { landing, newsPage } from "./public.js";
+import { repo } from "./releases.js";
+import { saveCollection, sectionFromRow } from "./collections.js";
+import { collectionsView, profileRow } from "./management.js";
 import {
   MIN_PASSWORD_LENGTH,
   deriveKeys,
@@ -37,9 +41,11 @@ const EMAIL_REGEX = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 // In-memory state ONLY for encKeyBytes (never persisted to storage).
 const appState = {
   route: resolveInitialRoute(),
-  authView: "signin", // "signin" | "signup" | "forgot" | "check_email"
+  authView: "signin",
   pendingConfirmEmail: "",
-  activeTab: "addons", // "addons" | "home" | "profiles" | "security"
+  activeTab: "addons",
+  pins: null,
+  collections: null,
   session: loadSession(),
   encKeyBytes: null,
   redirectParams: consumeAuthRedirectParams(),
@@ -67,7 +73,15 @@ function resolveInitialRoute() {
   if (path === "/confirmed") return "confirmed";
   if (path === "/reset") return "reset";
   if (path === "/privacy") return "privacy";
+  if (path === "/news") return "news";
+  if (path === "/account" || path.startsWith("/account/")) return "account";
   return "home";
+}
+
+function readAccountPath() {
+  const part = location.pathname.split("/")[2];
+  appState.activeTab = ["home","profiles","collections","security"].includes(part) ? part : "addons";
+  appState.authView = ["signup","forgot"].includes(part) ? part : "signin";
 }
 
 function navigate(path) {
@@ -75,6 +89,7 @@ function navigate(path) {
     globalThis.history.pushState(null, "", path);
   }
   appState.route = resolveInitialRoute();
+  readAccountPath();
   appState.statusBanner = null;
   render();
 }
@@ -130,11 +145,6 @@ function mapApiError(err) {
   return t("errServer");
 }
 
-function argbToCssHex(argb) {
-  const rgb = (Number(argb) >>> 0) & 0xffffff;
-  return "#" + rgb.toString(16).padStart(6, "0");
-}
-
 function formatLastSeen(ms) {
   if (!ms || ms <= 0) return "—";
   try {
@@ -147,14 +157,38 @@ function formatLastSeen(ms) {
   }
 }
 
+async function commitCollection(edit) {
+  if (appState.busy || !appState.collections) return;
+  appState.busy = true;
+  const user = appState.session.userId;
+  render();
+  try {
+    const saved = await saveCollection(user,appState.collections,edit);
+    if (appState.session?.userId !== user) return;
+    appState.collections = saved;
+    appState.statusBanner = {kind:"ok",text:t("saved")};
+  } catch {
+    appState.statusBanner = {kind:"error",text:t("changedElsewhere")};
+  } finally {
+    appState.busy = false;
+    render();
+  }
+}
+
 async function fetchDashboard() {
+  if (location.pathname === "/account/signup") history.replaceState(null,"","/account");
   if (!appState.session || !appState.encKeyBytes) return;
   appState.loadingDashboard = true;
   render();
   try {
-    const data = await loadDashboardData(appState.session.userId, appState.encKeyBytes);
+    const session = appState.session;
+    const data = await loadDashboardData(session.userId, appState.encKeyBytes);
+    if (appState.session !== session) return;
     appState.addonsSection = data.addonsSection;
     appState.profiles = data.profiles;
+    appState.pins = data.pins;
+    try { appState.collections = sectionFromRow(data.collectionsRow); }
+    catch { appState.collections = null; }
     appState.devices = data.devices;
     appState.loadingDashboard = false;
     render();
@@ -196,8 +230,10 @@ function clearLocalCredentials() {
   }
   clearSession();
   appState.session = null;
+  appState.loadingDashboard = false;
   appState.addonsSection = null;
   appState.profiles = [];
+  appState.pins = appState.collections = null;
   appState.devices = [];
   appState.manifestsByUrl.clear();
   appState.revealedUrls.clear();
@@ -215,7 +251,7 @@ async function handleSignOut() {
     appState.busy = false;
     appState.authView = "signin";
     appState.statusBanner = null;
-    navigate("/");
+    navigate("/account");
   }
 }
 
@@ -254,70 +290,31 @@ async function commitAddonsChange(applyChange) {
 
 // ------------------------------------------------------------------ Topbar & Footer
 
-function renderTopbar() {
-  const actions = [];
-  if (appState.session) {
-    actions.push(
-      el("span", { class: "user-pill", title: appState.session.email, text: appState.session.email })
-    );
-    actions.push(
-      el("button", {
-        type: "button",
-        class: "btn btn-sm",
-        disabled: appState.busy,
-        text: t("signOut"),
-        onClick: handleSignOut,
-      })
-    );
-  }
-  actions.push(
-    el("button", {
-      type: "button",
-      class: "btn btn-sm btn-ghost",
-      text: t("langSwitch"),
-      onClick: () => {
-        toggleLang();
-        render();
-      },
-    })
-  );
+function switchLanguage() {
+  return el("button",{class:"language",type:"button",lang:getLang()==="en"?"ar":"en",text:t("langSwitch"),
+    onClick:()=>{toggleLang();render();}});
+}
 
-  return el("header", { class: "topbar" }, [
-    el("div", { class: "topbar-inner" }, [
-      el(
-        "a",
-        {
-          href: "/",
-          class: "brand",
-          onClick: (e) => {
-            e.preventDefault();
-            navigate("/");
-          },
-        },
-        [
-          el("span", { class: "brand-mark", "aria-hidden": "true", text: "Q" }),
-          el("span", { class: "brand-wordmark", text: t("wordmark") }),
-        ]
-      ),
-      el("div", { class: "topbar-actions" }, actions),
-    ]),
+function renderTopbar() {
+  const link = (path,key,route) => el("a",{href:path,text:t(key),
+    "aria-current":appState.route===route ? "page" : null});
+  const account = appState.session || appState.route==="account";
+  return el("header",{class:"mast"},[
+    el("div",{class:"bound"},[
+      el("a",{class:"brand",href:"/",dir:"ltr"},[
+        el("img",{src:"/favicon.png",alt:"",width:42,height:42}), t("wordmark")
+      ]),
+      el("nav",{},[link("/","home","home"),link("/news","news","news"),
+        link("/account",account?"account":"signInButton","account"),switchLanguage()])
+    ])
   ]);
 }
 
 function renderFooter() {
-  return el("footer", { class: "footer" }, [
-    el("div", { class: "footer-inner" }, [
-      el("span", { text: t("privacyUpdated") }),
-      el("a", {
-        href: "/privacy",
-        text: t("navPrivacy"),
-        onClick: (e) => {
-          e.preventDefault();
-          navigate("/privacy");
-        },
-      }),
-    ]),
-  ]);
+  return el("footer",{class:"end"},[el("div",{class:"bound"},[
+    el("span",{text:t("studio")}),el("a",{href:"/privacy",text:t("navPrivacy")}),
+    el("a",{href:"/news",text:t("news")}),el("a",{href:repo,text:t("github")}),switchLanguage()
+  ])]);
 }
 
 function renderBanner(banner) {
@@ -375,9 +372,7 @@ function renderAuthPages() {
           class: "btn",
           text: t("backToSignIn"),
           onClick: () => {
-            appState.authView = "signin";
-            appState.statusBanner = null;
-            render();
+            navigate("/account");
           },
         }),
       ])
@@ -449,13 +444,11 @@ function renderAuthPages() {
     card.appendChild(
       el("div", { class: "form-links" }, [
         el("a", {
-          href: "#",
+          href: "/account",
           text: t("backToSignIn"),
           onClick: (e) => {
             e.preventDefault();
-            appState.authView = "signin";
-            appState.statusBanner = null;
-            render();
+            navigate("/account");
           },
         }),
       ])
@@ -590,25 +583,21 @@ function renderAuthPages() {
       el("span", {}, [
         isSignUp ? t("haveAccountPrompt") + " " : t("noAccountPrompt") + " ",
         el("a", {
-          href: "#",
+          href: isSignUp ? "/account" : "/account/signup",
           text: isSignUp ? t("signInLink") : t("createAccountLink"),
           onClick: (e) => {
             e.preventDefault();
-            appState.authView = isSignUp ? "signin" : "signup";
-            appState.statusBanner = null;
-            render();
+            navigate(isSignUp ? "/account" : "/account/signup");
           },
         }),
       ]),
       !isSignUp
         ? el("a", {
-            href: "#",
+            href: "/account/forgot",
             text: t("forgotPasswordLink"),
             onClick: (e) => {
               e.preventDefault();
-              appState.authView = "forgot";
-              appState.statusBanner = null;
-              render();
+              navigate("/account/forgot");
             },
           })
         : null,
@@ -723,7 +712,7 @@ function renderConfirmedPage() {
       text: t("signInButton"),
       onClick: () => {
         appState.authView = "signin";
-        navigate("/");
+        navigate("/account");
       },
     })
   );
@@ -745,7 +734,7 @@ function renderResetPage() {
         text: t("signInButton"),
         onClick: () => {
           appState.authView = "signin";
-          navigate("/");
+          navigate("/account");
         },
       })
     );
@@ -763,8 +752,7 @@ function renderResetPage() {
         class: "btn btn-block",
         text: t("backToSignIn"),
         onClick: () => {
-          appState.authView = "forgot";
-          navigate("/");
+          navigate("/account/forgot");
         },
       })
     );
@@ -883,7 +871,7 @@ function renderPrivacyPage() {
       type: "button",
       class: "btn",
       text: appState.session ? t("backToAccount") : t("backToSignIn"),
-      onClick: () => navigate("/"),
+      onClick: () => navigate("/account"),
     }),
   ]);
   return card;
@@ -897,6 +885,7 @@ function renderDashboard() {
   const tabs = [
     { id: "addons", label: t("navAddons") },
     { id: "home", label: t("navHomeRows") },
+    { id: "collections", label: t("sets") },
     { id: "profiles", label: t("navProfilesDevices") },
     { id: "security", label: t("navSecurity") },
   ];
@@ -913,6 +902,7 @@ function renderDashboard() {
           "aria-selected": String(appState.activeTab === tab.id),
           text: tab.label,
           onClick: () => {
+            history.pushState(null,"","/account/"+tab.id);
             appState.activeTab = tab.id;
             appState.statusBanner = null;
             render();
@@ -935,6 +925,8 @@ function renderDashboard() {
     container.appendChild(renderAddonsTab());
   } else if (appState.activeTab === "home") {
     container.appendChild(renderHomeRowsTab());
+  } else if (appState.activeTab === "collections") {
+    container.appendChild(collectionsView(el,appState.collections,appState.busy,commitCollection));
   } else if (appState.activeTab === "profiles") {
     container.appendChild(renderProfilesDevicesTab());
   } else {
@@ -1467,19 +1459,7 @@ function renderProfilesDevicesTab() {
   } else {
     const ul = el("ul", { class: "list" });
     for (const p of appState.profiles) {
-      const dot = el("span", {
-        class: "avatar-dot",
-        text: (p.name || "?").slice(0, 1).toUpperCase(),
-      });
-      dot.style.backgroundColor = argbToCssHex(p.avatarColorHex);
-      ul.appendChild(
-        el("li", { class: "list-item" }, [
-          el("div", { class: "row-actions" }, [
-            dot,
-            el("span", { class: "item-title", text: p.name }),
-          ]),
-        ])
-      );
+      ul.append(profileRow(el,p,appState.pins,appState.session.userId));
     }
     profilesCard.appendChild(ul);
   }
@@ -1511,7 +1491,7 @@ function renderProfilesDevicesTab() {
               class: "item-meta",
               text: [d.model, t("lastSeenLabel", { time: formatLastSeen(d.lastSeen) })]
                 .filter(Boolean)
-                .join(" · "),
+                .join(", "),
             }),
           ]),
         ])
@@ -1641,8 +1621,20 @@ function render() {
   root.replaceChildren();
   root.appendChild(renderTopbar());
 
-  const main = el("main", { class: "main" });
-  if (appState.route === "privacy") {
+  const route = appState.route;
+  document.title = route === "home" ? "Quern" : "Quern | " + t(({account:"account",news:"news",privacy:"navPrivacy",confirmed:"confirmedTitle",reset:"resetPageTitle"})[route]);
+  const main = el("main", { class: ["home","news"].includes(route) ? "bound public" : "main" });
+  if (route==="account" && appState.session) {
+    main.append(el("div",{class:"session-bar"},[
+      el("bdi",{text:appState.session.email}),
+      el("button",{class:"btn btn-sm",disabled:appState.busy,text:t("signOut"),onClick:handleSignOut})
+    ]));
+  }
+  if (route === "home") {
+    main.append(landing(el,Boolean(appState.session)));
+  } else if (route === "news") {
+    main.append(newsPage(el));
+  } else if (route === "privacy") {
     main.appendChild(renderPrivacyPage());
   } else if (appState.route === "confirmed") {
     main.appendChild(renderConfirmedPage());
@@ -1660,8 +1652,10 @@ function render() {
 }
 
 async function init() {
+  readAccountPath();
   globalThis.addEventListener("popstate", () => {
     appState.route = resolveInitialRoute();
+    readAccountPath();
     render();
   });
 

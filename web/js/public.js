@@ -1,0 +1,106 @@
+import { t, getLang } from "./i18n.js";
+import { repo, latest, releases, downloadOptions, notes } from "./releases.js";
+
+const paths = {
+  skip:"M4 5l11 7-11 7zM19 5v14",
+  seek:"M2 5h20v12H2zM9 9l5 2-5 2zM2 21h20M16 19v4",
+  continue:"M4 9a9 9 0 1 1 1 9M4 3v6h5M11 8l6 4-6 4z",
+  profiles:"M17 20H3c0-8 14-8 14 0ZM6 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0M17 5q6 3 0 6m1 3q4 1 4 6",
+  link:"M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 15h3v3h3m-6 3h1m5-6h.1",
+  backup:"M12 16V3m-5 5 5-5 5 5M3 14v6h18v-6",
+  vision:"M2 4h20v14H2zM8 21h8M7 8v6a3 3 0 0 0 0-6zm10 0v6a3 3 0 0 1 0-6z",
+  languages:"M12 2a10 10 0 1 1-.01 0M2 12h20M12 2q-9 10 0 20 9-10 0-20",
+  home:"M3 10l9-8 9 8v11h-6v-8H9v8H3z",
+  search:"M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6",
+  library:"M4 4h4v16H4zM12 4v16M16 4l4 16",
+  download:"M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"
+};
+
+function icon(key) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+  const path = document.createElementNS(svg.namespaceURI,"path");
+  svg.setAttribute("viewBox","0 0 24 24");
+  svg.setAttribute("aria-hidden","true");
+  svg.setAttribute("class","glyph");
+  path.setAttribute("d",paths[key]);
+  svg.append(path);
+  return svg;
+}
+
+function product(el) {
+  const screen = name => el("div",{class:name},[
+    el("div",{class:"rail"},[el("img",{src:"/favicon.png",alt:""}), ...["home","search","library","profiles"].map(icon)]),
+    el("div",{class:"display"},[
+      el("div",{class:"film-band"},[el("i"),el("i"),el("i"),icon("skip")]),
+      ...[0,1].map(() => el("div",{class:"shelf"},Array.from({length:7},()=>el("i"))))
+    ])
+  ]);
+  return el("div",{class:"product","aria-hidden":"true"},[screen("tv"),screen("phone")]);
+}
+
+const date = iso => new Date(iso).toLocaleDateString(getLang(),{year:"numeric",month:"long",day:"numeric",timeZone:"UTC"});
+
+let swept = false;
+export function landing(el, signedIn) {
+  const crystal = el("div",{class:swept ? "crystal" : "crystal sweep"},[
+    el("picture",{},[
+      el("source",{type:"image/webp",srcset:"/assets/icon-512.webp"}),
+      el("img",{src:"/assets/icon-192.png",alt:"",width:512,height:512,fetchpriority:"high"})
+    ])
+  ]);
+  swept = true;
+  if (matchMedia("(pointer:fine) and (min-width: 900px) and (prefers-reduced-motion: no-preference)").matches) {
+    crystal.onpointermove = e => {
+      const r = crystal.getBoundingClientRect();
+      const tilt = n => Math.max(-2.5, Math.min(2.5, (n-.5)*5));
+      crystal.style.transform = "perspective(900px) rotateY("+tilt((e.clientX-r.left)/r.width)+"deg) rotateX("+tilt((r.top-e.clientY)/r.height+1)+"deg)";
+    };
+    crystal.onpointerleave = () => crystal.style.transform = "";
+  }
+  const download = el("a",{class:"cta",href:latest},[icon("download"),t("download")]);
+  const info = el("div",{class:"release-info"});
+  releases().then(items => {
+    const result = downloadOptions(items);
+    download.href = result.url;
+    if (result.version) info.append(el("bdi",{text:result.version}),date(result.date));
+    if (result.beta) info.append(el("a",{href:result.beta.html_url,text:t("beta")}));
+  });
+  const account = el("a",{class:"secondary",href:"/account",text:t(signedIn?"account":"signInButton")});
+  const title = key => el("h2",{text:t(key)});
+  return el("div",{class:"landing"},[
+    el("section",{class:"hero grid"},[
+      el("div",{class:"intro"},[
+        el("h1",{},[t("heroFirst"),el("br"),t("heroLast")]),
+        el("p",{text:t("heroBody")}),
+        el("div",{class:"hero-actions"},[download,account]),
+        info
+      ]),crystal
+    ]),
+    product(el),
+    el("aside",{class:"install"},[el("strong",{text:t("alsoPhone")}),el("span",{text:t("installTv")})]),
+    el("section",{class:"benefits grid"},[title("features"),
+      el("ul",{},["skip","seek","continue","profiles","link","backup","vision","languages"].map(key =>
+        el("li",{},[icon(key),el("div",{},[el("h3",{text:t(key+"Head")}),el("p",{text:t(key+"Copy")})])])))
+    ]),
+    el("div",{class:"closing grid"},[
+      el("section",{},[title("privateHead"),el("p",{text:t("privateBody")}),el("a",{href:"/privacy",text:t("navPrivacy")})]),
+      el("section",{},[title("sourceHead"),el("p",{text:t("sourceBody")}),el("a",{href:repo,text:t("github")}),el("a",{href:repo+"/issues",text:t("issues")})])
+    ])
+  ]);
+}
+
+export function newsPage(el) {
+  const feed = el("div",{class:"feed",text:t("newsLoading")});
+  releases().then(items=>{
+    feed.replaceChildren();
+    if (!items.length) feed.append(el("p",{text:t("newsEmpty")}),el("a",{href:latest,text:t("releases")}));
+    for (const r of items) {
+      feed.append(el("article",{},[
+        el("div",{},[el("h2",{dir:"ltr",text:r.tag_name}),el("time",{datetime:r.published_at,text:date(r.published_at)}),
+          r.prerelease ? el("span",{class:"pill",text:t("beta")}) : null]),
+        notes(el,String(r.body || ""))
+      ]));
+    }
+  });
+  return el("section",{class:"news"},[el("h1",{text:t("news")}),el("p",{text:t("newsIntro")}),feed]);
+}
