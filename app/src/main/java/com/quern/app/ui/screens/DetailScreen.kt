@@ -113,6 +113,7 @@ import com.quern.app.R
 import com.quern.app.data.DiscoveryAndLanguageHelper
 import com.quern.app.data.DeviceSourceFilter
 import com.quern.app.data.HonestSourceInfo
+import com.quern.app.data.OutTodayPolicy
 import com.quern.app.data.SourceSelectionReason
 import com.quern.app.data.SourceStreamGuard
 import com.quern.app.data.WatchedPolicy
@@ -177,6 +178,7 @@ fun DetailScreen(
     watchedEpisodeIds: Set<String> = emptySet(),
     watchedMovieIds: Set<String> = emptySet(),
     episodeProgressMap: Map<String, Float> = emptyMap(),
+    seriesContinueWatchingCard: com.quern.app.domain.model.WatchProgress? = null,
     pendingRestore: DetailsBackStackEntry? = null,
     restoreNonce: Int = 0,
     onRestoreConsumed: () -> Unit = {},
@@ -592,6 +594,26 @@ fun DetailScreen(
                 var episodeMenuTarget by remember(sessionKey) { mutableStateOf<Episode?>(null) }
                 var pendingMoreFocusReturn by remember(sessionKey) { mutableStateOf(false) }
                 val todayIso = remember { WatchedPolicy.todayIso() }
+                val furthestReachedEpisode = remember(
+                    item.id,
+                    item.imdbId,
+                    detail.episodes,
+                    seriesContinueWatchingCard,
+                    watchedEpisodeIds,
+                    episodeProgressMap
+                ) {
+                    if (item.type != MediaType.SERIES) {
+                        null
+                    } else {
+                        OutTodayPolicy.furthestReachedEpisode(
+                            seriesKey = OutTodayPolicy.canonicalSeriesKey(item),
+                            episodes = detail.episodes,
+                            continueWatchingCard = seriesContinueWatchingCard,
+                            watchedEpisodeIds = watchedEpisodeIds,
+                            inProgressEpisodeIds = episodeProgressMap.keys
+                        )
+                    }
+                }
                 val isMovieWatched = item.type == MediaType.MOVIE &&
                     WatchedPolicy.isMovieWatched(item, watchedMovieIds)
                 val isSeasonWatched = item.type == MediaType.SERIES &&
@@ -621,6 +643,22 @@ fun DetailScreen(
                     HashMap<String, SafeFocusRequester>()
                 }
                 val seasonEpisodesForFocus = detail.episodesForSeason(state.selectedSeason)
+
+                // Scroll the horizontal episode row so the selected episode (e.g. S1E5) is visible
+                // without moving focus away from Play.
+                LaunchedEffect(sessionKey, state.selectedSeason, state.selectedEpisode?.id, seasonEpisodesForFocus.size) {
+                    val selectedIdx = OutTodayPolicy.resolveDetailsEpisodeScrollIndex(
+                        episodesInSeason = seasonEpisodesForFocus,
+                        selectedEpisodeId = state.selectedEpisode?.id
+                    )
+                    if (selectedIdx > 0) {
+                        withFrameNanos { }
+                        val alreadyVisible = episodesListState.layoutInfo.visibleItemsInfo.any { it.index == selectedIdx }
+                        if (!alreadyVisible) {
+                            episodesListState.scrollToItem(selectedIdx)
+                        }
+                    }
+                }
 
                 LaunchedEffect(sessionKey, playerReturnNonce) {
                     if (!isTv) return@LaunchedEffect
@@ -1406,20 +1444,46 @@ fun DetailScreen(
                                                                 modifier = Modifier.size(13.dp)
                                                             )
                                                         }
-                                                    } else if (epProgress > 0.02f) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .align(Alignment.BottomStart)
-                                                                .fillMaxWidth()
-                                                                .height(3.dp)
-                                                                .background(Color.Black.copy(alpha = 0.55f))
+                                                    } else {
+                                                        if (OutTodayPolicy.isEpisodeNewInDetails(
+                                                                episode = ep,
+                                                                watchedEpisodeIds = watchedEpisodeIds,
+                                                                todayIso = todayIso,
+                                                                furthestReached = furthestReachedEpisode
+                                                            )
                                                         ) {
                                                             Box(
                                                                 modifier = Modifier
-                                                                    .fillMaxWidth(epProgress.coerceIn(0.04f, 0.96f))
-                                                                    .fillMaxHeight()
+                                                                    .align(Alignment.TopEnd)
+                                                                    .padding(6.dp)
+                                                                    .clip(RoundedCornerShape(999.dp))
                                                                     .background(palette.accent)
-                                                            )
+                                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = qString(R.string.out_today_new_badge),
+                                                                    color = palette.onAccent,
+                                                                    fontSize = 9.5.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    maxLines = 1
+                                                                )
+                                                            }
+                                                        }
+                                                        if (epProgress > 0.02f) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .align(Alignment.BottomStart)
+                                                                    .fillMaxWidth()
+                                                                    .height(3.dp)
+                                                                    .background(Color.Black.copy(alpha = 0.55f))
+                                                            ) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .fillMaxWidth(epProgress.coerceIn(0.04f, 0.96f))
+                                                                        .fillMaxHeight()
+                                                                        .background(palette.accent)
+                                                                )
+                                                            }
                                                         }
                                                     }
                                                 }

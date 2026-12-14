@@ -183,6 +183,7 @@ fun HomeScreen(
     hasCustomProfileBackground: Boolean = false,
     readyTitleKeys: Set<String> = emptySet(),
     watchedMovieIds: Set<String> = emptySet(),
+    cwNewEpisodeBadges: Map<String, String> = emptyMap(),
     isVisible: Boolean = true,
     screenMemory: ScreenMemory? = null
 ) {
@@ -717,6 +718,7 @@ fun HomeScreen(
                             val cwRestore = pendingRestore?.takeIf { it.rowKey == HOME_ROW_CONTINUE }
                             ContinueWatchingRow(
                                 items = sortedContinueWatching,
+                                newBadgesByCardKey = cwNewEpisodeBadges,
                                 catalogItemsById = catalogItemsById,
                                 isTv = true,
                                 onClick = onContinueClick,
@@ -897,6 +899,7 @@ fun HomeScreen(
                             val cwRestore = pendingRestore?.takeIf { it.rowKey == HOME_ROW_CONTINUE }
                             ContinueWatchingRow(
                                 items = sortedContinueWatching,
+                                newBadgesByCardKey = cwNewEpisodeBadges,
                                 catalogItemsById = catalogItemsById,
                                 isTv = isTv,
                                 cardSize = cardSize,
@@ -1413,6 +1416,7 @@ private val ContinueOverlayScrim = Brush.verticalGradient(
 @Composable
 private fun ContinueWatchingRow(
     items: List<WatchProgress>,
+    newBadgesByCardKey: Map<String, String> = emptyMap(),
     catalogItemsById: Map<String, MediaItem> = emptyMap(),
     isTv: Boolean,
     cardSize: CardSizePreset = CardSizePreset.STANDARD,
@@ -1638,6 +1642,27 @@ private fun ContinueWatchingRow(
                                 .fillMaxSize()
                                 .background(ContinueOverlayScrim)
                         )
+
+                        val newEpTag = newBadgesByCardKey[cardKey]
+                        if (newEpTag != null) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(start = 8.dp, top = 8.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(palette.accent)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = qString(R.string.cw_new_episode_badge, newEpTag),
+                                    color = palette.onAccent,
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
 
                         Column(
                             modifier = Modifier

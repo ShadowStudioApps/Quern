@@ -1,6 +1,7 @@
 package com.quern.app.data.metadata
 
 import com.quern.app.BuildConfig
+import com.quern.app.data.OutTodayPolicy
 import com.quern.app.data.PosterArtworkResolver
 import com.quern.app.data.arrOrNull
 import com.quern.app.data.asJsonObjectOrNull
@@ -267,6 +268,40 @@ class TmdbClient(
 
     suspend fun getDetail(tmdbId: Int, type: MediaType): MediaDetail? =
         getDetailProgressive(tmdbId = tmdbId, type = type, preferredSeason = 1, onUpdate = {})
+
+    /**
+     * Fetches the latest season's episodes for a series using ONLY the user's own TMDB API key
+     * (`getUserConfig()`). Never uses the built-in TMDB key (Home rows must not use it).
+     */
+    suspend fun fetchLatestSeasonEpisodesWithUserKeyOnly(item: MediaItem): List<Episode> =
+        withContext(Dispatchers.IO) {
+            val cfg = getUserConfig()
+            if (!OutTodayPolicy.shouldUseTmdbForHomeOutToday(cfg)) return@withContext emptyList()
+            val directTmdbId = extractTmdbId(item)
+            val imdbId = item.imdbId?.takeIf { it.startsWith("tt") }
+                ?: item.id.takeIf { it.startsWith("tt") }
+            val tmdbId = directTmdbId
+                ?: imdbId?.let { resolveTmdbIdFromImdb(it, MediaType.SERIES, cfg) }
+                ?: return@withContext emptyList()
+            runSuspendCatching {
+                val showReq = buildRequest("/tv/$tmdbId", cfg.apiKey, cfg.language)
+                val showObj = httpClient.newCall(showReq).execute().use { resp ->
+                    if (!resp.isSuccessful) return@withContext emptyList()
+                    json.parseToJsonElement(resp.body?.string().orEmpty()).asJsonObjectOrNull()
+                        ?: return@withContext emptyList()
+                }
+                val latestSeason = showObj.arrOrNull("seasons").orEmpty()
+                    .mapNotNull { it.asJsonObjectOrNull()?.intOrNull("season_number") }
+                    .filter { it > 0 }
+                    .maxOrNull() ?: return@withContext emptyList()
+                fetchSeasonEpisodes(
+                    tmdbId = tmdbId,
+                    seasonNumber = latestSeason,
+                    imdbId = imdbId,
+                    cfg = cfg
+                )
+            }.getOrDefault(emptyList())
+        }
 
     /**
      * Loads TMDB detail progressively for series:

@@ -12,5 +12,5 @@ object QuernCloudConfig {
     const val PUBLISHABLE_KEY = "sb_publishable_kjluxzYoZc51QHgtJPwtLA_Ybor3Uax"
 
     /** Where email confirmation and password-reset links land (the Quern website). */
-    const val WEBSITE_URL = "https://quern.pages.dev"
+    const val WEBSITE_URL = "https://quern-tv.pages.dev"
 }

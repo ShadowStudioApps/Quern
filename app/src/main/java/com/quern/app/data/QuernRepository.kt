@@ -929,6 +929,77 @@ class QuernRepository(
         loadDetailProgressive(item = item, preferredSeason = 1, forceRefresh = false, onUpdate = { _, _ -> })
 
     /**
+     * Fetches episodes for a followed series to check "Out today" air dates:
+     * 1. In-memory detail cache (0 network).
+     * 2. Personal media server (if server-origin).
+     * 3. Installed addon meta (`videos[].released`).
+     * 4. User-configured TMDB key ONLY (`TmdbClient.fetchLatestSeasonEpisodesWithUserKeyOnly`);
+     *    never uses the built-in TMDB key.
+     */
+    suspend fun fetchSeriesEpisodesForOutToday(item: MediaItem): List<Episode> {
+        val isPersonalServer = !item.sourceId.isNullOrBlank() && item.origin in setOf(
+            SourceOrigin.JELLYFIN, SourceOrigin.EMBY, SourceOrigin.PLEX, SourceOrigin.WEBDAV
+        )
+        val cacheKey = "${MediaType.SERIES.stremioValue}_${item.id}"
+        val imdbCacheKey = item.imdbId?.takeIf { it.isNotBlank() }?.let { "${MediaType.SERIES.stremioValue}_$it" }
+        if (!isPersonalServer) {
+            val cached = detailMemoryCache[cacheKey] ?: imdbCacheKey?.let { detailMemoryCache[it] }
+            if (cached != null && cached.episodes.isNotEmpty()) {
+                return cached.episodes
+            }
+        }
+        if (isPersonalServer) {
+            return runSuspendCatching { serverManager.getDetail(item.sourceId!!, item.id)?.episodes }
+                .getOrNull().orEmpty()
+        }
+        val lookupId = item.imdbId?.takeIf { it.isNotBlank() } ?: item.id
+        val addonEpisodes = runSuspendCatching {
+            addonRepository.fetchMeta(MediaType.SERIES, lookupId)?.episodes
+        }.getOrNull().orEmpty()
+        if (addonEpisodes.isNotEmpty()) return addonEpisodes
+
+        return runSuspendCatching {
+            tmdbClient.fetchLatestSeasonEpisodesWithUserKeyOnly(item)
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Returns all non-tombstoned series watch-history records in the active profile updated within
+     * [windowMs] of [nowMs].
+     */
+    suspend fun getRecentSeriesWatchHistory(
+        windowMs: Long = OutTodayPolicy.RECENT_WATCH_WINDOW_MS,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<WatchProgress> {
+        val pid = currentProfileId()
+        val cutoff = nowMs - windowMs
+        val origins = serverManager.configuredOrigins()
+        return historyDao.getAllRows()
+            .asSequence()
+            .filter {
+                it.profileId == pid &&
+                    MediaType.fromStremio(it.mediaType) == MediaType.SERIES &&
+                    it.updatedAt >= cutoff
+            }
+            .map {
+                WatchProgress(
+                    contentId = it.contentId,
+                    title = it.title,
+                    type = MediaType.SERIES,
+                    posterUrl = it.posterUrl.cleanServerUrl(it.contentId, origins),
+                    backdropUrl = it.backdropUrl.cleanServerUrl(it.contentId, origins),
+                    positionMs = it.positionMs,
+                    durationMs = it.durationMs,
+                    episodeId = it.episodeId,
+                    episodeLabel = it.episodeLabel,
+                    lastStreamUrl = it.lastStreamUrl.cleanServerUrl(it.contentId, origins),
+                    updatedAt = it.updatedAt
+                )
+            }
+            .toList()
+    }
+
+    /**
      * Loads Details progressively with cross-source fallback for series and a capped in-memory cache
      * (never caching personal media server items whose URLs may contain credentials).
      */

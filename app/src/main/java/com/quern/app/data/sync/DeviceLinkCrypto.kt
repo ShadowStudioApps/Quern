@@ -36,7 +36,7 @@ import javax.crypto.spec.SecretKeySpec
  *    { v: 1, email, authSecret, encKey } with AAD = "quern-link-v1:<sessionId>".
  *  - Neither the raw password, authSecret, encKey, nor the 6-digit code ever travels in plaintext.
  *  - Uses only standard JCA primitives supported on Android API 24+ and WebCrypto (P-256 SPKI +
- *    ECDH + HKDF-SHA256 + AES-256-GCM) so quern.pages.dev can speak the exact same protocol later.
+ *    ECDH + HKDF-SHA256 + AES-256-GCM) so quern-tv.pages.dev can speak the exact same protocol later.
  */
 object DeviceLinkCrypto {
     private const val CURVE_NAME = "secp256r1"

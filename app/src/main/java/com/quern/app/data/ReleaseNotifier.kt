@@ -30,7 +30,8 @@ class ReleaseNotifier(private val context: Context) {
     fun notifyIfNeeded(
         alertsEnabled: Boolean,
         items: List<MediaItem>,
-        todayIso: String = ReleaseAlertHelper.todayIsoDate()
+        todayIso: String = ReleaseAlertHelper.todayIsoDate(),
+        outTodayEpisodes: List<OutTodayEpisodeEntry> = emptyList()
     ): ReleaseAlertHelper.ReleaseNotificationResult {
         if (isTvHardware(context)) {
             return ReleaseAlertHelper.ReleaseNotificationResult.SKIPPED_DISABLED
@@ -41,9 +42,23 @@ class ReleaseNotifier(private val context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) manager.areNotificationsEnabled() else true
         }.getOrDefault(true)
 
+        val todayEpisodes = OutTodayPolicy.filterEpisodesForTodayNotification(outTodayEpisodes, todayIso)
+        val combinedItems = buildList(todayEpisodes.size + items.size) {
+            val seen = LinkedHashSet<String>()
+            todayEpisodes.forEach { ep ->
+                val key = OutTodayPolicy.canonicalSeriesKey(ep.seriesItem)
+                if (seen.add(key)) add(ep.seriesItem)
+            }
+            items.forEach { item ->
+                val key = OutTodayPolicy.canonicalSeriesKey(item)
+                if (seen.add(key)) add(item)
+            }
+        }
+        val firstEpisode = todayEpisodes.firstOrNull()
+
         return ReleaseAlertHelper.deliverIfEligible(
             alertsEnabled = alertsEnabled,
-            items = items,
+            items = combinedItems,
             todayIso = todayIso,
             readLastNotifiedDate = { prefs.getString(KEY_LAST_NOTIFIED_DATE, null) },
             writeLastNotifiedDate = { date -> prefs.edit().putString(KEY_LAST_NOTIFIED_DATE, date).apply() },
@@ -54,11 +69,20 @@ class ReleaseNotifier(private val context: Context) {
                 ensureChannel(manager)
                 val title = context.getString(R.string.notif_released_today_title)
                 val body = if (eligibleItems.size == 1) {
-                    context.getString(R.string.notif_released_today_body_single, eligibleItems.first().title)
+                    if (firstEpisode != null && todayEpisodes.size == 1 && items.isEmpty()) {
+                        context.getString(
+                            R.string.notif_released_today_episode_single,
+                            firstEpisode.episodeCode,
+                            firstEpisode.seriesItem.title
+                        )
+                    } else {
+                        context.getString(R.string.notif_released_today_body_single, eligibleItems.first().title)
+                    }
                 } else {
+                    val firstLabel = firstEpisode?.seriesItem?.title ?: eligibleItems.first().title
                     context.getString(
                         R.string.notif_released_today_body_multi,
-                        eligibleItems.first().title,
+                        firstLabel,
                         eligibleItems.size - 1
                     )
                 }

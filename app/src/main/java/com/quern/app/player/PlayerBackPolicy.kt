@@ -1,6 +1,7 @@
 package com.quern.app.player
 
 enum class PlayerBackAction {
+    CANCEL_SEEK_PREVIEW,
     EXIT_FROM_STILL_WATCHING,
     CLOSE_SUBTITLE_SYNC_BAR,
     CLOSE_WATCH_TOGETHER_DIALOG,
@@ -16,6 +17,7 @@ enum class PlayerBackAction {
 }
 
 data class PlayerBackState(
+    val isSeekPreviewActive: Boolean = false,
     val hasErrorOverlay: Boolean = false,
     val showStillWatchingDialog: Boolean = false,
     val showEndOfSeasonCard: Boolean = false,
@@ -38,6 +40,7 @@ object PlayerBackPolicy {
         lastExitPromptAtMs: Long?,
         nowMs: Long
     ): PlayerBackAction = when {
+        state.isSeekPreviewActive -> PlayerBackAction.CANCEL_SEEK_PREVIEW
         state.showStillWatchingDialog -> PlayerBackAction.EXIT_FROM_STILL_WATCHING
         state.showSubtitleSyncBar -> PlayerBackAction.CLOSE_SUBTITLE_SYNC_BAR
         state.showWatchTogetherDialog -> PlayerBackAction.CLOSE_WATCH_TOGETHER_DIALOG
@@ -85,8 +88,8 @@ object PlayerBackPolicy {
     }
 
     /**
-     * SubtitleView bottom padding fraction: keeps subtitles above the control bar, and raises
-     * them further when a skip pill/card is stacked above the visible control bar.
+     * SubtitleView bottom padding fraction: keeps subtitles above the shorter control bar,
+     * and raises them further when a skip pill/card is stacked just above it.
      */
     fun subtitleBottomPaddingFraction(
         controlsVisible: Boolean,
@@ -94,7 +97,7 @@ object PlayerBackPolicy {
         defaultFraction: Float
     ): Float = when {
         !controlsVisible -> defaultFraction
-        hasVisibleSkipOverlay -> 0.40f
-        else -> 0.28f
+        hasVisibleSkipOverlay -> 0.35f
+        else -> 0.25f
     }
 }

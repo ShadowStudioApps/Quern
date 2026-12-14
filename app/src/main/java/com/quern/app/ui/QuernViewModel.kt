@@ -23,9 +23,20 @@ import com.quern.app.R
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.quern.app.data.ContinueWatchingOverlay
 import com.quern.app.data.DeviceSourceFilter
+import com.quern.app.data.OutTodayEpisodeEntry
+import com.quern.app.data.OutTodayPolicy
 import com.quern.app.data.ReleaseAlertHelper
 import com.quern.app.data.ReleaseNotifier
+import com.quern.app.data.SeriesEpisodeDiskCache
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import com.quern.app.data.DiscoveryAndLanguageHelper
 import com.quern.app.data.QuernRepository
 import com.quern.app.data.SourceSelectionReason
@@ -763,7 +774,39 @@ class QuernViewModel(
     private val _isRefreshingAddons = MutableStateFlow(false)
     val isRefreshingAddons: StateFlow<Boolean> = _isRefreshingAddons.asStateFlow()
 
+    private val _outTodayEpisodes = MutableStateFlow<List<OutTodayEpisodeEntry>>(emptyList())
+    private val _recentSeriesHistoryForOverlay = MutableStateFlow<List<WatchProgress>>(emptyList())
+
+    /**
+     * Display-only Continue Watching overlay for Home: adds "New · S# E#" badges and promotes
+     * followed series with episodes out today without writing `watch_progress` or touching sync.
+     * Existing [continueWatching] stays untouched for all other consumers.
+     */
+    val homeContinueWatchingOverlay: StateFlow<ContinueWatchingOverlay> = combine(
+        continueWatching,
+        _outTodayEpisodes,
+        _recentSeriesHistoryForOverlay,
+        watchedEpisodeIds
+    ) { baseHistory, episodes, recentHistory, watchedIds ->
+        OutTodayPolicy.applyContinueWatchingOverlay(
+            baseHistory = baseHistory,
+            outTodayEpisodes = episodes,
+            recentSeriesHistory = recentHistory,
+            watchedEpisodeIds = watchedIds,
+            todayIso = ReleaseAlertHelper.todayIsoDate()
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        ContinueWatchingOverlay(cards = emptyList(), newBadgesByCardKey = emptyMap())
+    )
+
+    private val outTodayEpisodeCache = SeriesEpisodeDiskCache(
+        cacheFile = appContext?.let { File(it.filesDir, "out_today_episodes_cache.json") }
+    )
+
     private var homeJob: Job? = null
+    private var outTodayJob: Job? = null
     private var detailJob: Job? = null
     private var detailSessionCounter: Long = 0L
     private var castEnrichJob: Job? = null
@@ -1099,11 +1142,15 @@ class QuernViewModel(
             ?.items
             .orEmpty()
         val eligibleToday = ReleaseAlertHelper.filterEligibleForToday(cachedItems, todayIso)
-        if (eligibleToday.isNotEmpty()) {
+        val activeEpisodes = _outTodayEpisodes.value.filter {
+            OutTodayPolicy.isBadgeActive(it, watchedEpisodeIds.value, todayIso)
+        }
+        if (eligibleToday.isNotEmpty() || activeEpisodes.isNotEmpty()) {
             releaseNotifier?.notifyIfNeeded(
                 alertsEnabled = true,
                 items = eligibleToday,
-                todayIso = todayIso
+                todayIso = todayIso,
+                outTodayEpisodes = activeEpisodes
             )
         }
     }
@@ -1150,8 +1197,96 @@ class QuernViewModel(
     suspend fun resolveHeroMeta(item: MediaItem): MediaItem =
         repository.resolveHeroMeta(item)
 
+    private fun refreshFollowedOutTodayEpisodes(
+        releasedTodayTitles: List<MediaItem>
+    ) {
+        outTodayJob?.cancel()
+        if (isSafeMode) return
+        outTodayJob = viewModelScope.launch(Dispatchers.IO) {
+            // Wait until Home has settled after initial batches (never in first-paint path).
+            delay(1_500L)
+            val nowMs = System.currentTimeMillis()
+            val todayIso = ReleaseAlertHelper.todayIsoDate(nowMs)
+
+            val recentHistory = runSuspendCatching {
+                repository.getRecentSeriesWatchHistory(nowMs = nowMs)
+            }.getOrDefault(emptyList())
+            _recentSeriesHistoryForOverlay.value = recentHistory
+            val followed = OutTodayPolicy.collectFollowedSeries(
+                continueWatching = continueWatching.value,
+                favorites = favorites.value,
+                recentHistory = recentHistory,
+                nowMs = nowMs
+            )
+            if (followed.isEmpty()) {
+                _outTodayEpisodes.value = emptyList()
+                return@launch
+            }
+
+            val cwSnapshot = continueWatching.value
+            val cwByKey = SeriesPlaybackPolicy.latestContinueWatchingCards(cwSnapshot)
+                .associateBy { OutTodayPolicy.canonicalSeriesKey(it) }
+            val allProgress = cwSnapshot + recentHistory
+            val watchedIds = watchedEpisodeIds.value
+            val semaphore = Semaphore(OutTodayPolicy.MAX_CONCURRENT_REQUESTS)
+            val furthestBySeriesKey = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Int>>()
+            val foundEntries = coroutineScope {
+                followed.map { series ->
+                    async {
+                        val key = OutTodayPolicy.canonicalSeriesKey(series)
+                        val episodes = outTodayEpisodeCache.getIfFresh(key) ?: semaphore.withPermit {
+                            val fetched = withTimeoutOrNull(OutTodayPolicy.PER_SERIES_TIMEOUT_MS) {
+                                runSuspendCatching { repository.fetchSeriesEpisodesForOutToday(series) }
+                                    .getOrNull()
+                            }
+                            if (fetched != null) {
+                                outTodayEpisodeCache.put(key, fetched)
+                            }
+                            fetched.orEmpty()
+                        }
+                        val furthest = OutTodayPolicy.furthestReachedEpisode(
+                            seriesKey = key,
+                            episodes = episodes,
+                            continueWatchingCard = cwByKey[key],
+                            progressRows = allProgress,
+                            watchedEpisodeIds = watchedIds
+                        )
+                        if (furthest != null) {
+                            furthestBySeriesKey[key] = furthest
+                        }
+                        OutTodayPolicy.findOutTodayEpisode(
+                            seriesItem = series,
+                            episodes = episodes,
+                            watchedEpisodeIds = watchedIds,
+                            todayIso = todayIso,
+                            furthestReached = furthest
+                        )
+                    }
+                }.awaitAll().filterNotNull()
+            }
+
+            _outTodayEpisodes.value = foundEntries
+
+            val todayOnlyEpisodes = OutTodayPolicy.filterEpisodesForTodayNotification(
+                entries = foundEntries,
+                todayIso = todayIso,
+                watchedEpisodeIds = watchedIds,
+                furthestBySeriesKey = furthestBySeriesKey
+            )
+            if (todayOnlyEpisodes.isNotEmpty() || releasedTodayTitles.isNotEmpty()) {
+                releaseNotifier?.notifyIfNeeded(
+                    alertsEnabled = appSettings.value.releaseAlertsEnabled,
+                    items = releasedTodayTitles,
+                    todayIso = todayIso,
+                    outTodayEpisodes = todayOnlyEpisodes
+                )
+            }
+        }
+    }
+
     fun refreshHome() {
         homeJob?.cancel()
+        outTodayJob?.cancel()
         homeJob = viewModelScope.launch {
             val myJob = coroutineContext[Job]
             if (syncEngine.hasPendingAccountReset() && !syncEngine.finishPendingAccountReset()) {
@@ -1191,6 +1326,9 @@ class QuernViewModel(
                     }
                     if (isComplete) {
                         refreshReadyTitleKeys()
+                        if (!isSafeMode) {
+                            refreshFollowedOutTodayEpisodes(releasedTodayTitles = releasedToday)
+                        }
                     }
                     if (rows.isNotEmpty()) {
                         metricsTracker.recordHomeFirstRowLoaded()
@@ -1251,7 +1389,11 @@ class QuernViewModel(
         openDetail(currentItem, forceRefresh = true)
     }
 
-    fun openDetail(item: MediaItem, forceRefresh: Boolean = false) {
+    fun openDetail(
+        item: MediaItem,
+        forceRefresh: Boolean = false,
+        preferredEpisodeId: String? = null
+    ) {
         detailJob?.cancel()
         castEnrichJob?.cancel()
         recommendationsJob?.cancel()
@@ -1301,19 +1443,27 @@ class QuernViewModel(
 
             val historyList = continueWatching.value
             val preferredSeason = if (item.type == MediaType.SERIES) {
-                val seriesPrefix = item.imdbId ?: item.id
-                val matchingHistory = historyList.firstOrNull { hp ->
-                    hp.episodeId != null && (
-                        hp.contentId == item.id ||
-                            hp.contentId.startsWith("$seriesPrefix:") ||
-                            hp.episodeId.startsWith("$seriesPrefix:")
-                        )
-                }
-                matchingHistory?.episodeId
+                val explicitSeason = preferredEpisodeId
                     ?.split(":")
                     ?.let { parts -> if (parts.size >= 3) parts[parts.size - 2].toIntOrNull() else null }
                     ?.coerceAtLeast(1)
-                    ?: 1
+                if (explicitSeason != null) {
+                    explicitSeason
+                } else {
+                    val seriesPrefix = item.imdbId ?: item.id
+                    val matchingHistory = historyList.firstOrNull { hp ->
+                        hp.episodeId != null && (
+                            hp.contentId == item.id ||
+                                hp.contentId.startsWith("$seriesPrefix:") ||
+                                hp.episodeId.startsWith("$seriesPrefix:")
+                            )
+                    }
+                    matchingHistory?.episodeId
+                        ?.split(":")
+                        ?.let { parts -> if (parts.size >= 3) parts[parts.size - 2].toIntOrNull() else null }
+                        ?.coerceAtLeast(1)
+                        ?: 1
+                }
             } else 1
 
             var firstPaintApplied = false
@@ -1321,7 +1471,10 @@ class QuernViewModel(
                 if (_detailState.value.sessionId != sessionId) return
                 if (!firstPaintApplied) {
                     firstPaintApplied = true
-                    val resumedEpisode = if (detail.item.type == MediaType.SERIES) {
+                    val explicitEpisode = preferredEpisodeId?.let { epId ->
+                        detail.episodes.firstOrNull { it.id == epId }
+                    }
+                    val resumedEpisode = explicitEpisode ?: if (detail.item.type == MediaType.SERIES) {
                         val seriesPrefix = detail.item.imdbId ?: detail.item.id
                         val matchingHistory = historyList.firstOrNull { hp ->
                             hp.episodeId != null && (
