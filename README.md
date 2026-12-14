@@ -4,6 +4,8 @@ A native media client for **Android TV / Google TV** and **Android phones**, bui
 
 [Download Quern v1.14.3](https://github.com/ShadowStudioApps/Quern/releases/download/v1.14.3/Quern-v1.14.3-release.apk) · [Release notes](https://github.com/ShadowStudioApps/Quern/releases/tag/v1.14.3)
 
+**Website: [quern-tv.pages.dev](https://quern-tv.pages.dev).** Download the stable or beta APK, read the release notes, and manage your Quern account from a browser: addons, plugins, Home rows, collections and profiles. Private sections are encrypted in your browser with the same keys the app uses.
+
 > **Quern ships empty.** It does not host, provide, bundle or recommend any content, catalog, addon or plugin. You connect your own Stremio-compatible addons, plugin repositories, media servers and services you are authorised to use.
 
 | Home | Details |
