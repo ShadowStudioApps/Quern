@@ -20,6 +20,6 @@
         <domain includeSubdomains="true">supabase.co</domain>
         <domain includeSubdomains="true">github.com</domain>
         <domain includeSubdomains="true">githubusercontent.com</domain>
-        <domain includeSubdomains="true">quern.pages.dev</domain>
+        <domain includeSubdomains="true">quern-tv.pages.dev</domain>
     </domain-config>
 </network-security-config>

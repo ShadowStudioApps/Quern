@@ -85,6 +85,7 @@ internal data class NonSecretSettingsSnapshot(
     val subtitleLanguage: String = SubtitleLanguage.ARABIC.name,
     val subtitleSize: String = SubtitleSize.MEDIUM.name,
     val seekStepSeconds: Int = 10,
+    val seekPreviewImagesEnabled: Boolean = true,
     val subtitleBackgroundHex: Long = 0x8C000000,
     val defaultSubtitleOffsetMs: Long = 0L,
     val showRatingBadges: Boolean = true,
@@ -339,6 +340,7 @@ class SettingsStore(context: Context) {
                     ?.let { runCatching { SubtitleSize.valueOf(it) }.getOrNull() }
                     ?: curr.subtitleSize,
                 seekStepSeconds = int("seekStepSeconds")?.takeIf { it in listOf(5, 10, 15, 30) } ?: curr.seekStepSeconds,
+                seekPreviewImagesEnabled = bool("seekPreviewImagesEnabled") ?: curr.seekPreviewImagesEnabled,
                 subtitleBackgroundHex = long("subtitleBackgroundHex") ?: curr.subtitleBackgroundHex,
                 defaultSubtitleOffsetMs = long("defaultSubtitleOffsetMs")?.coerceIn(-30_000L, 30_000L) ?: curr.defaultSubtitleOffsetMs,
                 showRatingBadges = bool("showRatingBadges") ?: curr.showRatingBadges,
@@ -501,6 +503,7 @@ class SettingsStore(context: Context) {
             subtitleLanguage = s.subtitleLanguage.name,
             subtitleSize = s.subtitleSize.name,
             seekStepSeconds = s.seekStepSeconds,
+            seekPreviewImagesEnabled = s.seekPreviewImagesEnabled,
             subtitleBackgroundHex = s.subtitleBackgroundHex,
             defaultSubtitleOffsetMs = s.defaultSubtitleOffsetMs,
             showRatingBadges = s.showRatingBadges,
@@ -573,6 +576,7 @@ class SettingsStore(context: Context) {
                 subtitleLanguage = runCatching { SubtitleLanguage.valueOf(snap.subtitleLanguage) }.getOrDefault(curr.subtitleLanguage),
                 subtitleSize = runCatching { SubtitleSize.valueOf(snap.subtitleSize) }.getOrDefault(curr.subtitleSize),
                 seekStepSeconds = snap.seekStepSeconds.takeIf { it in listOf(5, 10, 15, 30) } ?: 10,
+                seekPreviewImagesEnabled = snap.seekPreviewImagesEnabled,
                 subtitleBackgroundHex = snap.subtitleBackgroundHex,
                 defaultSubtitleOffsetMs = snap.defaultSubtitleOffsetMs.coerceIn(-30_000L, 30_000L),
                 showRatingBadges = snap.showRatingBadges,
@@ -707,6 +711,7 @@ class SettingsStore(context: Context) {
             subtitleLanguage = subLang,
             subtitleSize = subSize,
             seekStepSeconds = prefs.getInt("seek_step_seconds", defaults.seekStepSeconds),
+            seekPreviewImagesEnabled = prefs.getBoolean("seek_preview_images_enabled", defaults.seekPreviewImagesEnabled),
             subtitleBackgroundHex = prefs.getLong("sub_background_color", defaults.subtitleBackgroundHex),
             defaultSubtitleOffsetMs = prefs.getLong("sub_default_offset_ms", defaults.defaultSubtitleOffsetMs),
             showRatingBadges = prefs.getBoolean("show_rating_badges", defaults.showRatingBadges),
@@ -770,6 +775,7 @@ class SettingsStore(context: Context) {
             .putString("sub_lang", s.subtitleLanguage.name)
             .putString("sub_size", s.subtitleSize.name)
             .putInt("seek_step_seconds", s.seekStepSeconds)
+            .putBoolean("seek_preview_images_enabled", s.seekPreviewImagesEnabled)
             .putLong("sub_background_color", s.subtitleBackgroundHex)
             .putLong("sub_default_offset_ms", s.defaultSubtitleOffsetMs)
             .putBoolean("show_rating_badges", s.showRatingBadges)

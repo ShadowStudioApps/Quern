@@ -321,6 +321,14 @@
     <string name="notif_released_today_title">نزل اليوم في Quern</string>
     <string name="notif_released_today_body_single">%1$s نزل اليوم.</string>
     <string name="notif_released_today_body_multi">%1$s و %2$d عناوين أخرى نزلت اليوم.</string>
+    <string name="notif_released_today_episode_single">الحلقة %1$s من %2$s صدرت اليوم.</string>
+    <string name="out_today_new_badge">جديد</string>
+    <string name="cw_new_episode_badge">جديد · %1$s</string>
+    <string name="player_seek_preview_hint">OK للانتقال · رجوع للإلغاء</string>
+    <string name="settings_seek_preview_images">صور معاينة التقديم</string>
+    <string name="settings_seek_preview_images_sub">عرض مصغّرات الإطارات أثناء التنقل على الشريط.</string>
+    <string name="settings_seek_preview_auto">تلقائي</string>
+    <string name="settings_seek_preview_off">إيقاف</string>
     <string name="player_watch_together_title">نشاهد سوا</string>
     <string name="player_watch_together_desc">حدّد البروفايلات المشاركة لتحديث تقدم المشاهدة للجميع:</string>
     <string name="player_watch_together_active_badge">البروفايل الحالي</string>

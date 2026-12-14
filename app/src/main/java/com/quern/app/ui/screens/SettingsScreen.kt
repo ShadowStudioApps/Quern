@@ -316,7 +316,7 @@ private fun isGroupModified(
             settings.cardSize != d.cardSize || settings.cardShape != d.cardShape ||
             settings.cardCorner != d.cardCorner || settings.uiModeOverride != d.uiModeOverride ||
             settings.homeRowOrder.isNotEmpty()
-        SettingsGroup.PLAYBACK -> settings.playerEngine != d.playerEngine || settings.seekStepSeconds != d.seekStepSeconds ||
+        SettingsGroup.PLAYBACK -> settings.playerEngine != d.playerEngine || settings.seekStepSeconds != d.seekStepSeconds || settings.seekPreviewImagesEnabled != d.seekPreviewImagesEnabled ||
             settings.matchFrameRate != isTvDevice ||
             settings.subtitleLanguage != d.subtitleLanguage ||
             settings.subtitleSize != d.subtitleSize || settings.subtitleColorHex != d.subtitleColorHex ||
@@ -813,6 +813,7 @@ fun SettingsScreen(
                                 defaultAspectMode = d.defaultAspectMode,
                                 bufferProfile = d.bufferProfile,
                                 seekStepSeconds = d.seekStepSeconds,
+                                seekPreviewImagesEnabled = d.seekPreviewImagesEnabled,
                                 audioLanguage = d.audioLanguage,
                                 audioVolumeBoostEnabled = d.audioVolumeBoostEnabled,
                                 skipIntroEnabled = d.skipIntroEnabled,
@@ -2170,6 +2171,26 @@ private fun PlaybackSectionPane(
                         }
                     }
                 }
+                SettingsChoiceRow(qString(R.string.settings_seek_preview_images)) {
+                    SelectablePillOption(
+                        label = qString(R.string.settings_seek_preview_auto),
+                        selected = settings.seekPreviewImagesEnabled
+                    ) {
+                        onUpdateSettings { it.copy(seekPreviewImagesEnabled = true) }
+                    }
+                    SelectablePillOption(
+                        label = qString(R.string.settings_seek_preview_off),
+                        selected = !settings.seekPreviewImagesEnabled
+                    ) {
+                        onUpdateSettings { it.copy(seekPreviewImagesEnabled = false) }
+                    }
+                }
+                Text(
+                    text = qString(R.string.settings_seek_preview_images_sub),
+                    color = LumaTextSecondary,
+                    fontSize = 11.5.sp
+                )
+                Spacer(Modifier.height(10.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)

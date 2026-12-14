@@ -57,34 +57,112 @@ val ArabicStrings = QuernStrings(
     addProfileLabel = "إنشاء بروفايل جديد"
 )
 
-private val FrenchStrings = EnglishStrings.copy(
-    navHome = "Accueil", navSearch = "Recherche", navLibrary = "Bibliothèque", navSettings = "Paramètres",
-    continueWatching = "Reprendre", all = "Tout", movies = "Films", series = "Séries", servers = "Serveurs"
+private val FrenchStrings = QuernStrings(
+    navHome = "Accueil",
+    navSearch = "Recherche",
+    navLibrary = "Bibliothèque",
+    navSettings = "Paramètres",
+    continueWatching = "Reprendre",
+    all = "Tout",
+    movies = "Films",
+    series = "Séries",
+    servers = "Serveurs",
+    switchProfileSubtitle = "Basculer entre les profils de la famille.",
+    posterSizeLabel = "Taille des affiches",
+    posterShapeLabel = "Format des affiches",
+    posterCornerLabel = "Coins des affiches",
+    manageProfilesLabel = "Gérer les profils",
+    addProfileLabel = "Nouveau profil"
 )
 
-private val SpanishStrings = EnglishStrings.copy(
-    navHome = "Inicio", navSearch = "Buscar", navLibrary = "Biblioteca", navSettings = "Ajustes",
-    continueWatching = "Seguir viendo", all = "Todo", movies = "Películas", series = "Series", servers = "Servidores"
+private val SpanishStrings = QuernStrings(
+    navHome = "Inicio",
+    navSearch = "Buscar",
+    navLibrary = "Biblioteca",
+    navSettings = "Ajustes",
+    continueWatching = "Seguir viendo",
+    all = "Todo",
+    movies = "Películas",
+    series = "Series",
+    servers = "Servidores",
+    switchProfileSubtitle = "Cambia entre perfiles familiares y de usuario.",
+    posterSizeLabel = "Tamaño de póster",
+    posterShapeLabel = "Formato del póster",
+    posterCornerLabel = "Esquinas del póster",
+    manageProfilesLabel = "Gestionar perfiles",
+    addProfileLabel = "Añadir perfil"
 )
 
-private val GermanStrings = EnglishStrings.copy(
-    navHome = "Start", navSearch = "Suche", navLibrary = "Mediathek", navSettings = "Einstellungen",
-    continueWatching = "Weiterschauen", all = "Alle", movies = "Filme", series = "Serien", servers = "Server"
+private val GermanStrings = QuernStrings(
+    navHome = "Start",
+    navSearch = "Suche",
+    navLibrary = "Mediathek",
+    navSettings = "Einstellungen",
+    continueWatching = "Weiterschauen",
+    all = "Alle",
+    movies = "Filme",
+    series = "Serien",
+    servers = "Server",
+    switchProfileSubtitle = "Zwischen Familien- und Nutzerprofilen wechseln.",
+    posterSizeLabel = "Postergröße",
+    posterShapeLabel = "Posterformat",
+    posterCornerLabel = "Posterecken",
+    manageProfilesLabel = "Profile verwalten",
+    addProfileLabel = "Neues Profil"
 )
 
-private val TurkishStrings = EnglishStrings.copy(
-    navHome = "Ana Sayfa", navSearch = "Ara", navLibrary = "Kütüphane", navSettings = "Ayarlar",
-    continueWatching = "İzlemeye Devam Et", all = "Tümü", movies = "Filmler", series = "Diziler", servers = "Sunucular"
+private val TurkishStrings = QuernStrings(
+    navHome = "Ana Sayfa",
+    navSearch = "Ara",
+    navLibrary = "Kütüphane",
+    navSettings = "Ayarlar",
+    continueWatching = "İzlemeye Devam Et",
+    all = "Tümü",
+    movies = "Filmler",
+    series = "Diziler",
+    servers = "Sunucular",
+    switchProfileSubtitle = "Aile ve kullanıcı profilleri arasında geçiş yapın.",
+    posterSizeLabel = "Afiş Boyutu",
+    posterShapeLabel = "Afiş Şekli ve Oranı",
+    posterCornerLabel = "Afiş Köşe Stili",
+    manageProfilesLabel = "Profilleri Yönet",
+    addProfileLabel = "Yeni Profil Ekle"
 )
 
-private val RussianStrings = EnglishStrings.copy(
-    navHome = "Главная", navSearch = "Поиск", navLibrary = "Библиотека", navSettings = "Настройки",
-    continueWatching = "Продолжить", all = "Все", movies = "Фильмы", series = "Сериалы", servers = "Серверы"
+private val RussianStrings = QuernStrings(
+    navHome = "Главная",
+    navSearch = "Поиск",
+    navLibrary = "Библиотека",
+    navSettings = "Настройки",
+    continueWatching = "Продолжить",
+    all = "Все",
+    movies = "Фильмы",
+    series = "Сериалы",
+    servers = "Серверы",
+    switchProfileSubtitle = "Переключение между семейными и личными профилями.",
+    posterSizeLabel = "Размер постеров",
+    posterShapeLabel = "Формат постеров",
+    posterCornerLabel = "Углы постеров",
+    manageProfilesLabel = "Профили",
+    addProfileLabel = "Новый профиль"
 )
 
-private val PortugueseStrings = EnglishStrings.copy(
-    navHome = "Início", navSearch = "Buscar", navLibrary = "Biblioteca", navSettings = "Configurações",
-    continueWatching = "Continuar assistindo", all = "Tudo", movies = "Filmes", series = "Séries", servers = "Servidores"
+private val PortugueseStrings = QuernStrings(
+    navHome = "Início",
+    navSearch = "Buscar",
+    navLibrary = "Biblioteca",
+    navSettings = "Configurações",
+    continueWatching = "Continuar assistindo",
+    all = "Tudo",
+    movies = "Filmes",
+    series = "Séries",
+    servers = "Servidores",
+    switchProfileSubtitle = "Alterne entre perfis da família e de usuários.",
+    posterSizeLabel = "Tamanho dos pôsteres",
+    posterShapeLabel = "Formato dos pôsteres",
+    posterCornerLabel = "Cantos dos pôsteres",
+    manageProfilesLabel = "Gerenciar perfis",
+    addProfileLabel = "Adicionar perfil"
 )
 
 fun stringsFor(language: AppLanguage): QuernStrings = when (language.resolveEffective()) {

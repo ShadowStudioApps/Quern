@@ -327,6 +327,7 @@ data class AppSettings(
     val subtitleLanguage: SubtitleLanguage = SubtitleLanguage.ARABIC,
     val subtitleSize: SubtitleSize = SubtitleSize.MEDIUM,
     val seekStepSeconds: Int = 10,
+    val seekPreviewImagesEnabled: Boolean = true,
     val subtitleBackgroundHex: Long = 0x8C000000,
     val defaultSubtitleOffsetMs: Long = 0L,
     val showRatingBadges: Boolean = true,

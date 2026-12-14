@@ -109,6 +109,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
+import com.quern.app.data.OutTodayPolicy
 import com.quern.app.data.WatchedPolicy
 import com.quern.app.data.metadata.IntroDbClient
 import com.quern.app.data.metadata.MkvChapterReader
@@ -714,6 +715,15 @@ fun QuernApp(
             showingDetail = true
         }
 
+        val openItemDetailOnEpisode: (MediaItem, String) -> Unit = { item, episodeId ->
+            detailsBackStack.clear()
+            pendingDetailRestore = null
+            openDetailId = item.id
+            openDetailType = item.type.name
+            viewModel.openDetail(item, preferredEpisodeId = episodeId)
+            showingDetail = true
+        }
+
         val openRelatedDetail: (MediaItem, DetailsBackStackEntry) -> Unit = { nextItem, snapshot ->
             detailsBackStack.push(snapshot)
             pendingDetailRestore = null
@@ -809,7 +819,7 @@ fun QuernApp(
                             if (folder == null) {
                                 val homeRows by viewModel.homeRows.collectAsState()
                                 val isLoadingHome by viewModel.isLoadingHome.collectAsState()
-                                val continueWatching by viewModel.continueWatching.collectAsState()
+                                val continueWatchingOverlay by viewModel.homeContinueWatchingOverlay.collectAsState()
                                 val companionSession by viewModel.companionSession.collectAsState()
                                 val debridStatuses by viewModel.debridStatuses.collectAsState()
                                 val activeBadge = remember(debridStatuses) {
@@ -827,7 +837,8 @@ fun QuernApp(
                                 val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
                                 HomeScreen(
                                     rows = homeRows,
-                                    continueWatching = continueWatching,
+                                    continueWatching = continueWatchingOverlay.cards,
+                                    cwNewEpisodeBadges = continueWatchingOverlay.newBadgesByCardKey,
                                     isLoading = isLoadingHome || waitingForFirstPull,
                                     isTv = isTv,
                                     readyTitleKeys = readyTitleKeys,
@@ -852,7 +863,13 @@ fun QuernApp(
                                         val resumedDirect = settings.continueWatchingAction == ContinueWatchingAction.RESUME_DIRECT &&
                                             viewModel.resumeWatchProgress(progress)
                                         if (!resumedDirect) {
-                                            openItemDetail(SeriesPlaybackPolicy.continueWatchingDetailItem(progress))
+                                            val detailItem = SeriesPlaybackPolicy.continueWatchingDetailItem(progress)
+                                            val epId = progress.episodeId?.takeIf { it.isNotBlank() }
+                                            if (epId != null) {
+                                                openItemDetailOnEpisode(detailItem, epId)
+                                            } else {
+                                                openItemDetail(detailItem)
+                                            }
                                         }
                                     },
                                     onContinueLongClick = { progress, idx ->
@@ -861,7 +878,13 @@ fun QuernApp(
                                     },
                                     onResumeDirect = { progress ->
                                         if (!viewModel.resumeWatchProgress(progress)) {
-                                            openItemDetail(SeriesPlaybackPolicy.continueWatchingDetailItem(progress))
+                                            val detailItem = SeriesPlaybackPolicy.continueWatchingDetailItem(progress)
+                                            val epId = progress.episodeId?.takeIf { it.isNotBlank() }
+                                            if (epId != null) {
+                                                openItemDetailOnEpisode(detailItem, epId)
+                                            } else {
+                                                openItemDetail(detailItem)
+                                            }
                                         }
                                     },
                                     onResolveHeroMeta = { item -> viewModel.resolveHeroMeta(item) },
@@ -1174,6 +1197,17 @@ fun QuernApp(
                     val watchedEpIds by viewModel.watchedEpisodeIds.collectAsState()
                     val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
                     val episodeProgressMap by viewModel.episodeProgressMap.collectAsState()
+                    val baseContinueWatching by viewModel.continueWatching.collectAsState()
+                    val detailSeriesCwCard = remember(detailState.detail?.item, baseContinueWatching) {
+                        val detailItem = detailState.detail?.item
+                        if (detailItem == null || detailItem.type != MediaType.SERIES) {
+                            null
+                        } else {
+                            val key = OutTodayPolicy.canonicalSeriesKey(detailItem)
+                            SeriesPlaybackPolicy.latestContinueWatchingCards(baseContinueWatching)
+                                .firstOrNull { OutTodayPolicy.canonicalSeriesKey(it) == key }
+                        }
+                    }
                     DetailScreen(
                         state = detailState,
                         isFavorite = isFav,
@@ -1186,6 +1220,7 @@ fun QuernApp(
                         watchedEpisodeIds = watchedEpIds,
                         watchedMovieIds = watchedMovieIds,
                         episodeProgressMap = episodeProgressMap,
+                        seriesContinueWatchingCard = detailSeriesCwCard,
                         pendingRestore = pendingDetailRestore,
                         restoreNonce = detailRestoreNonce,
                         onRestoreConsumed = { pendingDetailRestore = null },

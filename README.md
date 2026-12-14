@@ -72,7 +72,7 @@ A native media client for **Android TV / Google TV** and **Android phones**, bui
 - Import addons, library and watch progress from a Stremio account or a JSON backup.
 
 ### Languages
-- Follows the system language or a manual choice. Arabic (right-to-left) and English are fully translated. French, Spanish, German, Turkish, Russian and Portuguese cover the main screens; newer settings fall back to English.
+- Follows the system language or a manual choice. All eight languages — English, Arabic (right-to-left), French, Spanish, German, Turkish, Russian, and Brazilian Portuguese — are fully translated.
 
 ---
 

@@ -5,6 +5,7 @@ import com.quern.app.ui.components.LocalQuernLayout
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import com.quern.app.ui.components.compactTouchTarget
+import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.graphics.Typeface
 import android.media.audiofx.LoudnessEnhancer
@@ -27,7 +28,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -46,6 +49,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
@@ -261,6 +265,17 @@ private const val EARLY_ERROR_WINDOW_MS = 15_000L
 private val PlayerTimelinePlayedStart = Color(0xFFE2E8F0)
 private val PlayerTimelinePlayedEnd = Color(0xFFFFFFFF)
 private val PlayerEpisodeLabelTint = Color(0xFFCBD5E1)
+private val PlayerHudTopGradient = Brush.verticalGradient(
+    colors = listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent)
+)
+private val PlayerHudBottomGradient = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.Transparent,
+        0.70f to Color.Transparent,
+        0.86f to Color.Black.copy(alpha = 0.72f),
+        1.0f to Color.Black.copy(alpha = 0.94f)
+    )
+)
 
 @UnstableApi
 private class OffsetSubtitleParserFactory(
@@ -454,6 +469,30 @@ fun QuernPlayerScreen(
     var showSubtitleSyncBar by remember { mutableStateOf(false) }
     var showPlaybackInfo by remember(request.sessionId) { mutableStateOf(false) }
     var exitBackPromptAtMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
+    var seekPreview by remember(request.sessionId, activeStream.url) { mutableStateOf(SeekPreviewState()) }
+    var previewThumbnailBitmap by remember(request.sessionId, activeStream.url) { mutableStateOf<Bitmap?>(null) }
+    val thumbnailProvider = remember(request.sessionId, activeStream.url, okHttpClient) {
+        SeekPreviewThumbnailProvider(stream = activeStream, httpClient = okHttpClient)
+    }
+    DisposableEffect(thumbnailProvider) {
+        onDispose { thumbnailProvider.close() }
+    }
+    // Cancel preview automatically on error or source switch
+    LaunchedEffect(errorMessage, isSwitchingSource) {
+        if ((errorMessage != null || isSwitchingSource) && seekPreview.active) {
+            seekPreview = SeekPreviewPolicy.cancel(seekPreview)
+            previewThumbnailBitmap = null
+        }
+    }
+    // 10 s idle timeout cancels preview without committing
+    LaunchedEffect(seekPreview.active, seekPreview.lastInteractionMs) {
+        if (!seekPreview.active) return@LaunchedEffect
+        delay(SeekPreviewPolicy.IDLE_CANCEL_MS)
+        if (SeekPreviewPolicy.isIdleExpired(seekPreview, SystemClock.elapsedRealtime())) {
+            seekPreview = SeekPreviewPolicy.cancel(seekPreview)
+            previewThumbnailBitmap = null
+        }
+    }
 
     LaunchedEffect(exitBackPromptAtMs) {
         val startedAt = exitBackPromptAtMs ?: return@LaunchedEffect
@@ -816,6 +855,7 @@ fun QuernPlayerScreen(
         val nowMs = SystemClock.elapsedRealtime()
         val action = PlayerBackPolicy.resolveBackAction(
             state = PlayerBackState(
+                isSeekPreviewActive = seekPreview.active,
                 hasErrorOverlay = errorMessage != null,
                 showStillWatchingDialog = showStillWatchingDialog,
                 showEndOfSeasonCard = showEndOfSeasonCard,
@@ -833,6 +873,10 @@ fun QuernPlayerScreen(
             nowMs = nowMs
         )
         when (action) {
+            PlayerBackAction.CANCEL_SEEK_PREVIEW -> {
+                seekPreview = SeekPreviewPolicy.cancel(seekPreview)
+                previewThumbnailBitmap = null
+            }
             PlayerBackAction.EXIT_FROM_STILL_WATCHING -> {
                 showStillWatchingDialog = false
                 exitPlayer()
@@ -1177,6 +1221,10 @@ fun QuernPlayerScreen(
                     if (checkShortDurationRejection(rawDur)) return
                     clock.durationMs = rawDur.coerceAtLeast(0L)
                 } else if (playbackState == Player.STATE_ENDED) {
+                    if (seekPreview.active) {
+                        seekPreview = SeekPreviewPolicy.cancel(seekPreview)
+                        previewThumbnailBitmap = null
+                    }
                     val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
                         ?: clock.durationMs.coerceAtLeast(0L)
                     val currentReq = latestRequest
@@ -1391,6 +1439,7 @@ fun QuernPlayerScreen(
         when {
             errorMessage != null -> runCatching { errorPrimaryFocusRequester.requestFocus() }
             showSubtitleSyncBar -> runCatching { syncBarFocusRequester.requestFocus() }
+            controlsVisible && seekPreview.active -> runCatching { seekBarFocusRequester.requestFocus() }
             controlsVisible -> runCatching { playPauseFocusRequester.requestFocus() }
             showSkipRecap -> runCatching { skipRecapFocusRequester.requestFocus() }
             showSkipIntro -> runCatching { skipIntroFocusRequester.requestFocus() }
@@ -1423,6 +1472,42 @@ fun QuernPlayerScreen(
         pendingDialogReturn = false
     }
 
+    // Debounced 250 ms single-flight thumbnail extraction; cancels stale positions automatically
+    LaunchedEffect(
+        seekPreview.active,
+        seekPreview.previewPositionMs,
+        settings.seekPreviewImagesEnabled,
+        thumbnailProvider
+    ) {
+        if (!seekPreview.active) {
+            previewThumbnailBitmap = null
+            return@LaunchedEffect
+        }
+        val targetPos = seekPreview.previewPositionMs
+        thumbnailProvider.getCached(targetPos, seekStepMs)?.let {
+            previewThumbnailBitmap = it
+            return@LaunchedEffect
+        }
+        if (!settings.seekPreviewImagesEnabled || thumbnailProvider.disabledForStream) {
+            previewThumbnailBitmap = null
+            return@LaunchedEffect
+        }
+        delay(SeekPreviewPolicy.EXTRACT_DEBOUNCE_MS)
+        val fmt = exoPlayer.videoFormat
+        val bmp = thumbnailProvider.loadThumbnail(
+            positionMs = targetPos,
+            stepMs = seekStepMs,
+            settingEnabled = settings.seekPreviewImagesEnabled,
+            videoWidth = fmt?.width ?: 0,
+            videoHeight = fmt?.height ?: 0,
+            codecString = fmt?.codecs ?: fmt?.sampleMimeType
+        )
+        if (seekPreview.active) {
+            previewThumbnailBitmap = bmp
+        }
+    }
+
+    val rootLayoutDirection = LocalLayoutDirection.current
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1458,6 +1543,55 @@ fun QuernPlayerScreen(
                     }
                 }
 
+                // While seek preview is active, handle OK/BACK/LEFT/RIGHT at the player root
+                // regardless of which HUD element currently holds focus.
+                val isRtlLayout = rootLayoutDirection == LayoutDirection.Rtl
+                if (seekPreview.active && !anyModalOpen && errorMessage == null) {
+                    val rootAction = SeekPreviewPolicy.resolveRootKeyAction(
+                        previewActive = true,
+                        isOkKey = code == KeyEvent.KEYCODE_DPAD_CENTER ||
+                            code == KeyEvent.KEYCODE_ENTER ||
+                            code == KeyEvent.KEYCODE_NUMPAD_ENTER,
+                        isBackKey = code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE,
+                        isLeftKey = code == KeyEvent.KEYCODE_DPAD_LEFT,
+                        isRightKey = code == KeyEvent.KEYCODE_DPAD_RIGHT,
+                        isRtl = isRtlLayout
+                    )
+                    when (rootAction) {
+                        SeekPreviewRootKeyAction.COMMIT -> {
+                            val committed = SeekPreviewPolicy.commit(seekPreview)
+                            seekPreview = committed.nextState
+                            previewThumbnailBitmap = null
+                            committed.seekTargetMs?.let { targetMs ->
+                                clock.positionMs = targetMs
+                                exoPlayer.seekTo(targetMs)
+                            }
+                            hudInteraction++
+                            return@onPreviewKeyEvent true
+                        }
+                        SeekPreviewRootKeyAction.CANCEL -> {
+                            seekPreview = SeekPreviewPolicy.cancel(seekPreview)
+                            previewThumbnailBitmap = null
+                            return@onPreviewKeyEvent true
+                        }
+                        SeekPreviewRootKeyAction.SCRUB_FORWARD,
+                        SeekPreviewRootKeyAction.SCRUB_BACKWARD -> {
+                            val dir = if (rootAction == SeekPreviewRootKeyAction.SCRUB_FORWARD) 1 else -1
+                            val step = SeekPreviewPolicy.computeStepMs(seekStepMs, keyEvent.nativeKeyEvent.repeatCount)
+                            seekPreview = SeekPreviewPolicy.enterOrMove(
+                                state = seekPreview,
+                                currentPositionMs = exoPlayer.currentPosition,
+                                durationMs = clock.durationMs,
+                                deltaMs = dir * step,
+                                nowMs = SystemClock.elapsedRealtime()
+                            )
+                            runCatching { seekBarFocusRequester.requestFocus() }
+                            return@onPreviewKeyEvent true
+                        }
+                        SeekPreviewRootKeyAction.PASS_THROUGH -> Unit
+                    }
+                }
+
                 // When HUD controls, dialogs, subtitle sync bar, or playback error overlay are visible:
                 // DO NOT intercept DPAD_LEFT / RIGHT / UP / DOWN / CENTER!
                 // Let the TV remote navigate & click every single button freely!
@@ -1467,23 +1601,35 @@ fun QuernPlayerScreen(
 
                 // When HUD is hidden (pure watching mode):
                 when (code) {
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_LEFT -> {
                         // Let the user move between Play Now and Cancel on the Skip Outro card
                         if (showNextEpisodeCard) {
                             false
                         } else {
-                            exoPlayer.seekTo((exoPlayer.currentPosition + seekStepMs).coerceAtMost(clock.durationMs.coerceAtLeast(0L)))
-                            seekToast = "+${seekStepMs / 1000}s"
-                            true
-                        }
-                    }
-                    KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        if (showNextEpisodeCard) {
-                            false
-                        } else {
-                            exoPlayer.seekTo((exoPlayer.currentPosition - seekStepMs).coerceAtLeast(0L))
-                            seekToast = "-${seekStepMs / 1000}s"
-                            true
+                            val dir = SeekPreviewPolicy.resolveDirection(
+                                isRightKey = code == KeyEvent.KEYCODE_DPAD_RIGHT,
+                                isRtl = isRtlLayout
+                            )
+                            val durMs = clock.durationMs
+                            if (SeekPreviewPolicy.canUsePreview(durMs)) {
+                                val step = SeekPreviewPolicy.computeStepMs(seekStepMs, keyEvent.nativeKeyEvent.repeatCount)
+                                seekPreview = SeekPreviewPolicy.enterOrMove(
+                                    state = seekPreview,
+                                    currentPositionMs = exoPlayer.currentPosition,
+                                    durationMs = durMs,
+                                    deltaMs = dir * step,
+                                    nowMs = SystemClock.elapsedRealtime()
+                                )
+                                controlsVisible = true
+                                hudInteraction++
+                                runCatching { seekBarFocusRequester.requestFocus() }
+                                true
+                            } else {
+                                val target = (exoPlayer.currentPosition + dir * seekStepMs).coerceAtLeast(0L)
+                                exoPlayer.seekTo(target)
+                                seekToast = if (dir > 0) "+${seekStepMs / 1000}s" else "-${seekStepMs / 1000}s"
+                                true
+                            }
                         }
                     }
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
@@ -1641,7 +1787,7 @@ fun QuernPlayerScreen(
 
         // Sleek White "⏭ Skip Recap" Pill at Bottom-Left (TV-Remote Focusable & Clickable)
         AnimatedVisibility(
-            visible = showSkipRecap && errorMessage == null,
+            visible = showSkipRecap && errorMessage == null && !seekPreview.active,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(140)),
             modifier = Modifier
@@ -1708,7 +1854,7 @@ fun QuernPlayerScreen(
 
         // Reference-Style Sleek White "⏭ Skip Intro" Pill at Bottom-Left (100% TV-Remote Focusable & Clickable!)
         AnimatedVisibility(
-            visible = showSkipIntro && errorMessage == null,
+            visible = showSkipIntro && errorMessage == null && !seekPreview.active,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(140)),
             modifier = Modifier
@@ -1777,7 +1923,7 @@ fun QuernPlayerScreen(
         }
 
         // Skip Outro & Auto-Play Next Episode Countdown Card (TV-Remote Focusable)
-        if (showNextEpisodeCard && errorMessage == null) {
+        if (showNextEpisodeCard && errorMessage == null && !seekPreview.active) {
             Surface(
                 color = Color(0xEB0A0E16),
                 shape = RoundedCornerShape(18.dp),
@@ -2129,7 +2275,7 @@ fun QuernPlayerScreen(
 
         // Non-focusable double-BACK exit confirmation pill (does not pause playback or steal focus).
         AnimatedVisibility(
-            visible = exitBackPromptAtMs != null && !controlsVisible && !anyModalOpen && errorMessage == null,
+            visible = exitBackPromptAtMs != null && !controlsVisible && !anyModalOpen && errorMessage == null && !seekPreview.active,
             enter = fadeIn(tween(120)),
             exit = fadeOut(tween(150)),
             modifier = Modifier
@@ -2153,28 +2299,123 @@ fun QuernPlayerScreen(
             }
         }
 
-        // Minimalist Bottom Cinema Control Bar (EXACT match to Screenshot #3!)
+        // Cinema HUD: Top-Start Title Block + Shorter Bottom Control Bar (Seek Bar + Time + Icon Buttons)
         AnimatedVisibility(
             visible = controlsVisible && !showSubtitleSyncBar,
             enter = fadeIn(tween(150)),
             exit = fadeOut(tween(140)),
             modifier = Modifier.fillMaxSize()
         ) {
+            val compactControls = LocalQuernLayout.current == QuernLayoutClass.COMPACT
+            var seekBarWidthPx by remember { mutableIntStateOf(0) }
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.Black.copy(alpha = 0.25f),
-                                0.58f to Color.Transparent,
-                                0.80f to Color.Black.copy(alpha = 0.78f),
-                                1.0f to Color.Black.copy(alpha = 0.95f)
-                            )
-                        )
-                    )
+                    .background(PlayerHudBottomGradient)
             ) {
-                // Clean Bottom Control Panel (Title + Stream Subtitle + Thin Progress Bar + 7 Circular Icon Buttons)
+                // Static top gradient behind the top-start title block (black 55% -> transparent over 140 dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp)
+                        .align(Alignment.TopCenter)
+                        .background(PlayerHudTopGradient)
+                )
+
+                // Top-Start Title Block (Title + Stream Meta + ExoPlayer pill), capped at 60% width
+                val headlineTitle = if (!compactEpisodeCode.isNullOrBlank()) {
+                    "${bidiIsolate(request.title)} · $compactEpisodeCode"
+                } else {
+                    bidiIsolate(request.title)
+                }
+                val streamMetaParts = remember(
+                    activeStream.id,
+                    activeStream.qualityBadges,
+                    activeStream.sizeBytes,
+                    activeStream.providerName,
+                    activeStream.title,
+                    activeStream.subtitle
+                ) {
+                    buildList {
+                        activeStream.qualityBadges.take(3).forEach { badge ->
+                            val clean = badge.trim()
+                            if (clean.isNotEmpty()) add(clean)
+                        }
+                        extractCompactSourceSize(activeStream)?.let { add(it) }
+                        activeStream.providerName.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+                        if (isEmpty()) {
+                            activeStream.title.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+                        }
+                    }.distinct().joinToString(" · ")
+                }
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .then(if (compactControls) Modifier.statusBarsPadding() else Modifier)
+                        .padding(start = 26.dp, top = 22.dp)
+                        .fillMaxWidth(0.60f)
+                ) {
+                    Text(
+                        text = headlineTitle,
+                        color = Color.White,
+                        fontSize = 23.sp,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (streamMetaParts.isNotBlank()) {
+                            Text(
+                                text = streamMetaParts,
+                                color = PlayerEpisodeLabelTint,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        }
+                        Surface(
+                            color = Color(0xFF0E2920),
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, LumaGreen.copy(alpha = 0.55f))
+                        ) {
+                            Text(
+                                text = "ExoPlayer",
+                                color = LumaGreen,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Floating Seek Preview Overlay (thumbnail + time + chapter) above the seek marker.
+                // Sibling of the bottom Column so toggling preview never shifts the bar or changes controlBarHeightPx.
+                if (seekPreview.active) {
+                    PlayerSeekPreviewOverlay(
+                        clock = clock,
+                        seekPreview = seekPreview,
+                        previewThumbnail = previewThumbnailBitmap,
+                        effectiveSegments = effectiveSegments,
+                        effectiveChapters = effectiveChapters,
+                        seekBarWidthPx = seekBarWidthPx,
+                        controlBarHeightPx = controlBarHeightPx,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 26.dp)
+                    )
+                }
+
+                // Shorter Bottom Control Bar (Seek Bar + Time + Fixed Hint/Segment Slot + Circular Icon Buttons)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2184,119 +2425,94 @@ fun QuernPlayerScreen(
                                 controlBarHeightPx = size.height
                             }
                         }
-                        .padding(horizontal = 26.dp, vertical = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(horizontal = 26.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    // Title & Compact Stream Metadata (matches Quern PC cinema header)
-                    val headlineTitle = if (!compactEpisodeCode.isNullOrBlank()) {
-                        "${bidiIsolate(request.title)} · $compactEpisodeCode"
-                    } else {
-                        bidiIsolate(request.title)
-                    }
-                    val streamMetaParts = remember(
-                        activeStream.id,
-                        activeStream.qualityBadges,
-                        activeStream.sizeBytes,
-                        activeStream.providerName,
-                        activeStream.title,
-                        activeStream.subtitle
-                    ) {
-                        buildList {
-                            activeStream.qualityBadges.take(3).forEach { badge ->
-                                val clean = badge.trim()
-                                if (clean.isNotEmpty()) add(clean)
-                            }
-                            extractCompactSourceSize(activeStream)?.let { add(it) }
-                            activeStream.providerName.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
-                            if (isEmpty()) {
-                                activeStream.title.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
-                            }
-                        }.distinct().joinToString(" · ")
-                    }
+                    // Row 1: Progress bar + elapsed/total time at the end of the bar row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = headlineTitle,
-                                color = Color.White,
-                                fontSize = 23.sp,
-                                fontFamily = FontFamily.Serif,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (streamMetaParts.isNotBlank()) {
-                                    Text(
-                                        text = streamMetaParts,
-                                        color = PlayerEpisodeLabelTint,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
+                        PlayerSeekBar(
+                            clock = clock,
+                            exoPlayer = exoPlayer,
+                            seekBarFocusRequester = seekBarFocusRequester,
+                            seekStepMs = seekStepMs,
+                            seekPreview = seekPreview,
+                            effectiveSegments = effectiveSegments,
+                            effectiveChapters = effectiveChapters,
+                            onBarWidthChanged = { w ->
+                                if (w > 0 && w != seekBarWidthPx) seekBarWidthPx = w
+                            },
+                            onSeekPreviewChanged = { updated ->
+                                val justEntered = !seekPreview.active && updated.active
+                                seekPreview = updated
+                                if (updated.active) {
+                                    hudInteraction++
+                                    if (justEntered) {
+                                        runCatching { seekBarFocusRequester.requestFocus() }
+                                    }
                                 }
-                                Surface(
-                                    color = Color(0xFF0E2920),
-                                    shape = RoundedCornerShape(999.dp),
-                                    border = BorderStroke(1.dp, LumaGreen.copy(alpha = 0.55f))
-                                ) {
-                                    Text(
-                                        text = "ExoPlayer",
-                                        color = LumaGreen,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            },
+                            onCommitSeek = { targetMs ->
+                                exoPlayer.seekTo(targetMs)
+                                clock.positionMs = targetMs
+                                seekPreview = SeekPreviewPolicy.cancel(seekPreview)
+                                previewThumbnailBitmap = null
+                                hudInteraction++
+                            },
+                            onSeekToast = { seekToast = it },
+                            onTopRowUp = {
+                                if (seekPreview.active) {
+                                    seekPreview = SeekPreviewPolicy.cancel(seekPreview)
+                                    previewThumbnailBitmap = null
+                                    true
+                                } else {
+                                    val hideBar = PlayerBackPolicy.shouldHideControlsOnTopRowUp(
+                                        hasVisibleSkipRecap = showSkipRecap && errorMessage == null,
+                                        hasVisibleSkipIntro = showSkipIntro && errorMessage == null,
+                                        hasVisibleNextEpisodeCard = showNextEpisodeCard && errorMessage == null
                                     )
+                                    if (hideBar) {
+                                        controlsVisible = false
+                                        true
+                                    } else {
+                                        false
+                                    }
                                 }
-                            }
-                        }
-                        Spacer(Modifier.width(12.dp))
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(14.dp))
                         PlayerTimeLabel(clock = clock)
                     }
 
-                    // Segment / chapter label above seek bar (follows scrub position).
-                    PlayerSegmentLabel(
-                        clock = clock,
-                        effectiveSegments = effectiveSegments,
-                        effectiveChapters = effectiveChapters
-                    )
-
-                    // Progress bar. Focusable on TV: UP from the buttons lands here, LEFT/RIGHT
-                    // seek 10 s (30 s while the key is held), OK toggles play/pause.
-                    PlayerSeekBar(
-                        clock = clock,
-                        exoPlayer = exoPlayer,
-                        seekBarFocusRequester = seekBarFocusRequester,
-                        seekStepMs = seekStepMs,
-                        effectiveSegments = effectiveSegments,
-                        effectiveChapters = effectiveChapters,
-                        onSeekToast = { seekToast = it },
-                        onTopRowUp = {
-                            val hideBar = PlayerBackPolicy.shouldHideControlsOnTopRowUp(
-                                hasVisibleSkipRecap = showSkipRecap && errorMessage == null,
-                                hasVisibleSkipIntro = showSkipIntro && errorMessage == null,
-                                hasVisibleNextEpisodeCard = showNextEpisodeCard && errorMessage == null
+                    // Fixed-height slot between seek bar and buttons: shows preview hint or chapter/segment label
+                    // without ever changing the bottom column's height.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(16.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (seekPreview.active && !compactControls) {
+                            Text(
+                                text = qString(R.string.player_seek_preview_hint),
+                                color = PlayerEpisodeLabelTint.copy(alpha = 0.85f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            if (hideBar) {
-                                controlsVisible = false
-                                true
-                            } else {
-                                false
-                            }
+                        } else {
+                            PlayerSegmentLabel(
+                                clock = clock,
+                                effectiveSegments = effectiveSegments,
+                                effectiveChapters = effectiveChapters
+                            )
                         }
-                    )
+                    }
 
-                    val compactControls = LocalQuernLayout.current == QuernLayoutClass.COMPACT
                     val zoomLabel = qString(R.string.playback_aspect_zoom)
                     val stretchLabel = qString(R.string.playback_aspect_stretch)
                     val fitLabel = qString(R.string.playback_aspect_fit)
@@ -3666,7 +3882,8 @@ private fun PlayerTimeLabel(clock: PlayerClockState) {
         text = "${formatDuration(clock.positionMs)} / ${formatDuration(clock.durationMs)}",
         color = PlayerEpisodeLabelTint,
         fontSize = 12.5.sp,
-        fontWeight = FontWeight.SemiBold
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1
     )
 }
 
@@ -3692,12 +3909,97 @@ private fun PlayerSegmentLabel(
             Text(
                 text = segmentLabelText,
                 color = PlayerEpisodeLabelTint,
-                fontSize = 12.5.sp,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
+                overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+/**
+ * Floating seek preview card (optional thumbnail + time + chapter label) positioned above the
+ * preview marker as an overlay, taking zero layout space inside the bottom control column.
+ */
+@Composable
+private fun PlayerSeekPreviewOverlay(
+    clock: PlayerClockState,
+    seekPreview: SeekPreviewState,
+    previewThumbnail: Bitmap?,
+    effectiveSegments: DetectedSkipSegments,
+    effectiveChapters: List<MediaChapter>,
+    seekBarWidthPx: Int,
+    controlBarHeightPx: Int,
+    modifier: Modifier = Modifier
+) {
+    val durMs = clock.durationMs
+    if (!seekPreview.active || !SeekPreviewPolicy.canUsePreview(durMs)) return
+    val safeDuration = durMs.coerceAtLeast(1L)
+    val density = LocalDensity.current
+    val previewFraction = (seekPreview.previewPositionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    val previewDisplay = remember(seekPreview.previewPositionMs, effectiveSegments, effectiveChapters) {
+        SkipSegmentPolicy.resolveChapterOrSegmentDisplay(
+            seekPreview.previewPositionMs,
+            effectiveSegments,
+            effectiveChapters
+        )
+    }
+    val previewChapterLabel = previewDisplay?.customChapterName ?: when (previewDisplay?.label) {
+        SkipSegmentPolicy.PlayerSegmentLabel.RECAP -> qString(R.string.player_segment_recap)
+        SkipSegmentPolicy.PlayerSegmentLabel.INTRO -> qString(R.string.player_segment_intro)
+        SkipSegmentPolicy.PlayerSegmentLabel.CREDITS -> qString(R.string.player_segment_credits)
+        SkipSegmentPolicy.PlayerSegmentLabel.MAIN -> qString(R.string.player_segment_main)
+        null -> null
+    }
+    val cardWidth = if (previewThumbnail != null) 188.dp else 132.dp
+    val cardWidthPx = with(density) { cardWidth.roundToPx() }
+    val bottomLiftPx = (controlBarHeightPx - with(density) { 10.dp.roundToPx() }).coerceAtLeast(0)
+    // Modifier.offset mirrors positive X automatically in RTL (Start -> End), matching Canvas xFor().
+    val rawXPx = (seekBarWidthPx * previewFraction).toInt() - cardWidthPx / 2
+    val maxXPx = (seekBarWidthPx - cardWidthPx).coerceAtLeast(0)
+    val clampedXPx = rawXPx.coerceIn(0, maxXPx)
+
+    Surface(
+        color = Color(0xEB0A0E16),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.28f)),
+        modifier = modifier
+            .offset { IntOffset(clampedXPx, -bottomLiftPx) }
+            .width(cardWidth)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(6.dp)
+        ) {
+            if (previewThumbnail != null) {
+                Image(
+                    bitmap = previewThumbnail.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(98.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                )
+                Spacer(Modifier.height(5.dp))
+            }
+            Text(
+                text = formatDuration(seekPreview.previewPositionMs),
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+            if (!previewChapterLabel.isNullOrBlank()) {
+                Text(
+                    text = previewChapterLabel,
+                    color = PlayerEpisodeLabelTint,
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -3708,10 +4010,15 @@ private fun PlayerSeekBar(
     exoPlayer: ExoPlayer,
     seekBarFocusRequester: FocusRequester,
     seekStepMs: Long,
+    seekPreview: SeekPreviewState,
     effectiveSegments: DetectedSkipSegments,
     effectiveChapters: List<MediaChapter>,
+    onBarWidthChanged: (Int) -> Unit = {},
+    onSeekPreviewChanged: (SeekPreviewState) -> Unit,
+    onCommitSeek: (Long) -> Unit,
     onSeekToast: (String) -> Unit,
-    onTopRowUp: () -> Boolean
+    onTopRowUp: () -> Boolean,
+    modifier: Modifier = Modifier
 ) {
     val posMs = clock.positionMs
     val durMs = clock.durationMs
@@ -3723,32 +4030,50 @@ private fun PlayerSeekBar(
         SkipSegmentPolicy.computeSegmentMarkerFractions(durMs, effectiveSegments, effectiveChapters)
     }
     var seekBarFocused by remember { mutableStateOf(false) }
+
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
             .height(seekBarHeight)
+            .onSizeChanged { onBarWidthChanged(it.width) }
             .focusRequester(seekBarFocusRequester)
             .onFocusChanged { seekBarFocused = it.isFocused }
             .onKeyEvent { ev ->
                 if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
                 val native = ev.nativeKeyEvent
-                val step = if (native.repeatCount >= 6) seekStepMs * 3 else seekStepMs
-                val forwardKey = if (isRtl) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
-                val backwardKey = if (isRtl) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
                 when (native.keyCode) {
-                    forwardKey, backwardKey -> {
-                        val delta = if (native.keyCode == forwardKey) step else -step
-                        val maxPos = clock.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
-                        val target = (exoPlayer.currentPosition + delta).coerceIn(0L, maxPos)
-                        exoPlayer.seekTo(target)
-                        clock.positionMs = target
-                        onSeekToast(if (delta > 0) "+${step / 1000}s" else "-${step / 1000}s")
+                    KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        val dir = SeekPreviewPolicy.resolveDirection(
+                            isRightKey = native.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT,
+                            isRtl = isRtl
+                        )
+                        val step = SeekPreviewPolicy.computeStepMs(seekStepMs, native.repeatCount)
+                        if (SeekPreviewPolicy.canUsePreview(durMs)) {
+                            onSeekPreviewChanged(
+                                SeekPreviewPolicy.enterOrMove(
+                                    state = seekPreview,
+                                    currentPositionMs = exoPlayer.currentPosition,
+                                    durationMs = durMs,
+                                    deltaMs = dir * step,
+                                    nowMs = SystemClock.elapsedRealtime()
+                                )
+                            )
+                        } else {
+                            val target = (exoPlayer.currentPosition + dir * step).coerceAtLeast(0L)
+                            exoPlayer.seekTo(target)
+                            clock.positionMs = target
+                            onSeekToast(if (dir > 0) "+${step / 1000}s" else "-${step / 1000}s")
+                        }
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_UP -> onTopRowUp()
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        if (seekPreview.active) {
+                            val committed = SeekPreviewPolicy.commit(seekPreview)
+                            committed.seekTargetMs?.let { onCommitSeek(it) }
+                        } else {
+                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        }
                         true
                     }
                     else -> false
@@ -3759,6 +4084,8 @@ private fun PlayerSeekBar(
         val progressFraction = (posMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
         val bufferedFraction = (exoPlayer.bufferedPosition.coerceAtLeast(0L).toFloat() / safeDuration.toFloat())
             .coerceIn(0f, 1f)
+        val originFraction = (seekPreview.originPositionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+        val previewFraction = (seekPreview.previewPositionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -3771,16 +4098,13 @@ private fun PlayerSeekBar(
             val endPadPx = size.width - thumbRadiusPx
             val usableWidth = (endPadPx - startPadPx).coerceAtLeast(1f)
             val trackStartX = if (isRtl) endPadPx else startPadPx
-            val bufferedX = if (isRtl) {
-                endPadPx - usableWidth * bufferedFraction
+            fun xFor(fraction: Float): Float = if (isRtl) {
+                endPadPx - usableWidth * fraction
             } else {
-                startPadPx + usableWidth * bufferedFraction
+                startPadPx + usableWidth * fraction
             }
-            val thumbX = if (isRtl) {
-                endPadPx - usableWidth * progressFraction
-            } else {
-                startPadPx + usableWidth * progressFraction
-            }
+            val bufferedX = xFor(bufferedFraction)
+            val liveX = xFor(progressFraction)
 
             drawLine(
                 color = Color.White.copy(alpha = 0.20f),
@@ -3804,12 +4128,12 @@ private fun PlayerSeekBar(
                 val gradientBrush = Brush.horizontalGradient(
                     colors = listOf(PlayerTimelinePlayedStart, PlayerTimelinePlayedEnd),
                     startX = trackStartX,
-                    endX = thumbX
+                    endX = liveX
                 )
                 drawLine(
                     brush = gradientBrush,
                     start = Offset(trackStartX, cy),
-                    end = Offset(thumbX, cy),
+                    end = Offset(liveX, cy),
                     strokeWidth = trackHeightPx,
                     cap = StrokeCap.Round
                 )
@@ -3819,11 +4143,7 @@ private fun PlayerSeekBar(
                 val tickWidthPx = 2.dp.toPx()
                 val halfTrackPx = trackHeightPx / 2f
                 for (fraction in segmentMarkerFractions) {
-                    val markerX = if (isRtl) {
-                        endPadPx - usableWidth * fraction
-                    } else {
-                        startPadPx + usableWidth * fraction
-                    }
+                    val markerX = xFor(fraction)
                     drawLine(
                         color = Color.Black.copy(alpha = 0.85f),
                         start = Offset(markerX, cy - halfTrackPx),
@@ -3834,23 +4154,69 @@ private fun PlayerSeekBar(
                 }
             }
 
-            drawCircle(
-                color = Color.White.copy(alpha = if (seekBarFocused) 0.36f else 0.24f),
-                radius = thumbRadiusPx + (if (seekBarFocused) 4.dp else 2.5.dp).toPx(),
-                center = Offset(thumbX, cy)
-            )
-            drawCircle(
-                color = Color.White,
-                radius = thumbRadiusPx,
-                center = Offset(thumbX, cy)
-            )
+            if (seekPreview.active && SeekPreviewPolicy.canUsePreview(durMs)) {
+                // Fixed tick at the original position where BACK returns
+                val originX = xFor(originFraction)
+                drawLine(
+                    color = Color.White.copy(alpha = 0.90f),
+                    start = Offset(originX, cy - 8.dp.toPx()),
+                    end = Offset(originX, cy + 8.dp.toPx()),
+                    strokeWidth = 2.5.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                // Preview scrub marker
+                val previewX = xFor(previewFraction)
+                drawCircle(
+                    color = PlayerTimelinePlayedEnd.copy(alpha = 0.42f),
+                    radius = thumbRadiusPx + 5.dp.toPx(),
+                    center = Offset(previewX, cy)
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = thumbRadiusPx,
+                    center = Offset(previewX, cy)
+                )
+            } else {
+                drawCircle(
+                    color = Color.White.copy(alpha = if (seekBarFocused) 0.36f else 0.24f),
+                    radius = thumbRadiusPx + (if (seekBarFocused) 4.dp else 2.5.dp).toPx(),
+                    center = Offset(liveX, cy)
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = thumbRadiusPx,
+                    center = Offset(liveX, cy)
+                )
+            }
         }
         Slider(
-            value = progressFraction,
+            value = if (seekPreview.active && SeekPreviewPolicy.canUsePreview(durMs)) previewFraction else progressFraction,
             onValueChange = { fraction ->
                 val target = (fraction * safeDuration).toLong()
-                clock.positionMs = target
-                exoPlayer.seekTo(target)
+                if (SeekPreviewPolicy.canUsePreview(durMs)) {
+                    onSeekPreviewChanged(
+                        SeekPreviewPolicy.onTouchDrag(
+                            state = seekPreview,
+                            currentPositionMs = exoPlayer.currentPosition,
+                            targetPositionMs = target,
+                            durationMs = durMs,
+                            nowMs = SystemClock.elapsedRealtime()
+                        )
+                    )
+                } else {
+                    clock.positionMs = target
+                    exoPlayer.seekTo(target)
+                }
+            },
+            onValueChangeFinished = {
+                if (seekPreview.active) {
+                    val released = SeekPreviewPolicy.onTouchRelease(seekPreview)
+                    if (released.seekTargetMs != null) {
+                        onCommitSeek(released.seekTargetMs)
+                    } else {
+                        onSeekPreviewChanged(released.nextState)
+                    }
+                }
             },
             colors = SliderDefaults.colors(
                 thumbColor = Color.Transparent,

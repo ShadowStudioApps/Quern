@@ -88,6 +88,26 @@ class PlayerBackPolicyTest {
     }
 
     @Test
+    fun `seek preview mode is the first BACK layer before hiding controls`() {
+        assertEquals(
+            PlayerBackAction.CANCEL_SEEK_PREVIEW,
+            PlayerBackPolicy.resolveBackAction(
+                PlayerBackState(isSeekPreviewActive = true, controlsVisible = true),
+                lastExitPromptAtMs = 900L,
+                nowMs = 1_000L
+            )
+        )
+        assertEquals(
+            PlayerBackAction.HIDE_CONTROLS,
+            PlayerBackPolicy.resolveBackAction(
+                PlayerBackState(isSeekPreviewActive = false, controlsVisible = true),
+                lastExitPromptAtMs = 900L,
+                nowMs = 1_000L
+            )
+        )
+    }
+
+    @Test
     fun `error overlay, still watching, and end of season card exit immediately`() {
         assertEquals(
             PlayerBackAction.EXIT_PLAYER,
@@ -207,10 +227,29 @@ class PlayerBackPolicyTest {
     }
 
     @Test
+    fun `shorter control bar produces smaller skip lift`() {
+        val tallBarLift = PlayerBackPolicy.computeSkipOverlayExtraLiftPx(
+            controlsVisible = true,
+            controlBarHeightPx = 420,
+            baseBottomPx = 64,
+            gapPx = 24
+        )
+        val shortBarLift = PlayerBackPolicy.computeSkipOverlayExtraLiftPx(
+            controlsVisible = true,
+            controlBarHeightPx = 252,
+            baseBottomPx = 64,
+            gapPx = 24
+        )
+        assertTrue(shortBarLift < tallBarLift)
+        assertEquals(212, shortBarLift)
+        assertEquals(252 + 24, 64 + shortBarLift)
+    }
+
+    @Test
     fun `subtitle bottom padding raises when skip overlay sits above visible control bar`() {
         assertEquals(0.08f, PlayerBackPolicy.subtitleBottomPaddingFraction(false, false, 0.08f), 0.0001f)
         assertEquals(0.08f, PlayerBackPolicy.subtitleBottomPaddingFraction(false, true, 0.08f), 0.0001f)
-        assertEquals(0.28f, PlayerBackPolicy.subtitleBottomPaddingFraction(true, false, 0.08f), 0.0001f)
-        assertEquals(0.40f, PlayerBackPolicy.subtitleBottomPaddingFraction(true, true, 0.08f), 0.0001f)
+        assertEquals(0.25f, PlayerBackPolicy.subtitleBottomPaddingFraction(true, false, 0.08f), 0.0001f)
+        assertEquals(0.35f, PlayerBackPolicy.subtitleBottomPaddingFraction(true, true, 0.08f), 0.0001f)
     }
 }
