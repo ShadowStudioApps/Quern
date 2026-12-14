@@ -44,8 +44,9 @@ let swept = false;
 export function landing(el, signedIn) {
   const crystal = el("div",{class:swept ? "crystal" : "crystal sweep"},[
     el("picture",{},[
-      el("source",{type:"image/webp",srcset:"/assets/icon-512.webp"}),
-      el("img",{src:"/assets/icon-192.png",alt:"",width:512,height:512,fetchpriority:"high"})
+      el("source",{type:"image/webp",srcset:"/assets/hero-640.webp 640w, /assets/hero-1024.webp 1024w",
+        sizes:"(max-width: 760px) min(54vw, 260px), min(34vw, 460px)"}),
+      el("img",{src:"/assets/hero-1024.jpg",alt:"",width:1024,height:1024,fetchpriority:"high"})
     ])
   ]);
   swept = true;
