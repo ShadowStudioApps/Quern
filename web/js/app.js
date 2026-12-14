@@ -1,3 +1,4 @@
+import { pluginsView, newPluginViewState } from "./plugin-view.js";
 import { landing, newsPage } from "./public.js";
 import { repo } from "./releases.js";
 import { saveCollection, sectionFromRow } from "./collections.js";
@@ -25,6 +26,7 @@ import {
   changePasswordReencryptAll,
   loadDashboardData,
   saveAddonsWithTransform,
+  savePlugins,
   verifyEncKeyAgainstRows,
 } from "./sync.js";
 import {
@@ -55,6 +57,8 @@ const appState = {
 
   loadingDashboard: false,
   addonsSection: null,
+  plugins: null,
+  pluginView: newPluginViewState(),
   profiles: [],
   devices: [],
   manifestsByUrl: new Map(),
@@ -80,7 +84,7 @@ function resolveInitialRoute() {
 
 function readAccountPath() {
   const part = location.pathname.split("/")[2];
-  appState.activeTab = ["home","profiles","collections","security"].includes(part) ? part : "addons";
+  appState.activeTab = ["plugins","home","profiles","collections","security"].includes(part) ? part : "addons";
   appState.authView = ["signup","forgot"].includes(part) ? part : "signin";
 }
 
@@ -121,7 +125,7 @@ function el(tag, attrs = {}, children = []) {
 }
 
 function mapApiError(err) {
-  if (err instanceof UndecryptableError) return t("undecryptableBody");
+  if (err instanceof UndecryptableError) return t(err.section === "plugins" ? "pluginUnreadable" : "undecryptableBody");
   if (err instanceof ApiError) {
     switch (err.code) {
       case "INVALID_EMAIL":
@@ -185,6 +189,8 @@ async function fetchDashboard() {
     const data = await loadDashboardData(session.userId, appState.encKeyBytes);
     if (appState.session !== session) return;
     appState.addonsSection = data.addonsSection;
+    appState.plugins = data.plugins;
+    appState.pluginView = newPluginViewState();
     appState.profiles = data.profiles;
     appState.pins = data.pins;
     try { appState.collections = sectionFromRow(data.collectionsRow); }
@@ -232,6 +238,8 @@ function clearLocalCredentials() {
   appState.session = null;
   appState.loadingDashboard = false;
   appState.addonsSection = null;
+  appState.plugins = null;
+  appState.pluginView = newPluginViewState();
   appState.profiles = [];
   appState.pins = appState.collections = null;
   appState.devices = [];
@@ -879,11 +887,35 @@ function renderPrivacyPage() {
 
 // ------------------------------------------------------------------ Dashboard
 
+async function commitPlugins(edits,added = false) {
+  const {session,encKeyBytes,plugins,pluginView} = appState;
+  if (!session || !encKeyBytes || !plugins || appState.busy) return;
+  appState.busy = true;
+  appState.statusBanner = {kind:"ok",text:t("saving")};
+  render();
+  try {
+    const result = await savePlugins(session.userId,encKeyBytes,plugins,edits);
+    if (appState.session !== session) return;
+    appState.plugins = result;
+    if (added) {
+      pluginView.url = "";
+      pluginView.preview = null;
+    }
+    appState.statusBanner = result.conflict ? {kind:"warn",text:t("conflictReloaded")} : {kind:"ok",text:t("saved")};
+  } catch (err) {
+    if (appState.session === session) appState.statusBanner = {kind:"error",text:mapApiError(err)};
+  } finally {
+    appState.busy = false;
+    render();
+  }
+}
+
 function renderDashboard() {
   const container = el("div");
 
   const tabs = [
     { id: "addons", label: t("navAddons") },
+    { id: "plugins", label: t("pluginsHead") },
     { id: "home", label: t("navHomeRows") },
     { id: "collections", label: t("sets") },
     { id: "profiles", label: t("navProfilesDevices") },
@@ -923,6 +955,8 @@ function renderDashboard() {
 
   if (appState.activeTab === "addons") {
     container.appendChild(renderAddonsTab());
+  } else if (appState.activeTab === "plugins") {
+    container.appendChild(pluginsView(el,appState.plugins,appState.pluginView,appState.busy,commitPlugins,attachDragReorder));
   } else if (appState.activeTab === "home") {
     container.appendChild(renderHomeRowsTab());
   } else if (appState.activeTab === "collections") {

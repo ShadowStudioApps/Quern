@@ -9,6 +9,7 @@
  *   row with new key -> updates Supabase password; aborts without changing password if any step fails.
  */
 
+import { parsePlugins, serializePlugins, mergeRecords } from "./plugins.js";
 import { readPins } from "./pins.js";
 import { SYNC_TABLE, WEB_DEVICE_ID } from "./config.js";
 import { decryptPayload, encryptPayload } from "./crypto.js";
@@ -330,6 +331,38 @@ export async function saveAddonsWithTransform({
   };
 }
 
+export async function readPluginSection(row,key) {
+  if (!row) return {revision:0,state:{formatVersion:1,repositories:[]}};
+  const revision = Number(row.revision);
+  if (row.encrypted !== true || !Number.isSafeInteger(revision) || revision <= 0)
+    throw new UndecryptableError("plugins");
+  const text = await decryptPayload(row.payload,key);
+  if (!text) throw new UndecryptableError("plugins");
+  return {revision,state:parsePlugins(text)};
+}
+
+// Keep the original edit timestamps on retry. A newer device edit must win.
+export async function savePlugins(userId,key,current,edits,transport = defaultSyncTransport) {
+  if (!current?.state) throw new UndecryptableError("plugins");
+  let base = current;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const repositories = mergeRecords([...base.state.repositories,...edits]);
+    const text = serializePlugins({...base.state,repositories});
+    if (attempt && text === serializePlugins(base.state)) return {...base,conflict:true};
+    const payload = await encryptPayload(text,key);
+    try {
+      const revision = base.revision === 0
+        ? await transport.insertSectionRow(userId,"plugins",payload,true)
+        : await transport.patchSectionRow(userId,"plugins",base.revision,payload,true);
+      return {revision,state:parsePlugins(text),conflict:attempt > 0};
+    } catch (error) {
+      if (!(error instanceof ConflictError)) throw error;
+      base = await readPluginSection(await transport.fetchSectionRow(userId,"plugins"),key);
+    }
+  }
+  return {...base,conflict:true};
+}
+
 /**
  * Loads overview data for the signed-in dashboard:
  * addons (encrypted), profiles (plaintext), devices (`device_*`, plaintext), plus any encrypted rows count.
@@ -390,7 +423,8 @@ export async function loadDashboardData(userId, encKeyBytes, transport = default
 
   const encryptedRows = rows.filter((r) => r.encrypted);
   const pins = await readPins(bySection.get("secrets"),encKeyBytes);
-  return { addonsSection, profiles, pins, collectionsRow:bySection.get("collections"), devices, encryptedRowCount: encryptedRows.length };
+  const plugins = await readPluginSection(bySection.get("plugins"),encKeyBytes).catch(()=>null);
+  return { addonsSection, plugins, profiles, pins, collectionsRow:bySection.get("collections"), devices, encryptedRowCount: encryptedRows.length };
 }
 
 /**

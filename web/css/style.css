@@ -486,3 +486,28 @@ h3 {
     padding: 12px;
   }
 }
+
+.plugin-panel { overflow-wrap:anywhere }
+.plugin-panel .inline-form { align-items:center; gap:8px }
+.plugin-panel form { margin-top:8px }
+.plugin-panel form .input { min-width:0 }
+.plugin-panel [aria-live]:not(:empty) { margin-top:14px; color:var(--accent) }
+.plugin-preview { display:grid; gap:10px }
+.plugin-preview [dir=ltr] { max-height:8em; overflow:auto }
+.plugin-panel details { flex-basis:100%; min-width:0; border-top:1px solid var(--border) }
+.plugin-panel summary { cursor:pointer; padding-top:10px; font-size:14px; color:var(--accent) }
+.plugin-option,.plugin-toggle { display:flex; align-items:center; gap:10px }
+.plugin-option { justify-content:space-between; margin-top:12px }
+.plugin-toggle { cursor:pointer; font-size:14px; margin:0; min-height:32px; flex-shrink:0 }
+.plugin-toggle input { appearance:none; width:36px; height:21px; border-radius:12px; padding:3px;
+  margin:0; background:#526070; cursor:pointer }
+.plugin-toggle input::before { content:""; display:block; width:15px; height:15px; border-radius:50%; background:white }
+.plugin-toggle input:checked { background:var(--ruby) }
+.plugin-toggle input:checked::before { margin-inline-start:auto }
+.plugin-toggle input:disabled { opacity:.6 }
+@media(max-width:600px) {
+  .plugin-panel .btn-primary, .plugin-panel .list-item .inline-form { width:100% }
+  .plugin-panel .list-item .inline-form .plugin-toggle { flex-basis:100% }
+  .plugin-panel .list-item .btn { flex:1; padding-inline:6px }
+  .plugin-panel .item-main { flex-basis:70% }
+}
