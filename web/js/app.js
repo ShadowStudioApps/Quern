@@ -1,0 +1,1683 @@
+import {
+  MIN_PASSWORD_LENGTH,
+  deriveKeys,
+  normalizeEmail,
+} from "./crypto.js";
+import {
+  ApiError,
+  clearSession,
+  consumeAuthRedirectParams,
+  getUserFromAccessToken,
+  loadSession,
+  requestPasswordReset,
+  resendConfirmation,
+  signInWithAuthSecret,
+  signOutRemoteAndClear,
+  signUpWithAuthSecret,
+  updateUserPassword,
+} from "./supabase.js";
+import {
+  UndecryptableError,
+  changePasswordReencryptAll,
+  loadDashboardData,
+  saveAddonsWithTransform,
+  verifyEncKeyAgainstRows,
+} from "./sync.js";
+import {
+  buildHomeRowsModel,
+  extractHost,
+  fetchManifestInBrowser,
+  isHomeEligibleCatalog,
+  normalizeManifestUrl,
+} from "./addons.js";
+import { applyDocumentDirection, getLang, t, toggleLang } from "./i18n.js";
+
+const EMAIL_REGEX = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+// In-memory state ONLY for encKeyBytes (never persisted to storage).
+const appState = {
+  route: resolveInitialRoute(),
+  authView: "signin", // "signin" | "signup" | "forgot" | "check_email"
+  pendingConfirmEmail: "",
+  activeTab: "addons", // "addons" | "home" | "profiles" | "security"
+  session: loadSession(),
+  encKeyBytes: null,
+  redirectParams: consumeAuthRedirectParams(),
+  resetRecoveryToken: "",
+  resetEmailPrefill: "",
+  resetDone: false,
+
+  loadingDashboard: false,
+  addonsSection: null,
+  profiles: [],
+  devices: [],
+  manifestsByUrl: new Map(),
+  loadingManifests: false,
+
+  revealedUrls: new Set(),
+  pendingRemoveUrl: null,
+  addPreview: null, // { manifestUrl, ok, manifest?, error?, reason? }
+
+  statusBanner: null, // { kind: "ok"|"warn"|"error", text: string }
+  busy: false,
+};
+
+function resolveInitialRoute() {
+  const path = (globalThis.location?.pathname || "/").replace(/\/+$/, "") || "/";
+  if (path === "/confirmed") return "confirmed";
+  if (path === "/reset") return "reset";
+  if (path === "/privacy") return "privacy";
+  return "home";
+}
+
+function navigate(path) {
+  if (globalThis.history?.pushState) {
+    globalThis.history.pushState(null, "", path);
+  }
+  appState.route = resolveInitialRoute();
+  appState.statusBanner = null;
+  render();
+}
+
+function el(tag, attrs = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") node.className = v;
+    else if (k === "text") node.textContent = v;
+    else if (k.startsWith("on") && typeof v === "function") {
+      node.addEventListener(k.slice(2).toLowerCase(), v);
+    } else if (v === true) {
+      node.setAttribute(k, "");
+    } else {
+      node.setAttribute(k, String(v));
+    }
+  }
+  const list = Array.isArray(children) ? children : [children];
+  for (const child of list) {
+    if (child === null || child === undefined || child === false) continue;
+    if (typeof child === "string") {
+      node.appendChild(document.createTextNode(child));
+    } else {
+      node.appendChild(child);
+    }
+  }
+  return node;
+}
+
+function mapApiError(err) {
+  if (err instanceof UndecryptableError) return t("undecryptableBody");
+  if (err instanceof ApiError) {
+    switch (err.code) {
+      case "INVALID_EMAIL":
+        return t("errInvalidEmail");
+      case "WEAK_PASSWORD":
+        return t("errShortPassword");
+      case "WRONG_CREDENTIALS":
+        return t("errWrongCredentials");
+      case "EMAIL_NOT_CONFIRMED":
+        return t("errEmailNotConfirmed");
+      case "RATE_LIMITED":
+        return t("errRateLimited");
+      case "NETWORK":
+        return t("errNetwork");
+      case "USER_EXISTS":
+        return t("errUserExists");
+      default:
+        return t("errServer");
+    }
+  }
+  return t("errServer");
+}
+
+function argbToCssHex(argb) {
+  const rgb = (Number(argb) >>> 0) & 0xffffff;
+  return "#" + rgb.toString(16).padStart(6, "0");
+}
+
+function formatLastSeen(ms) {
+  if (!ms || ms <= 0) return "—";
+  try {
+    return new Intl.DateTimeFormat(getLang() === "ar" ? "ar" : "en", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toISOString().slice(0, 16).replace("T", " ");
+  }
+}
+
+async function fetchDashboard() {
+  if (!appState.session || !appState.encKeyBytes) return;
+  appState.loadingDashboard = true;
+  render();
+  try {
+    const data = await loadDashboardData(appState.session.userId, appState.encKeyBytes);
+    appState.addonsSection = data.addonsSection;
+    appState.profiles = data.profiles;
+    appState.devices = data.devices;
+    appState.loadingDashboard = false;
+    render();
+    if (data.addonsSection.readable && data.addonsSection.state) {
+      loadMissingManifests(data.addonsSection.state.addons);
+    }
+  } catch (err) {
+    appState.loadingDashboard = false;
+    if (err instanceof ApiError && err.code === "WRONG_CREDENTIALS") {
+      clearLocalCredentials();
+    }
+    appState.statusBanner = { kind: "error", text: mapApiError(err) };
+    render();
+  }
+}
+
+async function loadMissingManifests(addons) {
+  const enabled = (addons || []).filter((a) => a.enabled !== false);
+  const missing = enabled.filter((a) => !appState.manifestsByUrl.has(a.manifestUrl));
+  if (missing.length === 0) return;
+  appState.loadingManifests = true;
+  render();
+  await Promise.all(
+    missing.map(async (addon) => {
+      const res = await fetchManifestInBrowser(addon.manifestUrl, 8000);
+      if (res.ok) {
+        appState.manifestsByUrl.set(addon.manifestUrl, res.manifest);
+      }
+    })
+  );
+  appState.loadingManifests = false;
+  render();
+}
+
+function clearLocalCredentials() {
+  if (appState.encKeyBytes) {
+    appState.encKeyBytes.fill(0);
+    appState.encKeyBytes = null;
+  }
+  clearSession();
+  appState.session = null;
+  appState.addonsSection = null;
+  appState.profiles = [];
+  appState.devices = [];
+  appState.manifestsByUrl.clear();
+  appState.revealedUrls.clear();
+  appState.pendingRemoveUrl = null;
+  appState.addPreview = null;
+}
+
+async function handleSignOut() {
+  appState.busy = true;
+  render();
+  try {
+    await signOutRemoteAndClear();
+  } finally {
+    clearLocalCredentials();
+    appState.busy = false;
+    appState.authView = "signin";
+    appState.statusBanner = null;
+    navigate("/");
+  }
+}
+
+async function commitAddonsChange(applyChange) {
+  if (!appState.session || !appState.encKeyBytes || !appState.addonsSection) return;
+  appState.busy = true;
+  appState.statusBanner = { kind: "ok", text: t("saving") };
+  render();
+  try {
+    const res = await saveAddonsWithTransform({
+      userId: appState.session.userId,
+      encKeyBytes: appState.encKeyBytes,
+      currentRevision: appState.addonsSection.revision,
+      currentState: appState.addonsSection.state,
+      readable: appState.addonsSection.readable,
+      applyChange,
+    });
+    appState.addonsSection = {
+      ...appState.addonsSection,
+      revision: res.revision,
+      state: res.state,
+    };
+    appState.statusBanner =
+      res.status === "conflict_reloaded"
+        ? { kind: "warn", text: t("conflictReloaded") }
+        : { kind: "ok", text: t("saved") };
+    appState.busy = false;
+    render();
+    loadMissingManifests(res.state.addons);
+  } catch (err) {
+    appState.busy = false;
+    appState.statusBanner = { kind: "error", text: mapApiError(err) };
+    render();
+  }
+}
+
+// ------------------------------------------------------------------ Topbar & Footer
+
+function renderTopbar() {
+  const actions = [];
+  if (appState.session) {
+    actions.push(
+      el("span", { class: "user-pill", title: appState.session.email, text: appState.session.email })
+    );
+    actions.push(
+      el("button", {
+        type: "button",
+        class: "btn btn-sm",
+        disabled: appState.busy,
+        text: t("signOut"),
+        onClick: handleSignOut,
+      })
+    );
+  }
+  actions.push(
+    el("button", {
+      type: "button",
+      class: "btn btn-sm btn-ghost",
+      text: t("langSwitch"),
+      onClick: () => {
+        toggleLang();
+        render();
+      },
+    })
+  );
+
+  return el("header", { class: "topbar" }, [
+    el("div", { class: "topbar-inner" }, [
+      el(
+        "a",
+        {
+          href: "/",
+          class: "brand",
+          onClick: (e) => {
+            e.preventDefault();
+            navigate("/");
+          },
+        },
+        [
+          el("span", { class: "brand-mark", "aria-hidden": "true", text: "Q" }),
+          el("span", { class: "brand-wordmark", text: t("wordmark") }),
+        ]
+      ),
+      el("div", { class: "topbar-actions" }, actions),
+    ]),
+  ]);
+}
+
+function renderFooter() {
+  return el("footer", { class: "footer" }, [
+    el("div", { class: "footer-inner" }, [
+      el("span", { text: t("privacyUpdated") }),
+      el("a", {
+        href: "/privacy",
+        text: t("navPrivacy"),
+        onClick: (e) => {
+          e.preventDefault();
+          navigate("/privacy");
+        },
+      }),
+    ]),
+  ]);
+}
+
+function renderBanner(banner) {
+  if (!banner) return null;
+  const cls =
+    banner.kind === "error"
+      ? "banner banner-error"
+      : banner.kind === "warn"
+      ? "banner banner-warn"
+      : "banner banner-ok";
+  return el("div", { class: cls, role: "status" }, [
+    banner.title ? el("strong", { text: banner.title }) : null,
+    el("span", { text: banner.text }),
+  ]);
+}
+
+// ------------------------------------------------------------------ Auth Pages
+
+function renderAuthPages() {
+  const wrap = el("div", { class: "auth-wrap" });
+  const card = el("section", { class: "card" });
+
+  if (appState.authView === "check_email") {
+    card.appendChild(el("h1", { text: t("checkEmailTitle") }));
+    card.appendChild(
+      el("p", {
+        class: "subtitle",
+        text: t("checkEmailBody", { email: appState.pendingConfirmEmail }),
+      })
+    );
+    if (appState.statusBanner) card.appendChild(renderBanner(appState.statusBanner));
+    card.appendChild(
+      el("div", { class: "row-actions" }, [
+        el("button", {
+          type: "button",
+          class: "btn btn-primary",
+          disabled: appState.busy,
+          text: t("resendEmailButton"),
+          onClick: async () => {
+            appState.busy = true;
+            render();
+            try {
+              await resendConfirmation(appState.pendingConfirmEmail);
+              appState.statusBanner = { kind: "ok", text: t("resendSent") };
+            } catch (err) {
+              appState.statusBanner = { kind: "error", text: mapApiError(err) };
+            } finally {
+              appState.busy = false;
+              render();
+            }
+          },
+        }),
+        el("button", {
+          type: "button",
+          class: "btn",
+          text: t("backToSignIn"),
+          onClick: () => {
+            appState.authView = "signin";
+            appState.statusBanner = null;
+            render();
+          },
+        }),
+      ])
+    );
+    wrap.appendChild(card);
+    return wrap;
+  }
+
+  if (appState.authView === "forgot") {
+    card.appendChild(el("h1", { text: t("forgotTitle") }));
+    card.appendChild(
+      el("div", { class: "banner banner-warn" }, [
+        el("strong", { text: t("forgotWarningTitle") }),
+        el("span", { text: t("forgotWarningBody") }),
+      ])
+    );
+    if (appState.statusBanner) card.appendChild(renderBanner(appState.statusBanner));
+
+    const emailInput = el("input", {
+      id: "forgot-email",
+      type: "email",
+      class: "input input-ltr",
+      autocomplete: "email",
+      required: true,
+      placeholder: t("emailPlaceholder"),
+    });
+    const form = el(
+      "form",
+      {
+        onSubmit: async (e) => {
+          e.preventDefault();
+          const email = normalizeEmail(emailInput.value);
+          if (!EMAIL_REGEX.test(email)) {
+            appState.statusBanner = { kind: "error", text: t("errInvalidEmail") };
+            render();
+            return;
+          }
+          appState.busy = true;
+          appState.statusBanner = null;
+          render();
+          try {
+            await requestPasswordReset(email);
+            appState.statusBanner = {
+              kind: "ok",
+              text: t("resetSentBody", { email }),
+            };
+          } catch (err) {
+            appState.statusBanner = { kind: "error", text: mapApiError(err) };
+          } finally {
+            appState.busy = false;
+            render();
+          }
+        },
+      },
+      [
+        el("div", { class: "field" }, [
+          el("label", { for: "forgot-email", text: t("emailLabel") }),
+          emailInput,
+        ]),
+        el("button", {
+          type: "submit",
+          class: "btn btn-primary btn-block",
+          disabled: appState.busy,
+          text: appState.busy ? t("sendingReset") : t("sendResetButton"),
+        }),
+      ]
+    );
+    card.appendChild(form);
+    card.appendChild(
+      el("div", { class: "form-links" }, [
+        el("a", {
+          href: "#",
+          text: t("backToSignIn"),
+          onClick: (e) => {
+            e.preventDefault();
+            appState.authView = "signin";
+            appState.statusBanner = null;
+            render();
+          },
+        }),
+      ])
+    );
+    wrap.appendChild(card);
+    return wrap;
+  }
+
+  const isSignUp = appState.authView === "signup";
+  card.appendChild(el("h1", { text: isSignUp ? t("signUpTitle") : t("signInTitle") }));
+  card.appendChild(
+    el("p", { class: "subtitle", text: isSignUp ? t("signUpSubtitle") : t("signInSubtitle") })
+  );
+  if (appState.statusBanner) card.appendChild(renderBanner(appState.statusBanner));
+
+  const emailInput = el("input", {
+    id: "auth-email",
+    type: "email",
+    class: "input input-ltr",
+    autocomplete: "email",
+    required: true,
+    placeholder: t("emailPlaceholder"),
+  });
+  const pwInput = el("input", {
+    id: "auth-password",
+    type: "password",
+    class: "input input-ltr",
+    autocomplete: isSignUp ? "new-password" : "current-password",
+    required: true,
+    minlength: String(MIN_PASSWORD_LENGTH),
+  });
+  const confirmInput = isSignUp
+    ? el("input", {
+        id: "auth-confirm",
+        type: "password",
+        class: "input input-ltr",
+        autocomplete: "new-password",
+        required: true,
+        minlength: String(MIN_PASSWORD_LENGTH),
+      })
+    : null;
+
+  const form = el(
+    "form",
+    {
+      onSubmit: async (e) => {
+        e.preventDefault();
+        const email = normalizeEmail(emailInput.value);
+        const pw = pwInput.value;
+        if (!EMAIL_REGEX.test(email)) {
+          appState.statusBanner = { kind: "error", text: t("errInvalidEmail") };
+          render();
+          return;
+        }
+        if (pw.length < MIN_PASSWORD_LENGTH) {
+          appState.statusBanner = { kind: "error", text: t("errShortPassword") };
+          render();
+          return;
+        }
+        if (isSignUp && pw !== confirmInput.value) {
+          appState.statusBanner = { kind: "error", text: t("errPasswordMismatch") };
+          render();
+          return;
+        }
+
+        appState.busy = true;
+        appState.statusBanner = null;
+        render();
+        try {
+          const keys = await deriveKeys(email, pw);
+          if (isSignUp) {
+            const res = await signUpWithAuthSecret(email, keys.authSecret);
+            if (res.confirmed && res.session) {
+              appState.session = res.session;
+              appState.encKeyBytes = keys.encKeyBytes;
+              appState.busy = false;
+              await fetchDashboard();
+              return;
+            }
+            keys.encKeyBytes.fill(0);
+            appState.pendingConfirmEmail = email;
+            appState.authView = "check_email";
+          } else {
+            const session = await signInWithAuthSecret(email, keys.authSecret);
+            appState.session = session;
+            appState.encKeyBytes = keys.encKeyBytes;
+            appState.busy = false;
+            await fetchDashboard();
+            return;
+          }
+        } catch (err) {
+          appState.statusBanner = { kind: "error", text: mapApiError(err) };
+        } finally {
+          appState.busy = false;
+          render();
+        }
+      },
+    },
+    [
+      el("div", { class: "field" }, [
+        el("label", { for: "auth-email", text: t("emailLabel") }),
+        emailInput,
+      ]),
+      el("div", { class: "field" }, [
+        el("label", { for: "auth-password", text: t("passwordLabel") }),
+        pwInput,
+      ]),
+      confirmInput
+        ? el("div", { class: "field" }, [
+            el("label", { for: "auth-confirm", text: t("confirmPasswordLabel") }),
+            confirmInput,
+          ])
+        : null,
+      el("button", {
+        type: "submit",
+        class: "btn btn-primary btn-block",
+        disabled: appState.busy,
+        text: appState.busy
+          ? isSignUp
+            ? t("signingUp")
+            : t("signingIn")
+          : isSignUp
+          ? t("signUpButton")
+          : t("signInButton"),
+      }),
+    ]
+  );
+
+  card.appendChild(form);
+  card.appendChild(
+    el("div", { class: "form-links" }, [
+      el("span", {}, [
+        isSignUp ? t("haveAccountPrompt") + " " : t("noAccountPrompt") + " ",
+        el("a", {
+          href: "#",
+          text: isSignUp ? t("signInLink") : t("createAccountLink"),
+          onClick: (e) => {
+            e.preventDefault();
+            appState.authView = isSignUp ? "signin" : "signup";
+            appState.statusBanner = null;
+            render();
+          },
+        }),
+      ]),
+      !isSignUp
+        ? el("a", {
+            href: "#",
+            text: t("forgotPasswordLink"),
+            onClick: (e) => {
+              e.preventDefault();
+              appState.authView = "forgot";
+              appState.statusBanner = null;
+              render();
+            },
+          })
+        : null,
+    ])
+  );
+
+  wrap.appendChild(card);
+  return wrap;
+}
+
+// ------------------------------------------------------------------ Unlock after reload
+
+function renderUnlockPage() {
+  const wrap = el("div", { class: "auth-wrap" });
+  const card = el("section", { class: "card" });
+  card.appendChild(el("h1", { text: t("unlockTitle") }));
+  card.appendChild(
+    el("p", {
+      class: "subtitle",
+      text: t("unlockSubtitle", { email: appState.session?.email || "" }),
+    })
+  );
+  if (appState.statusBanner) card.appendChild(renderBanner(appState.statusBanner));
+
+  const pwInput = el("input", {
+    id: "unlock-password",
+    type: "password",
+    class: "input input-ltr",
+    autocomplete: "current-password",
+    required: true,
+  });
+
+  const form = el(
+    "form",
+    {
+      onSubmit: async (e) => {
+        e.preventDefault();
+        const pw = pwInput.value;
+        if (pw.length < MIN_PASSWORD_LENGTH) {
+          appState.statusBanner = { kind: "error", text: t("errShortPassword") };
+          render();
+          return;
+        }
+        appState.busy = true;
+        appState.statusBanner = null;
+        render();
+        try {
+          const email = appState.session.email;
+          const keys = await deriveKeys(email, pw);
+          const check = await verifyEncKeyAgainstRows(appState.session.userId, keys.encKeyBytes);
+          if (check.hasEncryptedRows && !check.ok) {
+            keys.encKeyBytes.fill(0);
+            appState.statusBanner = { kind: "error", text: t("unlockWrongPassword") };
+            appState.busy = false;
+            render();
+            return;
+          }
+          if (!check.hasEncryptedRows) {
+            // Verify password against Supabase Auth when no encrypted rows exist yet.
+            const session = await signInWithAuthSecret(email, keys.authSecret);
+            appState.session = session;
+          }
+          appState.encKeyBytes = keys.encKeyBytes;
+          appState.busy = false;
+          await fetchDashboard();
+        } catch (err) {
+          appState.statusBanner = { kind: "error", text: mapApiError(err) };
+          appState.busy = false;
+          render();
+        }
+      },
+    },
+    [
+      el("div", { class: "field" }, [
+        el("label", { for: "unlock-password", text: t("passwordLabel") }),
+        pwInput,
+      ]),
+      el("button", {
+        type: "submit",
+        class: "btn btn-primary btn-block",
+        disabled: appState.busy,
+        text: appState.busy ? t("unlocking") : t("unlockButton"),
+      }),
+    ]
+  );
+
+  card.appendChild(form);
+  wrap.appendChild(card);
+  return wrap;
+}
+
+// ------------------------------------------------------------------ /confirmed & /reset & /privacy
+
+function renderConfirmedPage() {
+  const wrap = el("div", { class: "auth-wrap" });
+  const card = el("section", { class: "card" });
+  const hasError = Boolean(appState.redirectParams?.error);
+
+  card.appendChild(
+    el("h1", { text: hasError ? t("confirmedErrorTitle") : t("confirmedTitle") })
+  );
+  card.appendChild(
+    el("p", {
+      class: "subtitle",
+      text: hasError ? t("confirmedErrorBody") : t("confirmedBody"),
+    })
+  );
+  card.appendChild(
+    el("button", {
+      type: "button",
+      class: "btn btn-primary btn-block",
+      text: t("signInButton"),
+      onClick: () => {
+        appState.authView = "signin";
+        navigate("/");
+      },
+    })
+  );
+  wrap.appendChild(card);
+  return wrap;
+}
+
+function renderResetPage() {
+  const wrap = el("div", { class: "auth-wrap" });
+  const card = el("section", { class: "card" });
+
+  if (appState.resetDone) {
+    card.appendChild(el("h1", { text: t("resetSuccessTitle") }));
+    card.appendChild(el("p", { class: "subtitle", text: t("resetSuccessBody") }));
+    card.appendChild(
+      el("button", {
+        type: "button",
+        class: "btn btn-primary btn-block",
+        text: t("signInButton"),
+        onClick: () => {
+          appState.authView = "signin";
+          navigate("/");
+        },
+      })
+    );
+    wrap.appendChild(card);
+    return wrap;
+  }
+
+  const token = appState.resetRecoveryToken;
+  card.appendChild(el("h1", { text: t("resetPageTitle") }));
+  if (!token) {
+    card.appendChild(el("div", { class: "banner banner-error", text: t("resetNoToken") }));
+    card.appendChild(
+      el("button", {
+        type: "button",
+        class: "btn btn-block",
+        text: t("backToSignIn"),
+        onClick: () => {
+          appState.authView = "forgot";
+          navigate("/");
+        },
+      })
+    );
+    wrap.appendChild(card);
+    return wrap;
+  }
+
+  card.appendChild(el("p", { class: "subtitle", text: t("resetPageSubtitle") }));
+  if (appState.statusBanner) card.appendChild(renderBanner(appState.statusBanner));
+
+  const emailInput = el("input", {
+    id: "reset-email",
+    type: "email",
+    class: "input input-ltr",
+    autocomplete: "email",
+    required: true,
+    value: appState.resetEmailPrefill,
+    placeholder: t("emailPlaceholder"),
+  });
+  const pwInput = el("input", {
+    id: "reset-password",
+    type: "password",
+    class: "input input-ltr",
+    autocomplete: "new-password",
+    required: true,
+    minlength: String(MIN_PASSWORD_LENGTH),
+  });
+  const confirmInput = el("input", {
+    id: "reset-confirm",
+    type: "password",
+    class: "input input-ltr",
+    autocomplete: "new-password",
+    required: true,
+    minlength: String(MIN_PASSWORD_LENGTH),
+  });
+
+  const form = el(
+    "form",
+    {
+      onSubmit: async (e) => {
+        e.preventDefault();
+        const email = normalizeEmail(emailInput.value);
+        const pw = pwInput.value;
+        if (!EMAIL_REGEX.test(email)) {
+          appState.statusBanner = { kind: "error", text: t("errInvalidEmail") };
+          render();
+          return;
+        }
+        if (pw.length < MIN_PASSWORD_LENGTH) {
+          appState.statusBanner = { kind: "error", text: t("errShortPassword") };
+          render();
+          return;
+        }
+        if (pw !== confirmInput.value) {
+          appState.statusBanner = { kind: "error", text: t("errPasswordMismatch") };
+          render();
+          return;
+        }
+        appState.busy = true;
+        appState.statusBanner = null;
+        render();
+        try {
+          const keys = await deriveKeys(email, pw);
+          await updateUserPassword(token, keys.authSecret);
+          keys.encKeyBytes.fill(0);
+          appState.resetRecoveryToken = "";
+          appState.resetDone = true;
+        } catch (err) {
+          appState.statusBanner = { kind: "error", text: mapApiError(err) };
+        } finally {
+          appState.busy = false;
+          render();
+        }
+      },
+    },
+    [
+      el("div", { class: "field" }, [
+        el("label", { for: "reset-email", text: t("emailLabel") }),
+        emailInput,
+      ]),
+      el("div", { class: "field" }, [
+        el("label", { for: "reset-password", text: t("newPasswordLabel") }),
+        pwInput,
+      ]),
+      el("div", { class: "field" }, [
+        el("label", { for: "reset-confirm", text: t("confirmNewPasswordLabel") }),
+        confirmInput,
+      ]),
+      el("button", {
+        type: "submit",
+        class: "btn btn-primary btn-block",
+        disabled: appState.busy,
+        text: appState.busy ? t("updatingPassword") : t("setNewPasswordButton"),
+      }),
+    ]
+  );
+
+  card.appendChild(form);
+  wrap.appendChild(card);
+  return wrap;
+}
+
+function renderPrivacyPage() {
+  const card = el("article", { class: "card privacy-prose" }, [
+    el("h1", { text: t("privacyTitle") }),
+    el("p", { class: "subtitle", text: t("privacyUpdated") }),
+    el("h2", { text: t("privacyStoredHeading") }),
+    el("p", { text: t("privacyStoredBody") }),
+    el("h2", { text: t("privacyEncryptedHeading") }),
+    el("p", { text: t("privacyEncryptedBody") }),
+    el("h2", { text: t("privacyTrackingHeading") }),
+    el("p", { text: t("privacyTrackingBody") }),
+    el("h2", { text: t("privacyDeleteHeading") }),
+    el("p", { text: t("privacyDeleteBody") }),
+    el("button", {
+      type: "button",
+      class: "btn",
+      text: appState.session ? t("backToAccount") : t("backToSignIn"),
+      onClick: () => navigate("/"),
+    }),
+  ]);
+  return card;
+}
+
+// ------------------------------------------------------------------ Dashboard
+
+function renderDashboard() {
+  const container = el("div");
+
+  const tabs = [
+    { id: "addons", label: t("navAddons") },
+    { id: "home", label: t("navHomeRows") },
+    { id: "profiles", label: t("navProfilesDevices") },
+    { id: "security", label: t("navSecurity") },
+  ];
+
+  container.appendChild(
+    el(
+      "nav",
+      { class: "tabs", role: "tablist" },
+      tabs.map((tab) =>
+        el("button", {
+          type: "button",
+          role: "tab",
+          class: "tab",
+          "aria-selected": String(appState.activeTab === tab.id),
+          text: tab.label,
+          onClick: () => {
+            appState.activeTab = tab.id;
+            appState.statusBanner = null;
+            render();
+          },
+        })
+      )
+    )
+  );
+
+  if (appState.statusBanner) {
+    container.appendChild(renderBanner(appState.statusBanner));
+  }
+
+  if (appState.loadingDashboard) {
+    container.appendChild(el("div", { class: "card empty", text: t("loadingCatalogs") }));
+    return container;
+  }
+
+  if (appState.activeTab === "addons") {
+    container.appendChild(renderAddonsTab());
+  } else if (appState.activeTab === "home") {
+    container.appendChild(renderHomeRowsTab());
+  } else if (appState.activeTab === "profiles") {
+    container.appendChild(renderProfilesDevicesTab());
+  } else {
+    container.appendChild(renderSecurityTab());
+  }
+
+  return container;
+}
+
+function attachDragReorder(listEl, onReorder) {
+  let dragFromIndex = -1;
+  listEl.addEventListener("dragstart", (e) => {
+    const li = e.target.closest("li[data-index]");
+    if (!li) return;
+    dragFromIndex = Number(li.dataset.index);
+    li.classList.add("dragging");
+    e.dataTransfer.effectAllowed = "move";
+  });
+  listEl.addEventListener("dragover", (e) => {
+    const li = e.target.closest("li[data-index]");
+    if (!li) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    for (const child of listEl.children) child.classList.remove("drag-over");
+    li.classList.add("drag-over");
+  });
+  listEl.addEventListener("dragleave", (e) => {
+    const li = e.target.closest("li[data-index]");
+    if (li) li.classList.remove("drag-over");
+  });
+  listEl.addEventListener("drop", (e) => {
+    e.preventDefault();
+    const li = e.target.closest("li[data-index]");
+    for (const child of listEl.children) {
+      child.classList.remove("drag-over");
+      child.classList.remove("dragging");
+    }
+    if (!li || dragFromIndex < 0) return;
+    const toIndex = Number(li.dataset.index);
+    if (toIndex !== dragFromIndex && Number.isFinite(toIndex)) {
+      onReorder(dragFromIndex, toIndex);
+    }
+    dragFromIndex = -1;
+  });
+  listEl.addEventListener("dragend", () => {
+    for (const child of listEl.children) {
+      child.classList.remove("drag-over");
+      child.classList.remove("dragging");
+    }
+    dragFromIndex = -1;
+  });
+}
+
+function moveArrayItem(arr, from, to) {
+  const copy = [...arr];
+  const [item] = copy.splice(from, 1);
+  copy.splice(to, 0, item);
+  return copy;
+}
+
+function renderAddonsTab() {
+  const frag = el("div");
+  const sec = appState.addonsSection;
+
+  if (!sec || !sec.readable) {
+    frag.appendChild(
+      el("section", { class: "card" }, [
+        el("div", { class: "banner banner-error" }, [
+          el("strong", { text: t("undecryptableTitle") }),
+          el("span", { text: t("undecryptableBody") }),
+        ]),
+      ])
+    );
+    return frag;
+  }
+
+  const addons = sec.state.addons;
+
+  // Add addon card
+  const urlInput = el("input", {
+    id: "addon-url-input",
+    type: "url",
+    class: "input input-ltr",
+    placeholder: t("manifestUrlPlaceholder"),
+    value: appState.addPreview?.manifestUrl || "",
+  });
+
+  const addCard = el("section", { class: "card" }, [
+    el("h2", { text: t("addAddonHeading") }),
+    el(
+      "form",
+      {
+        class: "inline-form",
+        onSubmit: async (e) => {
+          e.preventDefault();
+          const normalized = normalizeManifestUrl(urlInput.value);
+          if (!normalized) return;
+          if (addons.some((a) => normalizeManifestUrl(a.manifestUrl) === normalized)) {
+            appState.statusBanner = { kind: "error", text: t("duplicateAddonError") };
+            appState.addPreview = null;
+            render();
+            return;
+          }
+          appState.busy = true;
+          appState.statusBanner = null;
+          appState.addPreview = null;
+          render();
+          const res = await fetchManifestInBrowser(normalized, 8000);
+          appState.busy = false;
+          if (res.ok) {
+            appState.addPreview = { manifestUrl: res.manifestUrl, ok: true, manifest: res.manifest };
+          } else if (res.error === "INVALID_MANIFEST") {
+            appState.statusBanner = { kind: "error", text: t("manifestInvalidError") };
+          } else {
+            appState.addPreview = { manifestUrl: res.manifestUrl, ok: false, error: res.error };
+          }
+          render();
+        },
+      },
+      [
+        urlInput,
+        el("button", {
+          type: "submit",
+          class: "btn btn-primary",
+          disabled: appState.busy,
+          text: appState.busy ? t("checkingManifest") : t("checkManifestButton"),
+        }),
+      ]
+    ),
+  ]);
+
+  if (appState.addPreview) {
+    const pv = appState.addPreview;
+    if (pv.ok) {
+      const m = pv.manifest;
+      const eligibleCount = (m.catalogs || []).filter(isHomeEligibleCatalog).length;
+      addCard.appendChild(
+        el("div", { class: "preview-box" }, [
+          el("h3", { text: m.name }),
+          el("p", {
+            class: "item-meta",
+            text: t("manifestPreviewMeta", { count: eligibleCount, version: m.version }),
+          }),
+          el("div", { class: "row-actions" }, [
+            el("button", {
+              type: "button",
+              class: "btn btn-primary btn-sm",
+              disabled: appState.busy,
+              text: t("confirmAddButton"),
+              onClick: async () => {
+                const entry = {
+                  manifestUrl: pv.manifestUrl,
+                  name: m.name,
+                  enabled: true,
+                };
+                appState.manifestsByUrl.set(pv.manifestUrl, m);
+                appState.addPreview = null;
+                await commitAddonsChange((cur) => {
+                  if (cur.addons.some((a) => normalizeManifestUrl(a.manifestUrl) === entry.manifestUrl)) {
+                    return cur;
+                  }
+                  return { ...cur, addons: [...cur.addons, { ...entry, order: cur.addons.length }] };
+                });
+              },
+            }),
+            el("button", {
+              type: "button",
+              class: "btn btn-sm",
+              text: t("cancelButton"),
+              onClick: () => {
+                appState.addPreview = null;
+                render();
+              },
+            }),
+          ]),
+        ])
+      );
+    } else {
+      const fallbackName = extractHost(pv.manifestUrl);
+      addCard.appendChild(
+        el("div", { class: "preview-box" }, [
+          el("div", { class: "banner banner-warn", text: t("manifestCorsWarning") }),
+          el("div", { class: "row-actions" }, [
+            el("button", {
+              type: "button",
+              class: "btn btn-primary btn-sm",
+              disabled: appState.busy,
+              text: t("addAnywayButton"),
+              onClick: async () => {
+                const entry = {
+                  manifestUrl: pv.manifestUrl,
+                  name: fallbackName,
+                  enabled: true,
+                };
+                appState.addPreview = null;
+                await commitAddonsChange((cur) => {
+                  if (cur.addons.some((a) => normalizeManifestUrl(a.manifestUrl) === entry.manifestUrl)) {
+                    return cur;
+                  }
+                  return { ...cur, addons: [...cur.addons, { ...entry, order: cur.addons.length }] };
+                });
+              },
+            }),
+            el("button", {
+              type: "button",
+              class: "btn btn-sm",
+              text: t("cancelButton"),
+              onClick: () => {
+                appState.addPreview = null;
+                render();
+              },
+            }),
+          ]),
+        ])
+      );
+    }
+  }
+
+  frag.appendChild(addCard);
+
+  // Installed addons list card
+  const listCard = el("section", { class: "card" }, [
+    el("div", { class: "section-header" }, [
+      el("div", {}, [
+        el("h2", { text: t("addonsTitle") }),
+        el("p", { class: "subtitle", text: t("addonsSubtitle") }),
+      ]),
+    ]),
+  ]);
+
+  if (addons.length === 0) {
+    listCard.appendChild(el("p", { class: "empty", text: t("emptyAddons") }));
+  } else {
+    listCard.appendChild(el("p", { class: "item-meta", text: t("dragHint") }));
+    const ul = el("ul", { class: "list" });
+
+    addons.forEach((addon, idx) => {
+      const isRevealed = appState.revealedUrls.has(addon.manifestUrl);
+      const displayUrl = isRevealed ? addon.manifestUrl : extractHost(addon.manifestUrl);
+      const isConfirmingRemove = appState.pendingRemoveUrl === addon.manifestUrl;
+
+      const li = el(
+        "li",
+        {
+          class: "list-item",
+          draggable: "true",
+          "data-index": String(idx),
+        },
+        [
+          el("span", { class: "drag-handle", "aria-hidden": "true", text: "⋮⋮" }),
+          el("div", { class: "item-main" }, [
+            el("div", { class: "item-title" }, [
+              el("span", { text: addon.name || extractHost(addon.manifestUrl) }),
+              el("span", {
+                class: addon.enabled ? "pill pill-accent" : "pill pill-muted",
+                text: addon.enabled ? t("enabledLabel") : t("disabledLabel"),
+              }),
+            ]),
+            el("div", { class: "item-meta mono input-ltr", text: displayUrl }),
+          ]),
+          el("div", { class: "row-actions" }, [
+            el("button", {
+              type: "button",
+              class: "btn btn-sm btn-ghost",
+              text: isRevealed ? t("hideUrl") : t("showUrl"),
+              onClick: () => {
+                if (isRevealed) appState.revealedUrls.delete(addon.manifestUrl);
+                else appState.revealedUrls.add(addon.manifestUrl);
+                render();
+              },
+            }),
+            el("button", {
+              type: "button",
+              class: "btn btn-sm",
+              disabled: appState.busy,
+              text: addon.enabled ? t("disabledLabel") : t("enabledLabel"),
+              onClick: () =>
+                commitAddonsChange((cur) => ({
+                  ...cur,
+                  addons: cur.addons.map((a) =>
+                    a.manifestUrl === addon.manifestUrl ? { ...a, enabled: !a.enabled } : a
+                  ),
+                })),
+            }),
+            el("button", {
+              type: "button",
+              class: "btn btn-sm",
+              disabled: appState.busy || idx === 0,
+              "aria-label": t("moveUp"),
+              text: "↑",
+              onClick: () =>
+                commitAddonsChange((cur) => ({
+                  ...cur,
+                  addons: moveArrayItem(cur.addons, idx, idx - 1),
+                })),
+            }),
+            el("button", {
+              type: "button",
+              class: "btn btn-sm",
+              disabled: appState.busy || idx === addons.length - 1,
+              "aria-label": t("moveDown"),
+              text: "↓",
+              onClick: () =>
+                commitAddonsChange((cur) => ({
+                  ...cur,
+                  addons: moveArrayItem(cur.addons, idx, idx + 1),
+                })),
+            }),
+            el("button", {
+              type: "button",
+              class: "btn btn-sm btn-danger",
+              disabled: appState.busy,
+              text: t("removeButton"),
+              onClick: () => {
+                appState.pendingRemoveUrl = addon.manifestUrl;
+                render();
+              },
+            }),
+          ]),
+          isConfirmingRemove
+            ? el("div", { class: "confirm-bar" }, [
+                el("span", {
+                  text: t("confirmRemovePrompt", {
+                    name: addon.name || extractHost(addon.manifestUrl),
+                  }),
+                }),
+                el("div", { class: "row-actions" }, [
+                  el("button", {
+                    type: "button",
+                    class: "btn btn-sm btn-danger",
+                    disabled: appState.busy,
+                    text: t("confirmRemoveButton"),
+                    onClick: async () => {
+                      appState.pendingRemoveUrl = null;
+                      await commitAddonsChange((cur) => ({
+                        ...cur,
+                        addons: cur.addons.filter((a) => a.manifestUrl !== addon.manifestUrl),
+                      }));
+                    },
+                  }),
+                  el("button", {
+                    type: "button",
+                    class: "btn btn-sm",
+                    text: t("cancelButton"),
+                    onClick: () => {
+                      appState.pendingRemoveUrl = null;
+                      render();
+                    },
+                  }),
+                ]),
+              ])
+            : null,
+        ]
+      );
+      ul.appendChild(li);
+    });
+
+    attachDragReorder(ul, (from, to) => {
+      commitAddonsChange((cur) => ({
+        ...cur,
+        addons: moveArrayItem(cur.addons, from, to),
+      }));
+    });
+    listCard.appendChild(ul);
+  }
+
+  frag.appendChild(listCard);
+  return frag;
+}
+
+function renderHomeRowsTab() {
+  const sec = appState.addonsSection;
+  if (!sec || !sec.readable) {
+    return el("section", { class: "card" }, [
+      el("div", { class: "banner banner-error" }, [
+        el("strong", { text: t("undecryptableTitle") }),
+        el("span", { text: t("undecryptableBody") }),
+      ]),
+    ]);
+  }
+
+  const state = sec.state;
+  const { orderedRows } = buildHomeRowsModel(
+    state.addons,
+    appState.manifestsByUrl,
+    state.hiddenCatalogKeys,
+    state.homeRowOrder
+  );
+
+  const card = el("section", { class: "card" }, [
+    el("div", { class: "section-header" }, [
+      el("div", {}, [
+        el("h2", { text: t("homeRowsTitle") }),
+        el("p", { class: "subtitle", text: t("homeRowsSubtitle") }),
+      ]),
+      el("button", {
+        type: "button",
+        class: "btn btn-sm",
+        disabled: appState.busy || state.homeRowOrder.length === 0,
+        text: t("resetOrderButton"),
+        onClick: () =>
+          commitAddonsChange((cur) => ({
+            ...cur,
+            homeRowOrder: [],
+          })),
+      }),
+    ]),
+  ]);
+
+  if (appState.loadingManifests) {
+    card.appendChild(el("p", { class: "item-meta", text: t("loadingCatalogs") }));
+  }
+
+  if (orderedRows.length === 0) {
+    card.appendChild(el("p", { class: "empty", text: t("emptyHomeRows") }));
+    return card;
+  }
+
+  card.appendChild(el("p", { class: "item-meta", text: t("dragHint") }));
+  const ul = el("ul", { class: "list" });
+
+  const applyNewRowOrder = (fromIdx, toIdx) => {
+    const keys = orderedRows.map((r) => r.rowId);
+    const reordered = moveArrayItem(keys, fromIdx, toIdx);
+    commitAddonsChange((cur) => ({
+      ...cur,
+      homeRowOrder: reordered,
+    }));
+  };
+
+  orderedRows.forEach((row, idx) => {
+    const isReadonly = row.kind === "readonly";
+    let titleText;
+    let metaText;
+    if (isReadonly) {
+      titleText =
+        row.specialType === "tmdb"
+          ? t("specialTmdb")
+          : row.specialType === "server"
+          ? t("specialServer")
+          : row.specialType === "collection"
+          ? t("specialCollection")
+          : t("specialUnknown");
+      metaText = row.rowId;
+    } else {
+      titleText = row.catalogName;
+      metaText = row.optionLabel
+        ? t("catalogMetaWithOption", {
+            addon: row.addonName,
+            type: row.type,
+            option: row.optionLabel,
+          })
+        : t("catalogMeta", { addon: row.addonName, type: row.type });
+    }
+
+    const li = el(
+      "li",
+      {
+        class: "list-item",
+        draggable: "true",
+        "data-index": String(idx),
+      },
+      [
+        el("span", { class: "drag-handle", "aria-hidden": "true", text: "⋮⋮" }),
+        el("div", { class: "item-main" }, [
+          el("div", { class: "item-title" }, [
+            el("span", { text: titleText }),
+            isReadonly
+              ? el("span", { class: "pill pill-muted", text: t("readonlyTag") })
+              : el("span", {
+                  class: row.hidden ? "pill pill-muted" : "pill pill-accent",
+                  text: row.hidden ? t("rowHidden") : t("rowVisible"),
+                }),
+          ]),
+          el("div", { class: isReadonly ? "item-meta mono" : "item-meta", text: metaText }),
+        ]),
+        el("div", { class: "row-actions" }, [
+          !isReadonly
+            ? el("button", {
+                type: "button",
+                class: "btn btn-sm",
+                disabled: appState.busy,
+                text: row.hidden ? t("rowVisible") : t("rowHidden"),
+                onClick: () =>
+                  commitAddonsChange((cur) => {
+                    const set = new Set(cur.hiddenCatalogKeys);
+                    if (set.has(row.visibilityKey)) set.delete(row.visibilityKey);
+                    else set.add(row.visibilityKey);
+                    return { ...cur, hiddenCatalogKeys: Array.from(set) };
+                  }),
+              })
+            : null,
+          el("button", {
+            type: "button",
+            class: "btn btn-sm",
+            disabled: appState.busy || idx === 0,
+            "aria-label": t("moveUp"),
+            text: "↑",
+            onClick: () => applyNewRowOrder(idx, idx - 1),
+          }),
+          el("button", {
+            type: "button",
+            class: "btn btn-sm",
+            disabled: appState.busy || idx === orderedRows.length - 1,
+            "aria-label": t("moveDown"),
+            text: "↓",
+            onClick: () => applyNewRowOrder(idx, idx + 1),
+          }),
+        ]),
+      ]
+    );
+    ul.appendChild(li);
+  });
+
+  attachDragReorder(ul, applyNewRowOrder);
+  card.appendChild(ul);
+  return card;
+}
+
+function renderProfilesDevicesTab() {
+  const frag = el("div");
+
+  // Profiles card (read-only)
+  const profilesCard = el("section", { class: "card" }, [
+    el("h2", { text: t("profilesTitle") }),
+    el("p", { class: "subtitle", text: t("profilesSubtitle") }),
+  ]);
+  if (appState.profiles.length === 0) {
+    profilesCard.appendChild(el("p", { class: "empty", text: t("emptyProfiles") }));
+  } else {
+    const ul = el("ul", { class: "list" });
+    for (const p of appState.profiles) {
+      const dot = el("span", {
+        class: "avatar-dot",
+        text: (p.name || "?").slice(0, 1).toUpperCase(),
+      });
+      dot.style.backgroundColor = argbToCssHex(p.avatarColorHex);
+      ul.appendChild(
+        el("li", { class: "list-item" }, [
+          el("div", { class: "row-actions" }, [
+            dot,
+            el("span", { class: "item-title", text: p.name }),
+          ]),
+        ])
+      );
+    }
+    profilesCard.appendChild(ul);
+  }
+  frag.appendChild(profilesCard);
+
+  // Devices card (read-only; remove button intentionally omitted per spec)
+  const devicesCard = el("section", { class: "card" }, [
+    el("h2", { text: t("devicesTitle") }),
+    el("p", { class: "subtitle", text: t("devicesSubtitle") }),
+  ]);
+  if (appState.devices.length === 0) {
+    devicesCard.appendChild(el("p", { class: "empty", text: t("emptyDevices") }));
+  } else {
+    const ul = el("ul", { class: "list" });
+    for (const d of appState.devices) {
+      ul.appendChild(
+        el("li", { class: "list-item" }, [
+          el("div", { class: "item-main" }, [
+            el("div", { class: "item-title" }, [
+              el("span", { text: d.name }),
+              d.appVersion
+                ? el("span", {
+                    class: "pill",
+                    text: t("appVersionLabel", { version: d.appVersion }),
+                  })
+                : null,
+            ]),
+            el("div", {
+              class: "item-meta",
+              text: [d.model, t("lastSeenLabel", { time: formatLastSeen(d.lastSeen) })]
+                .filter(Boolean)
+                .join(" · "),
+            }),
+          ]),
+        ])
+      );
+    }
+    devicesCard.appendChild(ul);
+  }
+  frag.appendChild(devicesCard);
+
+  return frag;
+}
+
+function renderSecurityTab() {
+  const card = el("section", { class: "card" }, [
+    el("h2", { text: t("changePwTitle") }),
+    el("p", { class: "subtitle", text: t("changePwSubtitle") }),
+  ]);
+
+  const currentPw = el("input", {
+    id: "cpw-current",
+    type: "password",
+    class: "input input-ltr",
+    autocomplete: "current-password",
+    required: true,
+    minlength: String(MIN_PASSWORD_LENGTH),
+  });
+  const newPw = el("input", {
+    id: "cpw-new",
+    type: "password",
+    class: "input input-ltr",
+    autocomplete: "new-password",
+    required: true,
+    minlength: String(MIN_PASSWORD_LENGTH),
+  });
+  const confirmPw = el("input", {
+    id: "cpw-confirm",
+    type: "password",
+    class: "input input-ltr",
+    autocomplete: "new-password",
+    required: true,
+    minlength: String(MIN_PASSWORD_LENGTH),
+  });
+
+  const form = el(
+    "form",
+    {
+      onSubmit: async (e) => {
+        e.preventDefault();
+        if (currentPw.value.length < MIN_PASSWORD_LENGTH || newPw.value.length < MIN_PASSWORD_LENGTH) {
+          appState.statusBanner = { kind: "error", text: t("errShortPassword") };
+          render();
+          return;
+        }
+        if (newPw.value !== confirmPw.value) {
+          appState.statusBanner = { kind: "error", text: t("errPasswordMismatch") };
+          render();
+          return;
+        }
+        appState.busy = true;
+        appState.statusBanner = null;
+        render();
+        try {
+          const email = appState.session.email;
+          const oldKeys = await deriveKeys(email, currentPw.value);
+          const newKeys = await deriveKeys(email, newPw.value);
+          try {
+            const res = await changePasswordReencryptAll({
+              userId: appState.session.userId,
+              oldEncKeyBytes: oldKeys.encKeyBytes,
+              newEncKeyBytes: newKeys.encKeyBytes,
+              newAuthSecret: newKeys.authSecret,
+            });
+            if (appState.encKeyBytes) appState.encKeyBytes.fill(0);
+            appState.encKeyBytes = newKeys.encKeyBytes;
+            appState.statusBanner = {
+              kind: "ok",
+              text: t("changePwSuccess", { count: res.reencryptedCount }),
+            };
+          } catch (err) {
+            newKeys.encKeyBytes.fill(0);
+            if (err instanceof UndecryptableError) {
+              appState.statusBanner = { kind: "error", text: t("changePwOldWrong") };
+            } else {
+              appState.statusBanner = { kind: "error", text: mapApiError(err) };
+            }
+          } finally {
+            oldKeys.encKeyBytes.fill(0);
+          }
+        } finally {
+          appState.busy = false;
+          render();
+        }
+      },
+    },
+    [
+      el("div", { class: "field" }, [
+        el("label", { for: "cpw-current", text: t("currentPasswordLabel") }),
+        currentPw,
+      ]),
+      el("div", { class: "field" }, [
+        el("label", { for: "cpw-new", text: t("newPasswordLabel") }),
+        newPw,
+      ]),
+      el("div", { class: "field" }, [
+        el("label", { for: "cpw-confirm", text: t("confirmNewPasswordLabel") }),
+        confirmPw,
+      ]),
+      el("button", {
+        type: "submit",
+        class: "btn btn-primary",
+        disabled: appState.busy,
+        text: appState.busy ? t("changingPw") : t("changePwButton"),
+      }),
+    ]
+  );
+
+  card.appendChild(form);
+  return card;
+}
+
+// ------------------------------------------------------------------ Root render & bootstrap
+
+function render() {
+  applyDocumentDirection();
+  const root = document.getElementById("app");
+  if (!root) return;
+  root.replaceChildren();
+  root.appendChild(renderTopbar());
+
+  const main = el("main", { class: "main" });
+  if (appState.route === "privacy") {
+    main.appendChild(renderPrivacyPage());
+  } else if (appState.route === "confirmed") {
+    main.appendChild(renderConfirmedPage());
+  } else if (appState.route === "reset") {
+    main.appendChild(renderResetPage());
+  } else if (!appState.session) {
+    main.appendChild(renderAuthPages());
+  } else if (!appState.encKeyBytes) {
+    main.appendChild(renderUnlockPage());
+  } else {
+    main.appendChild(renderDashboard());
+  }
+  root.appendChild(main);
+  root.appendChild(renderFooter());
+}
+
+async function init() {
+  globalThis.addEventListener("popstate", () => {
+    appState.route = resolveInitialRoute();
+    render();
+  });
+
+  if (appState.route === "reset" && appState.redirectParams?.accessToken) {
+    appState.resetRecoveryToken = appState.redirectParams.accessToken;
+    try {
+      const user = await getUserFromAccessToken(appState.resetRecoveryToken);
+      if (user?.email) {
+        appState.resetEmailPrefill = normalizeEmail(user.email);
+      }
+    } catch {
+      // User can still enter email manually.
+    }
+  }
+
+  render();
+}
+
+init();
