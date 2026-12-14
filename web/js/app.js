@@ -1,3 +1,4 @@
+import { shell, pageFor, overview, dangerPage, addonActions } from "./portal.js";
 import { pluginsView, newPluginViewState } from "./plugin-view.js";
 import { landing, newsPage } from "./public.js";
 import { repo } from "./releases.js";
@@ -11,6 +12,7 @@ import {
 import {
   ApiError,
   clearSession,
+  deleteAccount,
   consumeAuthRedirectParams,
   getUserFromAccessToken,
   loadSession,
@@ -45,7 +47,9 @@ const appState = {
   route: resolveInitialRoute(),
   authView: "signin",
   pendingConfirmEmail: "",
-  activeTab: "addons",
+  activeTab: "overview",
+  activeProfile: null,
+  stats:null,
   pins: null,
   collections: null,
   session: loadSession(),
@@ -84,7 +88,7 @@ function resolveInitialRoute() {
 
 function readAccountPath() {
   const part = location.pathname.split("/")[2];
-  appState.activeTab = ["plugins","home","profiles","collections","security"].includes(part) ? part : "addons";
+  appState.activeTab = pageFor(part);
   appState.authView = ["signup","forgot"].includes(part) ? part : "signin";
 }
 
@@ -191,7 +195,9 @@ async function fetchDashboard() {
     appState.addonsSection = data.addonsSection;
     appState.plugins = data.plugins;
     appState.pluginView = newPluginViewState();
+    appState.stats = data.stats;
     appState.profiles = data.profiles;
+    appState.activeProfile = data.pins ? data.profiles.find(p=>!data.pins.has(p.id))?.id : null;
     appState.pins = data.pins;
     try { appState.collections = sectionFromRow(data.collectionsRow); }
     catch { appState.collections = null; }
@@ -212,8 +218,8 @@ async function fetchDashboard() {
 }
 
 async function loadMissingManifests(addons) {
-  const enabled = (addons || []).filter((a) => a.enabled !== false);
-  const missing = enabled.filter((a) => !appState.manifestsByUrl.has(a.manifestUrl));
+  const cache = appState.manifestsByUrl;
+  const missing = (addons || []).filter((a) => !appState.manifestsByUrl.has(a.manifestUrl));
   if (missing.length === 0) return;
   appState.loadingManifests = true;
   render();
@@ -221,12 +227,13 @@ async function loadMissingManifests(addons) {
     missing.map(async (addon) => {
       const res = await fetchManifestInBrowser(addon.manifestUrl, 8000);
       if (res.ok) {
-        appState.manifestsByUrl.set(addon.manifestUrl, res.manifest);
+        cache.set(addon.manifestUrl, res.manifest);
       }
     })
   );
+  if (cache !== appState.manifestsByUrl) return;
   appState.loadingManifests = false;
-  render();
+  if (["addons","home"].includes(appState.activeTab)) render();
 }
 
 function clearLocalCredentials() {
@@ -243,7 +250,9 @@ function clearLocalCredentials() {
   appState.profiles = [];
   appState.pins = appState.collections = null;
   appState.devices = [];
-  appState.manifestsByUrl.clear();
+  appState.manifestsByUrl = new Map();
+  appState.loadingManifests = false;
+  appState.stats = appState.activeProfile = null;
   appState.revealedUrls.clear();
   appState.pendingRemoveUrl = null;
   appState.addPreview = null;
@@ -898,6 +907,7 @@ async function commitPlugins(edits,added = false) {
     if (appState.session !== session) return;
     appState.plugins = result;
     if (added) {
+      pluginView.editId = null;
       pluginView.url = "";
       pluginView.preview = null;
     }
@@ -911,38 +921,7 @@ async function commitPlugins(edits,added = false) {
 }
 
 function renderDashboard() {
-  const container = el("div");
-
-  const tabs = [
-    { id: "addons", label: t("navAddons") },
-    { id: "plugins", label: t("pluginsHead") },
-    { id: "home", label: t("navHomeRows") },
-    { id: "collections", label: t("sets") },
-    { id: "profiles", label: t("navProfilesDevices") },
-    { id: "security", label: t("navSecurity") },
-  ];
-
-  container.appendChild(
-    el(
-      "nav",
-      { class: "tabs", role: "tablist" },
-      tabs.map((tab) =>
-        el("button", {
-          type: "button",
-          role: "tab",
-          class: "tab",
-          "aria-selected": String(appState.activeTab === tab.id),
-          text: tab.label,
-          onClick: () => {
-            history.pushState(null,"","/account/"+tab.id);
-            appState.activeTab = tab.id;
-            appState.statusBanner = null;
-            render();
-          },
-        })
-      )
-    )
-  );
+  const {root,main:container} = shell(el,appState,navigate,handleSignOut);
 
   if (appState.statusBanner) {
     container.appendChild(renderBanner(appState.statusBanner));
@@ -950,10 +929,18 @@ function renderDashboard() {
 
   if (appState.loadingDashboard) {
     container.appendChild(el("div", { class: "card empty", text: t("loadingCatalogs") }));
-    return container;
+    return root;
   }
 
-  if (appState.activeTab === "addons") {
+  if (appState.activeTab === "overview") {
+    container.append(overview(el,appState,id=>{appState.activeProfile=id;render();}));
+  } else if (appState.activeTab === "delete") {
+    container.append(dangerPage(el,appState,async typed=>{
+      await deleteAccount(appState.session,typed);
+      clearLocalCredentials();
+      location.replace("/account");
+    }));
+  } else if (appState.activeTab === "addons") {
     container.appendChild(renderAddonsTab());
   } else if (appState.activeTab === "plugins") {
     container.appendChild(pluginsView(el,appState.plugins,appState.pluginView,appState.busy,commitPlugins,attachDragReorder));
@@ -963,11 +950,15 @@ function renderDashboard() {
     container.appendChild(collectionsView(el,appState.collections,appState.busy,commitCollection));
   } else if (appState.activeTab === "profiles") {
     container.appendChild(renderProfilesDevicesTab());
-  } else {
+  } else if (appState.activeTab === "devices") {
+    container.appendChild(renderProfilesDevicesTab(true));
+  } else if (appState.activeTab === "password") {
     container.appendChild(renderSecurityTab());
+  } else {
+    container.append(el("p",{class:"empty",text:t("laterPage")}));
   }
 
-  return container;
+  return root;
 }
 
 function attachDragReorder(listEl, onReorder) {
@@ -1222,6 +1213,7 @@ function renderAddonsTab() {
             el("div", { class: "item-meta mono input-ltr", text: displayUrl }),
           ]),
           el("div", { class: "row-actions" }, [
+            ...addonActions(el,appState,addon,commitAddonsChange),
             el("button", {
               type: "button",
               class: "btn btn-sm btn-ghost",
@@ -1480,7 +1472,7 @@ function renderHomeRowsTab() {
   return card;
 }
 
-function renderProfilesDevicesTab() {
+function renderProfilesDevicesTab(devicesOnly=false) {
   const frag = el("div");
 
   // Profiles card (read-only)
@@ -1497,7 +1489,7 @@ function renderProfilesDevicesTab() {
     }
     profilesCard.appendChild(ul);
   }
-  frag.appendChild(profilesCard);
+  if (!devicesOnly) return profilesCard;
 
   // Devices card (read-only; remove button intentionally omitted per spec)
   const devicesCard = el("section", { class: "card" }, [
@@ -1658,7 +1650,8 @@ function render() {
   const route = appState.route;
   document.title = route === "home" ? "Quern" : "Quern | " + t(({account:"account",news:"news",privacy:"navPrivacy",confirmed:"confirmedTitle",reset:"resetPageTitle"})[route]);
   const main = el("main", { class: ["home","news"].includes(route) ? "bound public" : "main" });
-  if (route==="account" && appState.session) {
+  if (route==="account" && appState.session && appState.encKeyBytes) main.classList.add("portal-wrap");
+  if (route==="account" && appState.session && !appState.encKeyBytes) {
     main.append(el("div",{class:"session-bar"},[
       el("bdi",{text:appState.session.email}),
       el("button",{class:"btn btn-sm",disabled:appState.busy,text:t("signOut"),onClick:handleSignOut})

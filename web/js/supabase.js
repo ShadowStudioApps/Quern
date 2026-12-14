@@ -299,3 +299,15 @@ export function consumeAuthRedirectParams() {
   }
   return result;
 }
+
+// The RPC deletes the authenticated account. Clear browser state only on success.
+export async function deleteAccount(session, typed, request = authorizedFetch) {
+  const current = loadSession();
+  if (!session?.email || !session.userId || current?.userId !== session.userId ||
+      current.email !== session.email || typed !== session.email) throw new Error("Account mismatch");
+  const response = await request("/rest/v1/rpc/quern_delete_my_account", {
+    method:"POST", body:"{}", redirect:"error"
+  });
+  if (!response.ok) throw new ApiError("SERVER", "Deletion failed", response.status);
+  globalThis.sessionStorage?.clear();
+}

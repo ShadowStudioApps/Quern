@@ -1,5 +1,5 @@
 import { t } from "./i18n.js";
-import { choices, fetchPluginManifest, nextTime, publicHttps, tombstone } from "./plugins.js";
+import { pluginEdit, choices, fetchPluginManifest, nextTime, publicHttps, tombstone } from "./plugins.js";
 
 export function newPluginViewState() {
   return {url:"",preview:null,details:new Map(),expanded:new Set()};
@@ -26,10 +26,16 @@ export function pluginsView(el,section,ui,busy,commit,attachDrag) {
   input.value = ui.url;
   const check = el("button",{type:"submit",class:"btn btn-primary",disabled:busy,text:t("pluginCheck")});
   const preview = el("div",{"aria-live":"polite"});
-  const duplicate = m => rows.some(r=>r.repoId===m.repoId || r.manifestUrl.trim()===m.url);
+  const editing = rows.find(r=>r.repoId===ui.editId);
+  const duplicate = m => rows.some(r=>r!==editing && (r.repoId===m.repoId || r.manifestUrl.trim()===m.url));
   function showPreview() {
     const m = ui.preview;
     if (!m) return;
+    if (editing && m.repoId!==editing.repoId) {
+      ui.preview = null;
+      preview.textContent = t("differentRepo");
+      return;
+    }
     if (duplicate(m)) {
       ui.preview = null;
       preview.textContent = t("pluginDuplicate");
@@ -40,19 +46,21 @@ export function pluginsView(el,section,ui,busy,commit,attachDrag) {
       preview.replaceChildren();
       input.focus();
     });
-    const confirm = button("pluginConfirm",()=>{
+    const consent = !editing || pluginEdit(editing,m,all).consent;
+    const confirm = button(editing ? (consent?"acceptEdit":"saveEdit") : "pluginConfirm",()=>{
       if (ui.preview !== m || duplicate(m) || m.url !== input.value.trim()) return;
+      if (editing) return commit([pluginEdit(editing,m,all).record],true);
       const previous = all.find(r=>r.repoId===m.repoId);
       const order = rows.length ? (rows.at(-1).order ?? 0)+1 : 0;
       commit([{repoId:m.repoId,manifestUrl:m.url,acceptedAt:Date.now(),updatedAt:nextTime(previous),
         enabled:true,order,plugins:choices({},m)}],true);
     },"primary");
     preview.replaceChildren(el("section",{class:"preview-box plugin-preview"},[
-      el("h3",{text:t("disclosure_title")}),
+      el("h3",{text:t(consent?"disclosure_title":"editRepo")}),
       el("strong",{dir:"auto",text:m.name}),el("bdi",{text:new URL(m.url).host}),count(m.plugins.length),
       el("strong",{text:t("disclosure_hosts_label")}),
       el("div",{dir:"ltr",text:m.hosts.join(", ")}),
-      el("p",{text:t("disclosure_body")}),el("div",{class:"inline-form"},[cancel,confirm])
+      consent ? el("p",{text:t("disclosure_body")}) : null,el("div",{class:"inline-form"},[cancel,confirm])
     ]));
   }
   input.oninput = ()=>{
@@ -94,9 +102,19 @@ export function pluginsView(el,section,ui,busy,commit,attachDrag) {
   showPreview();
   const add = el("section",{class:"card"},[
     el("h2",{text:t("pluginsHead")}),el("p",{class:"subtitle",text:t("pluginDevices")}),
-    el("label",{for:"plugin-url",text:t("pluginUrl")}),
-    el("form",{class:"inline-form",novalidate:true,onSubmit:verify},[input,check]),preview
+    el("label",{for:"plugin-url",text:t(editing?"editRepo":"pluginUrl")}),
+    el("form",{class:"inline-form",novalidate:true,onSubmit:verify},[input,check,
+      editing ? button("cancelButton",()=>startEdit(null)) : null]),preview
   ]);
+
+  function startEdit(row) {
+    ui.editId = row?.repoId;
+    ui.url = row?.manifestUrl || "";
+    ui.ticket = ui.preview = null;
+    const panel = pluginsView(el,section,ui,busy,commit,attachDrag);
+    add.parentNode.replaceWith(panel);
+    panel.querySelector("input").focus();
+  }
 
   function reorder(from,to) {
     if (busy || from===to || !rows[from] || !rows[to]) return;
@@ -114,6 +132,7 @@ export function pluginsView(el,section,ui,busy,commit,attachDrag) {
       row.acceptedAt > 0 ? null : el("span",{class:"pill",text:t("pluginPending")})]);
     const tools = el("div",{class:"inline-form"},[
       toggle(row.enabled !== false,host,enabled=>commit([changed(row,{enabled})])),
+      button("editAction",()=>startEdit(row)),
       button("moveUp",()=>reorder(index,index-1),"ghost",index===0),
       button("moveDown",()=>reorder(index,index+1),"ghost",index===rows.length-1),
       button("removeButton",()=>{

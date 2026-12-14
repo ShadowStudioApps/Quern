@@ -1,18 +1,23 @@
 import { t } from "./i18n.js";
 import { profileGate } from "./pins.js";
 
-export function profileRow(el, profile, pins, user) {
+export function profileRow(el, profile, pins, user, select) {
   const row = el("li",{class:"profile-line"});
   const guarded = pins?.has(profile.id);
   const label = el("span",{class:"item-title",text:profile.name});
   function close() {
     row.replaceChildren(label);
     if (!pins) return row.append(el("span",{text:t("unavailable")}));
+    if (select) {
+      row.replaceChildren(el("button",{class:"btn btn-sm",text:profile.name,onClick:guarded ? challenge : details}));
+      return;
+    }
     row.append(el("button",{class:"btn",text:t(guarded ? "lockedProfile":"viewProfile"),
       onClick:guarded ? challenge : details}));
   }
   const cancel = () => el("button",{type:"button",class:"btn",text:t("closeDetail"),onClick:close});
   function details() {
+    if (select) return select(profile.id);
     const dot = el("span",{class:"avatar-dot","aria-hidden":"true"});
     const hex = "#" + (profile.avatarColorHex >>> 0).toString(16).padStart(8,"0").slice(-6);
     dot.style.backgroundColor = hex;

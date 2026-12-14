@@ -222,3 +222,38 @@ export function buildHomeRowsModel(addons, manifestsByUrl, hiddenCatalogKeys, ho
 
   return { catalogRows, orderedRows };
 }
+
+export function configureUrl(url,manifest) {
+  return manifest?.behaviorHints?.configurable === true ? configTarget(url) : null;
+}
+
+export function configTarget(url) {
+  try {
+    const base = new URL(normalizeManifestUrl(url));
+    if (base.protocol !== "https:" || base.username || base.password) return null;
+    base.pathname = base.pathname.replace(/\/manifest\.json$/i,"/configure");
+    base.search = base.hash = "";
+    return base.href;
+  } catch { return null; }
+}
+
+export function replaceAddon(state,original,result,manifests) {
+  const {manifestUrl,manifest} = result;
+  if (!result.ok || !validateManifest(manifest).valid || !state.addons.some(a=>a.manifestUrl===original))
+    throw new Error("Invalid or stale edit");
+  if (state.addons.some(a=>a.manifestUrl!==original && normalizeManifestUrl(a.manifestUrl)===manifestUrl))
+    throw new Error("Duplicate URL");
+  const addons = state.addons.map(a=>a.manifestUrl===original ? {...a,manifestUrl,name:manifest.name} : a);
+  const old = manifests.get(original);
+  const affected = [old?.id,manifest.id].filter(Boolean);
+  const valid = new Set();
+  for (const a of addons) {
+    const m = a.manifestUrl===manifestUrl ? manifest : manifests.get(a.manifestUrl);
+    // An unavailable sibling may share this ID and own a hidden key.
+    if (!m) return {...state,addons};
+    for (const c of m.catalogs || []) valid.add(catalogVisibilityKey(m.id,c));
+  }
+  const keep = key => valid.has(key) || !affected.some(id=>key.startsWith(id+"_"));
+  return {...state,addons,hiddenCatalogKeys:state.hiddenCatalogKeys.filter(keep),
+    homeRowOrder:state.homeRowOrder.filter(k=>k.startsWith("collection_") || keep(k.split("#")[0]))};
+}

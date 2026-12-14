@@ -177,3 +177,63 @@ h1,.public h2{font:400 clamp(36px,3.6vw,52px)/1.16 var(--font-serif);letter-spac
 .btn:focus-visible,.tab:focus-visible{outline-offset:0}
 .btn-primary,.cta{color:white}
 .auth-wrap h1{font-size:clamp(31px,4vw,39px)}
+
+/* Signed-in account */
+.main.portal-wrap{width:min(90%,1240px);max-width:none;padding:44px 0 80px}
+.portal{display:grid;grid-template-columns:clamp(200px,19vw,252px) minmax(0,1fr);gap:clamp(26px,4.5vw,72px)}
+.portal aside{border-inline-end:var(--edge);padding-inline-end:20px}
+.portal-nav{display:grid;gap:3px}
+.portal-nav h3{font:600 12px var(--font-sans);color:var(--mist);text-transform:uppercase;margin:17px 14px 3px}
+.portal-nav h3:lang(en){letter-spacing:.14em}
+.portal-nav a{color:var(--pearl);padding:8px 14px;font-size:15px;border-radius:8px;border-inline-start:3px solid transparent}
+.portal-nav a:hover{background:var(--ink);text-decoration:none}
+.portal-nav a[href$="/delete"]{color:#ff8588}
+.portal-nav a[aria-current]{background:linear-gradient(90deg,#381215,#17090b);border-color:var(--ruby);font-weight:600}
+.portal-nav:dir(rtl) a[aria-current]{background:linear-gradient(-90deg,#381215,#17090b)}
+.portal-mobile{display:none}
+.portal-head,.identity{display:flex;justify-content:space-between;align-items:flex-start;gap:18px}
+.portal-head{border-bottom:var(--edge);padding-bottom:26px;margin-bottom:26px}
+.portal-head h1{font-size:clamp(32px,3.8vw,56px)}
+.portal-head p,.identity p,.identity span,.portal-profiles p{font-size:15px;color:var(--mist);margin:0;line-height:1.55}
+.portal-head .btn{flex-shrink:0;margin-top:6px}
+.portal-content,.portal-content .input{min-width:0;overflow-wrap:anywhere}
+.portal-content .card{padding:24px 0;border:0;border-radius:0;background:none}
+.portal-content .card:first-child{padding-top:0}
+.portal-content .card+.card{border-top:var(--edge);margin-top:6px}
+.portal-content .list-item{background:var(--ink)}
+.portal-content .row-actions{flex-wrap:wrap}
+.identity{background:linear-gradient(115deg,#17151c,var(--ink));padding:26px;border-radius:16px;flex-wrap:wrap}
+.identity div:first-child{flex:1 1 340px}
+.identity bdi,.danger-zone bdi{display:block;font-size:21px;font-weight:600;margin-bottom:6px}
+.identity strong{display:block;margin-top:6px;font-size:15px}
+.portal-profiles{padding:32px 0}
+.profile-chips{list-style:none;display:flex;flex-wrap:wrap;gap:10px;margin:14px 0 0;padding:0}
+.profile-chips .profile-line{border:0;padding:0;display:flex;flex-wrap:wrap;min-width:0}
+.profile-chips .btn{border-radius:24px}
+.profile-chips .current .btn{border-color:var(--ruby);background:#351012}
+.profile-chips .current .btn::before{content:"";background:#ff6868;border-radius:50%;width:7px;height:7px}
+.portal-counts{display:grid;grid-template-columns:repeat(3,1fr);margin:0}
+.portal-counts div{border-top:var(--edge);padding:22px 10px 22px 0}
+.portal-counts dt{color:var(--mist);font-size:15px}
+.portal-counts dd{font:400 42px/1.3 var(--font-serif);margin:6px 0 0}
+.danger-zone{border-inline-start:3px solid var(--ruby);padding:12px 24px;line-height:1.65}
+.portal-dialog{background:var(--ink);color:var(--pearl);border:1px solid var(--border-strong);border-radius:16px;width:min(92vw,520px);padding:26px;overflow-wrap:anywhere}
+.portal-dialog::backdrop{background:#000c}
+.portal-dialog form{display:grid;gap:12px;line-height:1.55}
+.portal-dialog p{margin:0;color:var(--mist)}
+.portal-dialog [role=alert]{color:#ff8588}
+.portal-dialog .input{min-width:0}
+@media(max-width:850px){
+ .main.portal-wrap{padding-top:22px}
+ .portal{display:block}
+ .portal aside{border:0;padding:0;margin-bottom:24px}
+ .portal-mobile{display:block;border-radius:10px;background:var(--ink);padding:13px 16px}
+ .portal-mobile summary{cursor:pointer;color:var(--pearl);font-weight:600}
+ .portal-mobile:not([open])+.portal-nav{display:none}
+ .portal-nav{padding-block:10px;border-bottom:var(--edge)}
+ .portal-head{gap:8px;padding-bottom:18px;margin-bottom:18px}
+ .identity{padding:18px}
+ .portal-counts{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .portal-content .row-actions{width:100%}
+ .portal-content .inline-form .input{max-width:100%}
+}

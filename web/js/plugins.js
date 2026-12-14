@@ -134,3 +134,11 @@ export function choices(record,manifest) {
   });
   return [...saved.values()].sort((a,b)=>a.order-b.order);
 }
+
+export function pluginEdit(row,preview,records) {
+  check(row.repoId===preview.repoId && publicHttps(preview.url));
+  check(!records.some(r=>!r.deleted && r.repoId!==row.repoId && r.manifestUrl.trim()===preview.url));
+  const consent = !(row.acceptedAt>0) || new URL(row.manifestUrl).host!==new URL(preview.url).host;
+  return {consent,record:{...row,manifestUrl:preview.url,updatedAt:nextTime(row),
+    acceptedAt:consent ? Date.now() : row.acceptedAt,plugins:choices(row,preview)}};
+}

@@ -367,6 +367,25 @@ export async function savePlugins(userId,key,current,edits,transport = defaultSy
  * Loads overview data for the signed-in dashboard:
  * addons (encrypted), profiles (plaintext), devices (`device_*`, plaintext), plus any encrypted rows count.
  */
+export async function overviewStats(rows,key) {
+  async function items(section) {
+    const row = rows.find(r=>r.section===section);
+    if (!row) return [];
+    if (section==="progress" && !row.encrypted) return null;
+    try {
+      const data = JSON.parse(row.encrypted ? await decryptPayload(row.payload,key) : row.payload);
+      return data.items.filter(item=>!item.deleted);
+    } catch { return null; }
+  }
+  const progress = await items("progress");
+  const saved = await items("favorites");
+  return {
+    updated:rows.reduce((max,row)=>Math.max(max,Date.parse(row.updated_at)||0),0),
+    progress:progress?.length, saved:saved?.length,
+    completed:progress?.filter(r=>r.durationMs>0 && r.positionMs>=Math.floor(r.durationMs*0.92)).length
+  };
+}
+
 export async function loadDashboardData(userId, encKeyBytes, transport = defaultSyncTransport) {
   const rows = await transport.fetchAllRows(userId);
   const bySection = new Map(rows.map((r) => [r.section, r]));
@@ -424,7 +443,7 @@ export async function loadDashboardData(userId, encKeyBytes, transport = default
   const encryptedRows = rows.filter((r) => r.encrypted);
   const pins = await readPins(bySection.get("secrets"),encKeyBytes);
   const plugins = await readPluginSection(bySection.get("plugins"),encKeyBytes).catch(()=>null);
-  return { addonsSection, plugins, profiles, pins, collectionsRow:bySection.get("collections"), devices, encryptedRowCount: encryptedRows.length };
+  return { stats:await overviewStats(rows,encKeyBytes), addonsSection, plugins, profiles, pins, collectionsRow:bySection.get("collections"), devices, encryptedRowCount: encryptedRows.length };
 }
 
 /**
