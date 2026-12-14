@@ -33,14 +33,24 @@ test("only counters persist, five failures lock just this profile for this sessi
 test("download skips drafts, invalid APK names and older betas",()=>{
   const asset={name:"Quern-v1.2.3-release.apk",browser_download_url:repo+"/releases/download/v1.2.3/Quern-v1.2.3-release.apk"};
   const stable={published_at:"2026-01-02",assets:[asset]};
-  const beta={prerelease:true,html_url:repo+"/releases/tag/v2",published_at:"2026-01-03"};
+  const preview={name:"Quern-v2.0.0-release.apk",browser_download_url:repo+"/releases/download/v2.0.0/Quern-v2.0.0-release.apk"};
+  const beta={prerelease:true,html_url:repo+"/releases/tag/v2.0.0",published_at:"2026-01-03",assets:[preview]};
   const bad={...stable,assets:[{...asset,name:"test.apk"}]};
   assert.equal(downloadOptions([bad,beta,{...stable,draft:true}]).url,latest);
   const chosen=downloadOptions([beta,bad,stable]);
   assert.equal(chosen.url,asset.browser_download_url);
   assert.equal(chosen.version,"v1.2.3");
-  assert.equal(chosen.beta,beta);
+  assert.deepEqual(chosen.beta,{url:preview.browser_download_url,version:"v2.0.0",date:beta.published_at,html_url:beta.html_url});
+  assert.equal(downloadOptions([stable,{...beta,assets:[{...preview,browser_download_url:"https://example.com/file.apk"}]}]).beta,undefined);
+  assert.equal(downloadOptions([stable,{...beta,draft:true}]).beta,undefined);
   assert.equal(downloadOptions([stable,{...beta,published_at:"2026-01-01"}]).beta,undefined);
+});
+
+test("a missing APK on the newest prerelease hides beta even when an older beta has one",()=>{
+  const assets=[{name:"Quern-v1.0.0-release.apk",browser_download_url:repo+"/releases/download/v1.0.0/Quern-v1.0.0-release.apk"}];
+  const beta={prerelease:true,html_url:repo+"/releases/tag/v1.0.0",published_at:"2026-01-02",assets};
+  const newest={...beta,published_at:"2026-01-03",assets:[{...assets[0],name:"debug.apk"}]};
+  assert.equal(downloadOptions([{published_at:"2026-01-01",assets},beta,newest]).beta,undefined);
 });
 
 test("release text only creates safe links and bold spans",()=>{
@@ -51,7 +61,7 @@ test("release text only creates safe links and bold spans",()=>{
 });
 test("locales expose the same strings",()=>assert.deepEqual(Object.keys(STRINGS_EN).sort(),Object.keys(STRINGS_AR).sort()));
 
-test("home and news reuse the ten-minute cache and recover with the releases link on failure",async t=>{
+test("home and news reuse the three-minute cache and recover with the releases link on failure",async t=>{
   const network = globalThis.fetch;
   const storage = Object.getOwnPropertyDescriptor(globalThis,"sessionStorage");
   const saved = new Map();
@@ -73,7 +83,7 @@ test("home and news reuse the ten-minute cache and recover with the releases lin
   const next = await import("../js/releases.js?news");
   assert.equal((await next.releases()).length,1);
   assert.equal(calls,1);
-  for (const [key,value] of saved) saved.set(key,JSON.stringify({...JSON.parse(value),time:Date.now()-600001}));
+  for (const [key,value] of saved) saved.set(key,JSON.stringify({...JSON.parse(value),time:Date.now()-180001}));
   globalThis.fetch = async ()=>{calls++;return new Response(null,{status:403});};
   const expired = await import("../js/releases.js?expired");
   assert.equal(downloadOptions(await expired.releases()).url,latest);

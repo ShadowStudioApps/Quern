@@ -2,11 +2,12 @@ export const repo = "https://github.com/ShadowStudioApps/Quern";
 export const latest = repo + "/releases/latest";
 const endpoint = "https://api.github.com/repos/ShadowStudioApps/Quern/releases?per_page=10";
 const cacheKey = "quern_releases_v1";
+const cacheTtlMs = 3 * 60 * 1000;
 let request;
 let fetchedAt = 0;
 
 export function releases() {
-  if (!request || Date.now() - fetchedAt >= 600000) {
+  if (!request || Date.now() - fetchedAt >= cacheTtlMs) {
     fetchedAt = Date.now();
     request = load().catch(() => []);
   }
@@ -17,7 +18,7 @@ async function load() {
   try {
     const cache = JSON.parse(sessionStorage.getItem(cacheKey));
     const age = Date.now() - cache.time;
-    if (age >= 0 && age < 600000 && Array.isArray(cache.items)) {
+    if (age >= 0 && age < cacheTtlMs && Array.isArray(cache.items)) {
       fetchedAt = cache.time;
       return cache.items;
     }
@@ -30,17 +31,25 @@ async function load() {
   return items;
 }
 
+function apk(release) {
+  const asset = release.assets?.find(a => /^Quern-v\d+\.\d+\.\d+-release\.apk$/.test(a.name)
+    && a.browser_download_url?.startsWith(repo + "/releases/download/"));
+  if (asset) return {url:asset.browser_download_url, version:asset.name.slice(6,-12), date:release.published_at};
+}
+
 export function downloadOptions(items) {
-  for (const r of items) {
-    if (r.prerelease || r.draft) continue;
-    const asset = r.assets?.find(a => /^Quern-v\d+\.\d+\.\d+-release\.apk$/.test(a.name)
-      && a.browser_download_url?.startsWith(repo + "/releases/download/"));
-    if (!asset) continue;
-    const beta = items.find(b => b.prerelease && Date.parse(b.published_at) > Date.parse(r.published_at)
-      && b.html_url?.startsWith(repo + "/releases/tag/"));
-    return {url: asset.browser_download_url, version: asset.name.slice(6,-12), date: r.published_at, beta};
+  const published = items.filter(r => !r.draft)
+    .sort((a,b) => Date.parse(b.published_at) - Date.parse(a.published_at));
+  const stable = published.filter(r => !r.prerelease).map(apk).find(Boolean);
+  if (!stable) return {url:latest};
+
+  const beta = published.find(r => r.prerelease);
+  if (beta && Date.parse(beta.published_at) > Date.parse(stable.date)
+      && beta.html_url?.startsWith(repo + "/releases/tag/")) {
+    const build = apk(beta);
+    if (build) return {...stable, beta:{...build, html_url:beta.html_url}};
   }
-  return {url: latest};
+  return stable;
 }
 
 export function inlineParts(text) {

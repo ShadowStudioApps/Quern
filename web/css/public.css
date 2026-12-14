@@ -8,7 +8,7 @@ body{font-size:16px}
 .public{flex:1}
 .grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:2%}
 .mast{border-bottom:var(--edge)}
-.mast .bound,.end .bound,.mast nav,.brand,.hero-actions,.release-info,.cta,.secondary,.session-bar,.pin-form{
+.mast .bound,.end .bound,.mast nav,.brand,.release-info,.cta,.secondary,.session-bar,.pin-form{
  display:flex;align-items:center
 }
 .mast .bound,.session-bar{justify-content:space-between}
@@ -31,12 +31,16 @@ h1,.public h2{font:400 clamp(36px,3.6vw,52px)/1.16 var(--font-serif);letter-spac
 .hero h1{font-size:clamp(48px,6.15vw,91px);line-height:1.08;white-space:nowrap;letter-spacing:-.055em}
 .hero h1:lang(ar){letter-spacing:0;line-height:1.25}
 .hero p{max-width:46ch;font-size:clamp(17px,1.43vw,21px);line-height:1.55;margin:26px 0 34px}
-.hero-actions{gap:16px}
+.hero-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.build-info,.beta-note{font-size:14px;color:var(--mist);line-height:1.5}
+.build-info{display:flex;justify-content:center;gap:12px;margin-top:8px}
+.beta-note{text-align:center}
 .cta,.secondary{min-height:54px;padding:0 23px;justify-content:center;gap:12px;border-radius:10px;font-size:17px;color:var(--pearl);white-space:nowrap}
 .cta{background:var(--ruby);color:white;font-weight:600}
-.secondary{border:1px solid #495663}
+.secondary{background:var(--ink);border:1px solid #657789;font-weight:600}
+.hero-actions a:hover{filter:brightness(1.18)}
 .glyph{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
-.release-info{height:24px;gap:18px;margin-top:15px;font-size:14px;color:var(--mist)}
+.release-info{flex-wrap:wrap;gap:8px 22px;margin-top:20px;font-size:14px;color:var(--mist)}
 .release-info a,.closing a,.notes a,.feed>a{text-decoration:underline;text-underline-offset:4px}
 .crystal{grid-column:8/-1;width:min(34vw,460px);justify-self:end;position:relative;margin-block-end:6%;
  -webkit-mask-image:radial-gradient(circle closest-side,#000 70%,transparent 100%);
@@ -82,7 +86,7 @@ h1,.public h2{font:400 clamp(36px,3.6vw,52px)/1.16 var(--font-serif);letter-spac
 .phone .shelf i{flex-basis:31%;border-radius:.25em}
 .phone .shelf::before{width:32%}
 .install,.card{background:var(--ink);border-top:1px solid rgba(255,255,255,.06);border-radius:20px}
-.install{display:flex;flex-wrap:wrap;gap:6px 16px;padding:24px 30px;margin-top:32px;justify-content:space-between;color:var(--mist)}
+.install{display:grid;gap:6px 16px;padding:24px 30px;margin-top:32px;color:var(--mist)}
 .install strong{color:var(--pearl)}
 .benefits,.closing,.news{margin-block:var(--air)}
 .benefits h2{grid-column:span 5}
@@ -122,6 +126,9 @@ h1,.public h2{font:400 clamp(36px,3.6vw,52px)/1.16 var(--font-serif);letter-spac
 .profile-info,.pin-form{width:100%;gap:10px}
 .profile-info .avatar-dot{vertical-align:middle;margin-inline-end:12px}
 .art,.art img{display:block;width:42px;height:42px;background:var(--bg-subtle);border-radius:10px;object-fit:cover}
+@media(min-width:761px) and (max-width:1060px),(max-width:560px){
+ .hero-actions{grid-template-columns:1fr;gap:16px}
+}
 @media(max-width:970px){
  .bound{width:90%}
  .hero h1{font-size:6.5vw}

@@ -7,6 +7,8 @@ const paths = {
   continue:"M4 9a9 9 0 1 1 1 9M4 3v6h5M11 8l6 4-6 4z",
   profiles:"M17 20H3c0-8 14-8 14 0ZM6 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0M17 5q6 3 0 6m1 3q4 1 4 6",
   link:"M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 15h3v3h3m-6 3h1m5-6h.1",
+  plugins:"M4 4h6a2 2 0 1 1 4 0h6v6a2 2 0 1 0 0 4v6h-6a2 2 0 1 0-4 0H4v-6a2 2 0 1 1 0-4z",
+  servers:"M3 4h18v6H3zM3 14h18v6H3zM6 7h1m3 0h1M6 17h1m3 0h1",
   backup:"M12 16V3m-5 5 5-5 5 5M3 14v6h18v-6",
   vision:"M2 4h20v14H2zM8 21h8M7 8v6a3 3 0 0 0 0-6zm10 0v6a3 3 0 0 1 0-6z",
   languages:"M12 2a10 10 0 1 1-.01 0M2 12h20M12 2q-9 10 0 20 9-10 0-20",
@@ -58,29 +60,38 @@ export function landing(el, signedIn) {
     };
     crystal.onpointerleave = () => crystal.style.transform = "";
   }
-  const download = el("a",{class:"cta",href:latest},[icon("download"),t("download")]);
-  const info = el("div",{class:"release-info"});
+  document.querySelector('meta[name="description"]').content = t("heroBody");
+  const download = el("a",{class:"cta"},[icon("download"),t("download")]);
+  const info = el("div",{class:"build-info"});
+  const actions = el("div",{class:"hero-actions"},[el("div",{},[download,info])]);
   releases().then(items => {
     const result = downloadOptions(items);
     download.href = result.url;
-    if (result.version) info.append(el("bdi",{text:result.version}),date(result.date));
-    if (result.beta) info.append(el("a",{href:result.beta.html_url,text:t("beta")}));
+    if (result.version) info.append(el("bdi",{text:result.version}),el("time",{datetime:result.date,text:date(result.date)}));
+    if (result.beta) actions.append(el("div",{},[
+      el("a",{class:"secondary",href:result.beta.url},[icon("download"),t("downloadBeta")]),
+      el("div",{class:"build-info"},[el("bdi",{text:result.beta.version})]),
+      el("div",{class:"beta-note",text:t("betaNote")})
+    ]));
   });
-  const account = el("a",{class:"secondary",href:"/account",text:t(signedIn?"account":"signInButton")});
+  const links = el("div",{class:"release-info"},[
+    el("a",{href:repo+"/releases",text:t("allReleases")}),
+    el("a",{href:"/news",text:t("news")}),
+    el("a",{href:"/account",text:t(signedIn?"account":"signInButton")})
+  ]);
   const title = key => el("h2",{text:t(key)});
   return el("div",{class:"landing"},[
     el("section",{class:"hero grid"},[
       el("div",{class:"intro"},[
         el("h1",{},[t("heroFirst"),el("br"),t("heroLast")]),
         el("p",{text:t("heroBody")}),
-        el("div",{class:"hero-actions"},[download,account]),
-        info
+        actions,links
       ]),crystal
     ]),
     product(el),
-    el("aside",{class:"install"},[el("strong",{text:t("alsoPhone")}),el("span",{text:t("installTv")})]),
+    el("aside",{class:"install"},[el("strong",{text:t("alsoPhone")}),el("span",{text:t("installTv")}),el("span",{text:t("installPhone")})]),
     el("section",{class:"benefits grid"},[title("features"),
-      el("ul",{},["skip","seek","continue","profiles","link","backup","vision","languages"].map(key =>
+      el("ul",{},["skip","seek","continue","profiles","link","servers","plugins","backup","vision","languages"].map(key =>
         el("li",{},[icon(key),el("div",{},[el("h3",{text:t(key+"Head")}),el("p",{text:t(key+"Copy")})])])))
     ]),
     el("div",{class:"closing grid"},[
