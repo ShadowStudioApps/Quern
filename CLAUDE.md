@@ -1,12 +1,13 @@
 # Quern TV
 
-Native Android phone + Android TV client compatible with Stremio addons (protocol v3), Debrid services and personal media servers. Package `com.quern.app`, version 1.16.0 (code 30).
+Native Android phone + Android TV client compatible with Stremio addons (protocol v3), Debrid services and personal media servers. Package `com.quern.app`, version 1.15.0 (code 31).
 
 ## Repository
 
 - GitHub: `ShadowStudioApps/Quern`, **public**, MIT license. `main` is the only branch on the remote.
 - CI: `.github/workflows/build-apk.yml` runs `gradle assembleRelease` on every push to `main` and uploads a debug-signed **test build** artifact (kept 7 days).
 - Releases: official APKs go to GitHub Releases as `Quern-vX.Y.Z-release.apk`, built locally and signed with the Shadow Studio keystore. Publish one only when the user asks. Bump `versionCode`/`versionName` for each new release.
+- Before publishing any release, install the release APK on a clean emulator (no previous Quern data), launch it, and confirm that the process is still alive after 10 seconds. An upgrade on the TV does not cover this.
 - `.gitignore` excludes `local.properties`, `keystore.properties`, `*.jks`/`*.keystore`, `apk/`, `build/` and `*.ps1`. `tools/measure.ps1` is force-added on purpose.
 
 ## Stack
@@ -107,7 +108,7 @@ Latest baseline (v1.14.1, 2026-12-08, after the first-launch speed-profile compi
 ## Open items
 
 - All theme presets now have a transparent `borderTint` (design choice from the settings redesign).
-- v1.7.0 was the first public release. The current version code is 30. Version rule: patch for fixes only, minor for a real new feature, never skip numbers.
+- v1.7.0 was the first public release. The current version is 1.15.0 (code 31). Version rule: patch for fixes only, minor for a real new feature, never skip numbers.
 - Fixed in PART 1: "QUERN" logo wrap (`maxLines = 1, softWrap = false`), race-free `firstRowFocusRequester` targeting Continue Watching (or first catalog row) on DOWN from "View Details", rail focus syncing back to Home on BACK from another tab, LEFT from lower rows entering the rail on the selected tab instead of the profile button, and removal of the legacy BYO Supabase sign-in/push/pull path from `CloudSyncManager` (keeping Stremio import, JSON/backup import, and `QUERN1:` portable sync code).
 
 ## Step reports

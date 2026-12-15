@@ -117,6 +117,11 @@ class SettingsStore(context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
     private val syncJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val stateLock = Any()
+    // Keep both above _settings: load() uses the writer during construction.
+    private val diskWriter = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "quern-settings-io").apply { isDaemon = true }
+    }
+    private val pendingSnapshot = java.util.concurrent.atomic.AtomicReference<AppSettings?>(null)
 
     private val isTvDevice = isTvHardware(context)
     private val _settings = MutableStateFlow(load())
@@ -203,11 +208,6 @@ class SettingsStore(context: Context) {
             }
         }
     }
-
-    private val diskWriter = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
-        Thread(r, "quern-settings-io").apply { isDaemon = true }
-    }
-    private val pendingSnapshot = java.util.concurrent.atomic.AtomicReference<AppSettings?>(null)
 
     private fun enqueuePersist(snapshot: AppSettings) {
         val hadPending = pendingSnapshot.getAndSet(snapshot) != null
