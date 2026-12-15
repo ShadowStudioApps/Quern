@@ -1,11 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { WEBSITE_URL } from "../js/config.js";
 import { pbkdf2Sync } from "node:crypto";
 import { verifyPin, profileGate, readPins } from "../js/pins.js";
 import { encryptPayload } from "../js/crypto.js";
 import { latest, repo, downloadOptions, inlineParts } from "../js/releases.js";
 import { STRINGS_EN } from "../js/strings-en.js";
 import { STRINGS_AR } from "../js/strings-ar.js";
+
+test("Android and web use the same canonical website for email redirects",()=>{
+  const config = new URL("../../app/src/main/java/com/quern/app/data/sync/QuernCloudConfig.kt", import.meta.url);
+  const androidUrl = readFileSync(config,"utf8").match(/^\s*const val WEBSITE_URL\s*=\s*"([^"]+)"/m)?.[1];
+  assert.equal(WEBSITE_URL,"https://quernapp.com");
+  assert.equal(androidUrl,WEBSITE_URL);
+});
 
 const salt = Buffer.alloc(16,7);
 const hash = "pbkdf2v1:100000:"+salt.toString("base64")+":"+pbkdf2Sync("0123",salt,100000,32,"sha256").toString("base64");
