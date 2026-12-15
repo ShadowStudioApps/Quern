@@ -57,6 +57,7 @@ import com.quern.app.data.sync.DeviceLinkSubmitResult
 import com.quern.app.data.sync.PendingDeviceLink
 import com.quern.app.data.sync.QuernAccountState
 import com.quern.app.data.sync.RelayConsumedStatus
+import com.quern.app.data.sync.FreshStartOffer
 import com.quern.app.data.sync.SyncStatus
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -91,6 +92,7 @@ class AccountUi(
     val onDelete: () -> Unit,
     val sync: SyncStatus = SyncStatus(),
     val onSyncNow: () -> Unit = {},
+    val onStartFresh: (FreshStartOffer) -> Unit = {},
     val deviceLink: DeviceLinkSessionState = DeviceLinkSessionState(),
     val deviceLinkUrl: () -> String = { "" },
     val onStartDeviceLink: (deviceName: String) -> Unit = {},
@@ -111,6 +113,7 @@ class AccountUi(
 @Composable
 private fun syncStatusText(sync: SyncStatus): String = when {
     sync.running -> qString(R.string.qa_sync_running)
+    sync.freshStart != null -> qString(R.string.qa_previous_password)
     sync.keyMismatch -> qString(R.string.qa_sync_key_mismatch)
     sync.lastError != null -> qString(R.string.qa_sync_failed)
     sync.lastSyncAt > 0L && System.currentTimeMillis() - sync.lastSyncAt < DateUtils.MINUTE_IN_MILLIS ->
@@ -154,7 +157,7 @@ private fun accountMessageText(
 /** Quern account on Shadow Studio's server: QR sign-in on TV, sign up / sign in / sign out / delete. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun QuernAccountCard(account: AccountUi) {
+internal fun QuernAccountCard(account: AccountUi, onFullBackup: () -> Unit) {
     val palette = LocalQuernPalette.current
     val isTvDevice = isTvHardware(LocalContext.current)
     val state = account.state
@@ -211,6 +214,74 @@ internal fun QuernAccountCard(account: AccountUi) {
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
+                }
+            }
+            if (account.sync.keyMismatch) {
+                var entering by remember(state.sessionGeneration) { mutableStateOf(false) }
+                var newPassword by remember { mutableStateOf("") }
+                if (!entering) {
+                    account.sync.freshStart?.takeIf { it.generation == state.sessionGeneration }?.let { offer ->
+                        var confirming by remember(offer) { mutableStateOf(false) }
+                        val opener = remember { FocusRequester() }
+                        DialogFocusReturnEffect(isOpen = confirming, isTv = isTvLayout, openerFocus = opener)
+                        DestructiveSettingsPill(
+                            label = qString(R.string.qa_start_fresh),
+                            modifier = Modifier.focusRequester(opener)
+                        ) {
+                            if (!account.busy && !account.sync.running) confirming = true
+                        }
+                        if (confirming) {
+                            val cancel = remember { FocusRequester() }
+                            AlertDialog(
+                                onDismissRequest = { confirming = false },
+                                containerColor = palette.surfaceElevated,
+                                title = { Text(qString(R.string.qa_start_fresh), color = Color.White) },
+                                text = { Text(qString(R.string.qa_start_fresh_warning), color = LumaTextSecondary) },
+                                confirmButton = {
+                                    DestructiveSettingsPill(label = qString(R.string.qa_start_fresh)) {
+                                        confirming = false
+                                        if (!account.busy && !account.sync.running) account.onStartFresh(offer)
+                                    }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { confirming = false }, modifier = Modifier.focusRequester(cancel)) {
+                                        Text(qString(R.string.common_cancel), color = LumaTextSecondary)
+                                    }
+                                    LaunchedEffect(Unit) {
+                                        withFrameNanos { }
+                                        cancel.requestFocus()
+                                    }
+                                }
+                            )
+                        }
+                    }
+                    SelectablePillOption(qString(R.string.qa_enter_new_password), selected = false) {
+                        if (!account.busy) entering = true
+                    }
+                } else {
+                    if (isTvDevice) {
+                        TvDeviceLinkQrPanel(account)
+                    } else {
+                        OutlinedTextField(
+                            value = newPassword,
+                            onValueChange = { newPassword = it },
+                            label = { Text(qString(R.string.qa_enter_new_password)) },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            colors = fieldColors,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        SelectablePillOption(qString(R.string.qa_sign_in), selected = true) {
+                            if (!account.busy) {
+                                account.onSignIn(state.email, newPassword)
+                                newPassword = ""
+                            }
+                        }
+                    }
+                    TextButton(enabled = !account.busy, onClick = {
+                        entering = false
+                        newPassword = ""
+                    }) { Text(qString(R.string.common_cancel)) }
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -372,6 +443,8 @@ internal fun QuernAccountCard(account: AccountUi) {
     }
 
     if (confirmSignOut || saveFailed) {
+        val mismatch = account.sync.keyMismatch
+        val cancelFocus = remember { FocusRequester() }
         val dismiss = {
             confirmSignOut = false
             dismissedSaveWarning = true
@@ -383,6 +456,7 @@ internal fun QuernAccountCard(account: AccountUi) {
             text = {
                 Text(
                     qString(when {
+                        mismatch -> R.string.qa_private_loss
                         saveFailed -> R.string.qa_sign_out_save_failed
                         isTvDevice -> R.string.qa_sign_out_tv_confirm_body
                         else -> R.string.qa_sign_out_confirm_body
@@ -392,17 +466,23 @@ internal fun QuernAccountCard(account: AccountUi) {
             },
             confirmButton = {
                 SelectablePillOption(
-                    label = qString(if (saveFailed) R.string.qa_sign_out_anyway else R.string.qa_sign_out),
+                    label = qString(if (saveFailed || mismatch) R.string.qa_sign_out_anyway else R.string.qa_sign_out),
                     selected = false
                 ) {
                     dismiss()
-                    account.onSignOut(saveFailed)
+                    account.onSignOut(saveFailed || mismatch)
                 }
             },
             dismissButton = {
-                SelectablePillOption(label = qString(R.string.common_cancel), selected = false) {
-                    dismiss()
+                if (mismatch) {
+                    TextButton(onClick = { dismiss(); onFullBackup() }) { Text(qString(R.string.backup_full)) }
+                    LaunchedEffect(Unit) {
+                        withFrameNanos { }
+                        cancelFocus.requestFocus()
+                    }
                 }
+                SelectablePillOption(label = qString(R.string.common_cancel), selected = false,
+                    modifier = Modifier.focusRequester(cancelFocus)) { dismiss() }
             }
         )
     }

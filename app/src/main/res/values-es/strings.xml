@@ -442,7 +442,12 @@
     <string name="qa_sync_never">Aún sin sincronizar</string>
     <string name="qa_sync_just_now">Sincronizado ahora</string>
     <string name="qa_sync_failed">Falló la última sincronización. Se reintentará automáticamente.</string>
-    <string name="qa_sync_key_mismatch">La contraseña se cambió en otro dispositivo. Cierra sesión y vuelve a entrar para seguir sincronizando addons.</string>
+    <string name="qa_sync_key_mismatch">Tu contraseña ha cambiado. Tus datos están seguros en este dispositivo. Introduce la nueva contraseña para seguir sincronizando.</string>
+    <string name="qa_previous_password">Los datos guardados se cifraron con una contraseña anterior. Este dispositivo no puede leerlos.</string>
+    <string name="qa_start_fresh">Empezar de cero con este dispositivo</string>
+    <string name="qa_start_fresh_warning">Primero comprueba si otro televisor o teléfono conserva tus datos. Los complementos, plugins, claves y avances de reproducción de tu cuenta que no se puedan leer se sustituirán por los datos de este dispositivo, aunque esté vacío.</string>
+    <string name="qa_enter_new_password">Introducir la nueva contraseña</string>
+    <string name="qa_private_loss">Tus complementos, claves y progreso de reproducción solo están en este dispositivo y se perderán al cerrar sesión. Haz primero una copia de seguridad completa.</string>
     <string name="qa_sign_out">Cerrar sesión</string>
     <string name="qa_delete">Eliminar cuenta</string>
     <string name="qa_delete_confirm_title">¿Eliminar tu cuenta de Quern?</string>

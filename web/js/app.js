@@ -806,11 +806,13 @@ function renderResetPage() {
     minlength: String(MIN_PASSWORD_LENGTH),
   });
 
+  const acknowledged = el("input", { type: "checkbox", required: true });
   const form = el(
     "form",
     {
       onSubmit: async (e) => {
         e.preventDefault();
+        if (!acknowledged.checked) return;
         const email = normalizeEmail(emailInput.value);
         const pw = pwInput.value;
         if (!EMAIL_REGEX.test(email)) {
@@ -858,6 +860,12 @@ function renderResetPage() {
         el("label", { for: "reset-confirm", text: t("confirmNewPasswordLabel") }),
         confirmInput,
       ]),
+      el("div", { class: "banner banner-warn" }, [
+        el("strong", { text: t("forgotWarningTitle") }),
+        el("span", { text: t("forgotWarningBody") }),
+        el("strong", { text: t("resetReuse") }),
+      ]),
+      el("label", {}, [acknowledged, " ", t("resetAcknowledge")]),
       el("button", {
         type: "submit",
         class: "btn btn-primary btn-block",

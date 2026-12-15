@@ -30,7 +30,9 @@ data class QuernAccountState(
     val email: String = "",
     val userId: String = "",
     /** Signed up but the confirmation link in the email hasn't been opened yet. */
-    val awaitingEmailConfirmation: String? = null
+    val awaitingEmailConfirmation: String? = null,
+    // Also notify the sync collector for a new grant to the same account.
+    val sessionGeneration: Long = 0
 )
 
 /** Why an account action failed, so the UI can show a clear, translated message. */
@@ -71,6 +73,9 @@ class QuernAccount(
     private val baseUrl = QuernCloudConfig.SUPABASE_URL
     private val apiKey = QuernCloudConfig.PUBLISHABLE_KEY
     private val refreshLock = Mutex()
+    // Never replace a session between a section read and its revision-checked upload.
+    internal val sessionWriteLock = Mutex()
+    private var sessionGeneration = 0L
 
     /** Hook wired by [QuernSyncEngine] so any sign-in retries pending local cleanup first. */
     @Volatile
@@ -162,7 +167,8 @@ class QuernAccount(
     suspend fun signInWithDerivedKeys(
         email: String,
         authSecret: String,
-        encKeyB64: String
+        encKeyB64: String,
+        stillActive: () -> Boolean = { true }
     ): Result<Unit> = runAccount {
         requireNoPendingReset()
         val cleanEmail = AccountCrypto.normalizeEmail(email)
@@ -179,7 +185,7 @@ class QuernAccount(
                 put("password", authSecret)
             }
             val root = post("$baseUrl/auth/v1/token?grant_type=password", body)
-            saveSession(root, cleanEmail, authSecret, encKey)
+            saveSession(root, cleanEmail, authSecret, encKey, stillActive)
         } catch (t: Throwable) {
             encKey.fill(0)
             throw t
@@ -278,7 +284,10 @@ class QuernAccount(
         newToken
     }
 
-    private suspend fun saveSession(root: JsonObject, email: String, authSecret: String, encKey: ByteArray) = withContext(Dispatchers.IO) {
+    private suspend fun saveSession(
+        root: JsonObject, email: String, authSecret: String, encKey: ByteArray,
+        stillActive: () -> Boolean = { true }
+    ) = withContext(Dispatchers.IO) {
         try {
             val token = (root["access_token"] as? JsonPrimitive)?.contentOrNull.orEmpty()
             val refresh = (root["refresh_token"] as? JsonPrimitive)?.contentOrNull.orEmpty()
@@ -288,18 +297,25 @@ class QuernAccount(
                 throw AccountException(AccountError.SERVER, "Incomplete session")
             }
             val signedInAt = (userObj?.get("last_sign_in_at") as? JsonPrimitive)?.contentOrNull
-            refreshLock.withLock {
-                vault.commitStrings(mapOf(
-                    KEY_ACCESS_TOKEN to token,
-                    KEY_REFRESH_TOKEN to refresh,
-                    KEY_USER_ID to userId,
-                    KEY_EMAIL to email,
-                    KEY_AUTH_SECRET to authSecret,
-                    KEY_ENC_KEY to AccountCrypto.b64url(encKey),
-                    KEY_SIGNED_IN_AT to signedInAt.orEmpty(),
-                    KEY_PENDING_EMAIL to ""
-                ))
-                _state.value = loadState()
+            sessionWriteLock.withLock {
+                refreshLock.withLock {
+                    val current = _state.value
+                    if (!stillActive() || (current.isSignedIn && current.userId != userId) ||
+                        vault.getString(QuernSyncEngine.KEY_RESET_PENDING).isNotBlank()) {
+                        throw AccountException(AccountError.WRONG_CREDENTIALS, "Sign-in no longer applicable")
+                    }
+                    vault.commitStrings(mapOf(
+                        KEY_ACCESS_TOKEN to token,
+                        KEY_REFRESH_TOKEN to refresh,
+                        KEY_USER_ID to userId,
+                        KEY_EMAIL to email,
+                        KEY_AUTH_SECRET to authSecret,
+                        KEY_ENC_KEY to AccountCrypto.b64url(encKey),
+                        KEY_SIGNED_IN_AT to signedInAt.orEmpty(),
+                        KEY_PENDING_EMAIL to ""
+                    ))
+                    _state.value = loadState().copy(sessionGeneration = ++sessionGeneration)
+                }
             }
         } finally {
             encKey.fill(0)

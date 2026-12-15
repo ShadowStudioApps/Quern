@@ -3593,6 +3593,8 @@ private fun SettingsSubPageContent(
         }
     }
 
+    val backupFocus = remember { FocusRequester() }
+    val backupScope = rememberCoroutineScope()
     val title = when (subPage) {
         SettingsSubPage.ACCOUNT -> qString(R.string.settings_group_account)
         SettingsSubPage.PROFILES -> qString(R.string.settings_group_profile)
@@ -3632,7 +3634,16 @@ private fun SettingsSubPageContent(
         when (subPage) {
             SettingsSubPage.ACCOUNT -> {
                 rememberedSettingsItem(screenMemory, SettingsGroup.ACCOUNT, "quern_account", 1) {
-                    QuernAccountCard(account = account)
+                    QuernAccountCard(account = account) {
+                        backupScope.launch {
+                            withFrameNanos { }
+                            listState.scrollToItem(3)
+                            withFrameNanos { }
+                            if (isTvDevice && listState.layoutInfo.visibleItemsInfo.any { it.key == "full_backup" }) {
+                                backupFocus.requestFocus()
+                            }
+                        }
+                    }
                 }
 
                 // Portable Settings Backup (Strictly NO Secrets)
@@ -3861,7 +3872,7 @@ private fun SettingsSubPageContent(
                                 onBindServer = onBindCompanionServer,
                                 onUnbindServer = onUnbindCompanionServer,
                                 titleRes = R.string.backup_full,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth().focusRequester(backupFocus)
                             )
                         }
                     } else PhoneBackupCard()

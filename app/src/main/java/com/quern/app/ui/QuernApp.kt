@@ -750,6 +750,7 @@ fun QuernApp(
                 onDelete = { viewModel.accountDelete() },
                 sync = syncStatus,
                 onSyncNow = { viewModel.syncNow() },
+                onStartFresh = { viewModel.syncNow(it) },
                 deviceLink = deviceLinkState,
                 deviceLinkUrl = { viewModel.deviceLinkUrl },
                 onStartDeviceLink = { name -> viewModel.startDeviceLink(name) },

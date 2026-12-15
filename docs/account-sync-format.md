@@ -16,7 +16,7 @@ The password and the salt are UTF-8 bytes. Passwords need at least 8 characters.
 
 Consequences:
 - Supabase (and Shadow Studio) can't read encrypted sections and never sees the real password.
-- "Forgot password" creates a new password, so it **can't decrypt old encrypted sections**. Any signed-in TV still has the plaintext data locally and re-uploads it encrypted with the new key once the user signs in again with the new password. If no device has the data, those sections start empty. The UI must say this before a reset.
+- "Forgot password" cannot decrypt old private rows with a different password. If possible, reuse the original password on the reset form. Keep the device holding the data signed in. Enter the new password in place on the phone, or link the TV again by QR from a phone signed into the same account with the new password. A full sign-out destroys local copies. Make a full backup before discarding them.
 - Changing the password while signed in: decrypt with the old `encKey`, then re-encrypt everything with the new one, then update the Supabase password to the new `authSecret`.
 
 ### Encrypted payload format
@@ -152,9 +152,12 @@ Items are per profile: `(profileId, contentId)` is the key. `favorites` items al
 - **First link** (a device signs in to an account that already has data): `addons`, `profiles` and `secrets` are merged (server items first or winning, then items only this device had), `settings` and the device's own `settings_tv` / `settings_phone` section take the server copy. Afterwards it's last writer wins as below.
 - **Profile picker after first sync**: if a freshly linked device starts with one local profile and the first sync pulls multiple profiles, the app opens "Who's watching?" once `profiles` (and any accompanying `secrets` PINs) have been applied, provided the picker has not already been shown during this launch.
 - `secrets` only accepts real PIN hashes (`PinHasher` format) in `profilePins`; anything else is ignored. A profile missing from `profilePins` has no PIN.
-- If an encrypted section can't be decrypted with this device's key:
-  - the row was last written **before** this device signed in (server clock, `user.last_sign_in_at`): the password changed and this device has the newer key, so it re-uploads its own copy;
-  - otherwise this device holds an old key: it stops uploading encrypted sections and asks the user to sign in again. It never overwrites data it couldn't read with an old key.
+- Android keeps a local-only HMAC-SHA256 fingerprint (key = encKey, message = UTF-8 `quern-local-sync-fingerprint-v1`) in the sync user's vault state. Session expiry preserves it. Full sign-out, account deletion and switching sync users remove it. It never travels on the wire or in logs.
+- A changed or missing fingerprint, pending restore or key mismatch forces a read of every encrypted row (`addons`, `plugins`, `secrets`, `progress`) before private uploads. Settings, profiles, favorites, collections and device presence continue syncing independently.
+- Decrypt readable rows first. Skip applying a revision already applied locally even when its hash is blank or dirty. This preserves first-link merges and local edits until they can upload. Reapply during a full restore and retry an incomplete addons pull.
+- An unreadable row with an unknown timestamp or one at or after the session’s server `last_sign_in_at` blocks private writes. Only offer password entry. A proven same-user key change permits automatic recovery of older unreadable rows outside full restore if the local copy has data or the device synced exactly that revision. Empty defaults and tombstones alone cannot replace unseen revisions automatically.
+- When automatic recovery is unavailable and all unreadable rows predate sign-in, the signed-in user may choose **Start fresh with this device**. Check other devices first. Cancel is the default. Confirmation permits even an empty local replacement, bound to this login and the displayed set of unreadable revisions. Re-read and apply readable changes before writing. A changed snapshot invalidates the confirmation. Each replacement uses revision compare-and-set. On conflict re-read the winner without reusing consent.
+- A failed or interrupted pass keeps the previous checkpoint. Retry verifies completed writes and requires fresh confirmation for remaining manual replacements. Only after success, store the fingerprint and clear the restore marker together. The website never overwrites unreadable rows.
 - **Merging:**
   - `favorites` and `progress`: per item, the newest `updatedAt` wins (deletions included).
   - `addons`, `settings`, `settings_tv`, `settings_phone`, `profiles`, `secrets`, and `collections`: the whole section, last writer wins. The website and the TV both edit these deliberately, so the newest edit is the intended one.

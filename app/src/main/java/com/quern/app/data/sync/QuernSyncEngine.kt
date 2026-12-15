@@ -72,7 +72,6 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
@@ -100,9 +99,10 @@ data class SyncStatus(
     val lastError: AccountError? = null,
     /**
      * An encrypted section on the server can't be decrypted with this device's key (the password
-     * was reset elsewhere). Encrypted sections stop uploading until the user signs in again.
+     * was reset elsewhere). Private uploads wait for recovery or explicit replacement.
      */
     val keyMismatch: Boolean = false,
+    val freshStart: FreshStartOffer? = null,
     val firstPullAttemptedFor: String? = null
 )
 
@@ -162,18 +162,10 @@ class QuernSyncEngine(
         Section.entries.filter { !it.isDeviceSettings || it == deviceSettingsSection }
     }
 
-    private class RemoteRow(
-        val section: String,
-        val revision: Long,
-        val encrypted: Boolean,
-        val payload: String?,
-        val updatedAtMs: Long
-    )
-
     private class ConflictException : Exception("Section changed on the server")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val lock = Mutex()
+    private val lock = account.sessionWriteLock
     private val baseUrl = QuernCloudConfig.SUPABASE_URL
 
     private val _status = MutableStateFlow(SyncStatus(lastSyncAt = vault.getString(KEY_LAST_SYNC).toLongOrNull() ?: 0L))
@@ -207,9 +199,10 @@ class QuernSyncEngine(
         started = true
         scope.launch {
             account.state
-                .map { if (it.isSignedIn) it.userId else "" }
+                .map { if (it.isSignedIn) it else null }
                 .distinctUntilChanged()
-                .collectLatest { userId ->
+                .collectLatest { session ->
+                    val userId = session?.userId.orEmpty()
                     if (userId.isBlank()) {
                         _status.value = SyncStatus()
                         return@collectLatest
@@ -271,6 +264,7 @@ class QuernSyncEngine(
     suspend fun signOut(discardUnsynced: Boolean): AccountUiMessage = withContext(Dispatchers.IO) {
         lock.withLock {
             if (!discardUnsynced) {
+                if (recoveryPending()) return@withLock AccountUiMessage.SignOutSaveFailed
                 val error = runStep {
                     // Check reachability even when every section is already clean.
                     fetchRows("section,revision,encrypted", null)
@@ -370,7 +364,7 @@ class QuernSyncEngine(
     }
 
     /** Pull everything newer from the server, then upload local changes and refresh this device's row. */
-    suspend fun syncNow() {
+    suspend fun syncNow(confirmed: FreshStartOffer? = null) {
         if (!account.state.value.isSignedIn) return
         lock.withLock {
             val session = account.state.value
@@ -379,15 +373,16 @@ class QuernSyncEngine(
             if (vault.getString(KEY_SYNC_USER) != userId) {
                 resetSyncState(userId)
             }
-            _status.value = _status.value.copy(running = true)
+            if (confirmed != null && (confirmed !== _status.value.freshStart ||
+                    confirmed.generation != session.sessionGeneration)) return
+            _status.value = _status.value.copy(running = true, freshStart = null)
             val error = runStep {
-                pullAll()
-                activeSections.forEach { pushIfChanged(it) }
-                pluginManager.restoreAccepted()
-                writeDeviceRow()
-                if (!_status.value.keyMismatch && vault.getString(KEY_RESTORE_PENDING).isNotBlank()) {
-                    vault.commitStrings(mapOf(KEY_RESTORE_PENDING to ""))
-                }
+                val privateError = pullAll(confirmed)
+                val blocked = privateError != null || _status.value.keyMismatch || confirmed != null
+                PasswordRecovery.publish(activeSections, blocked, { it.encrypted },
+                    { pushIfChanged(it) }, ::writeDeviceRow)
+                if (privateError != null) throw AccountException(privateError, "Private sync incomplete")
+                if (!_status.value.keyMismatch) pluginManager.restoreAccepted()
             }
             val currentSession = account.state.value
             if (currentSession.isSignedIn && currentSession.userId == userId) {
@@ -399,8 +394,13 @@ class QuernSyncEngine(
     private suspend fun pushChangesNow() {
         if (!account.state.value.isSignedIn) return
         lock.withLock {
-            if (!account.state.value.isSignedIn || hasPendingAccountReset()) return
-            val error = runStep { activeSections.forEach { pushIfChanged(it) } }
+            val session = account.state.value
+            if (!session.isSignedIn || hasPendingAccountReset() ||
+                vault.getString(KEY_SYNC_USER) != session.userId) return
+            val error = runStep {
+                PasswordRecovery.publish(activeSections, recoveryPending(), { it.encrypted },
+                    { pushIfChanged(it) }, {})
+            }
             if (error != null) _status.value = _status.value.copy(lastError = error)
         }
     }
@@ -434,7 +434,19 @@ class QuernSyncEngine(
 
     // ---------------------------------------------------------------- pull
 
-    private suspend fun pullAll() {
+    private fun recoveryPending(): Boolean {
+        if (vault.getString(KEY_SYNC_USER) != account.state.value.userId) return true
+        val key = account.encryptionKey() ?: return true
+        return try {
+            PasswordRecovery.needsVerification(key, vault.getString(KEY_FINGERPRINT),
+                vault.getString(KEY_RESTORE_PENDING).isNotBlank(), _status.value.keyMismatch)
+        } finally {
+            key.fill(0)
+        }
+    }
+
+    private suspend fun pullAll(confirmed: FreshStartOffer?): AccountError? {
+        val verify = recoveryPending()
         val started = SystemClock.elapsedRealtime()
         var revisionsMs = 0L
         var rowsMs = 0L
@@ -446,16 +458,19 @@ class QuernSyncEngine(
             revisionsMs = SystemClock.elapsedRealtime() - started
             val stale = activeSections.filter { section ->
                 val remote = revisions[section.key] ?: return@filter false
-                remote.revision > lastRevision(section) ||
+                PasswordRecovery.needsPull(remote.revision, lastRevision(section), section.encrypted, verify) ||
                     (section == Section.ADDONS && isAddonsPullIncomplete())
             }
-            if (stale.isEmpty()) return
+            if (stale.isEmpty() && !verify) return null
 
             val rowsStarted = SystemClock.elapsedRealtime()
-            val rows = fetchRows(select = "section,revision,encrypted,payload,updated_at", sections = stale.map { it.key })
-                .associateBy { it.section }
+            val rows = if (stale.isEmpty()) emptyMap() else fetchRows(
+                select = "section,revision,encrypted,payload,updated_at",
+                sections = stale.map { it.key }
+            ).associateBy { it.section }
             rowsMs = SystemClock.elapsedRealtime() - rowsStarted
-            rows[Section.ADDONS.key]?.let { row ->
+            check(stale.all { it.key in rows })
+            if (!verify) rows[Section.ADDONS.key]?.let { row ->
                 val addonsStarted = SystemClock.elapsedRealtime()
                 applyRow(Section.ADDONS, row)
                 addonsMs = SystemClock.elapsedRealtime() - addonsStarted
@@ -464,16 +479,69 @@ class QuernSyncEngine(
 
             var profilesApplied = false
             stale.forEach { section ->
-                if (section != Section.ADDONS) rows[section.key]?.let { row ->
+                if (section != Section.ADDONS && !(verify && section.encrypted)) rows[section.key]?.let { row ->
                     applyRow(section, row)
                     if (section == Section.PROFILES) profilesApplied = true
                 }
             }
-            // Notify after all stale sections (including secrets with profile PINs) have been applied.
+            // An unfinished private recovery must not prevent public uploads or device presence.
+            val privateError = runStep {
+                try {
+                    if (verify) verifyPrivateRows(rows, confirmed)
+                    else if (_status.value.keyMismatch) verifyPrivateRows(fetchPrivateRows(), null)
+                } catch (_: ConflictException) {
+                    // Read the CAS winner without carrying consent to a new revision.
+                    verifyPrivateRows(fetchPrivateRows(), null, allowAutomatic = false)
+                }
+            }
             if (profilesApplied) _profilesAppliedCount.value += 1
+            return privateError
         } finally {
             val totalMs = SystemClock.elapsedRealtime() - started
             Log.i(TAG, "pullAll took $totalMs ms (revisions $revisionsMs ms, rows $rowsMs ms, addons $addonsMs ms, n=$addonCount)")
+        }
+    }
+
+    private suspend fun fetchPrivateRows() = fetchRows(
+        "section,revision,encrypted,payload,updated_at", activeSections.filter { it.encrypted }.map { it.key }
+    ).associateBy { it.section }
+
+    private suspend fun verifyPrivateRows(
+        rows: Map<String, RemoteRow>, confirmed: FreshStartOffer?, allowAutomatic: Boolean = true
+    ) {
+        val sections = activeSections.filter { it.encrypted }.associateBy { it.key }
+        val key = checkNotNull(account.encryptionKey())
+        try {
+            var nextOffer: FreshStartOffer? = null
+            val complete = PasswordRecovery.reconcile(
+                rows = sections.keys.mapNotNull(rows::get), key = key,
+                previous = if (allowAutomatic) vault.getString(KEY_FINGERPRINT) else "",
+                signedInAt = account.signedInAtMs(),
+                restoring = vault.getString(KEY_RESTORE_PENDING).isNotBlank(),
+                local = { name ->
+                    check(vault.getString(KEY_REPLACE_PENDING).isBlank())
+                    check(name != Section.ADDONS.key || !isAddonsPullIncomplete())
+                    buildLocal(sections.getValue(name))
+                },
+                revision = { lastRevision(sections.getValue(it)) }, incompleteAddons = ::isAddonsPullIncomplete,
+                generation = account.state.value.sessionGeneration,
+                confirmed = confirmed, offer = { nextOffer = it },
+                apply = { row, obj ->
+                    val section = sections.getValue(row.section)
+                    applyDecoded(section, row, obj)
+                    check(section != Section.ADDONS || !isAddonsPullIncomplete())
+                },
+                replace = { row, copy ->
+                    val section = sections.getValue(row.section)
+                    val revision = upload(section, copy, row.revision)
+                    vault.commitStrings(mapOf(KEY_REV + row.section to revision.toString(),
+                        KEY_HASH + row.section to hash(copy)))
+                },
+                checkpoint = { vault.commitStrings(mapOf(KEY_FINGERPRINT to it, KEY_RESTORE_PENDING to "")) }
+            )
+            _status.value = _status.value.copy(keyMismatch = !complete, freshStart = nextOffer)
+        } finally {
+            key.fill(0)
         }
     }
 
@@ -491,14 +559,14 @@ class QuernSyncEngine(
     }
 
     private suspend fun applyRow(s: Section, row: RemoteRow) {
-        if (s == Section.PLUGINS) require(row.encrypted)
+        if (s.encrypted) require(row.encrypted)
         val text = row.payload ?: return
         val plain = if (row.encrypted) {
             val key = account.encryptionKey() ?: return
             val decrypted = AccountCrypto.decrypt(text, key)
             key.fill(0)
             if (decrypted == null) {
-                handleUndecryptable(s, row)
+                _status.value = _status.value.copy(keyMismatch = true)
                 return
             }
             decrypted
@@ -506,9 +574,13 @@ class QuernSyncEngine(
             text
         }
         val obj = runCatching { json.parseToJsonElement(plain).asJsonObjectOrNull() }.getOrNull() ?: return
+        applyDecoded(s, row, obj)
+    }
+
+    private suspend fun applyDecoded(s: Section, row: RemoteRow, obj: JsonObject) {
         // First time this device meets the account: keep what it already has next to the server copy.
-        val firstLink = lastRevision(s) == 0L && localHash(s).isBlank() &&
-            vault.getString(KEY_RESTORE_PENDING).isBlank()
+        val firstLink = PasswordRecovery.firstLink(lastRevision(s), localHash(s),
+            vault.getString(KEY_RESTORE_PENDING).isNotBlank())
         // True when this device holds something newer than the server copy and must upload after applying.
         var needsUpload = firstLink && s != Section.SETTINGS && !s.isDeviceSettings
         when (s) {
@@ -651,25 +723,6 @@ class QuernSyncEngine(
 
     private fun JsonObject.updatedAt(): Long = this.longOrNull("updatedAt") ?: 0L
     private fun JsonObject.isDeleted(): Boolean = this.boolOrNull("deleted") == true
-
-    /**
-     * An encrypted row this device can't read was written with another password's key.
-     * - Row is older than this device's sign-in: the password changed and this device has the
-     *   newer key, so re-upload its own copy (docs: "re-uploads encrypted with the new key").
-     * - Otherwise this device holds the old key: stop uploading encrypted data and ask the user to
-     *   sign in again. Never overwrite data we couldn't read with an outdated key.
-     */
-    private fun handleUndecryptable(s: Section, row: RemoteRow) {
-        val signedInAt = account.signedInAtMs()
-        if (vault.getString(KEY_RESTORE_PENDING).isBlank() && signedInAt > 0L && row.updatedAtMs in 1 until signedInAt) {
-            Log.i(TAG, "${s.key} was encrypted with an older password; re-uploading with the current key")
-            setLastRevision(s, row.revision)
-            setLocalHash(s, "")
-        } else {
-            Log.w(TAG, "${s.key} can't be decrypted with this device's key")
-            _status.value = _status.value.copy(keyMismatch = true)
-        }
-    }
 
     private suspend fun applySecrets(
         obj: JsonObject,
@@ -1014,7 +1067,7 @@ class QuernSyncEngine(
         }
         val local = buildLocal(s)
         val h = hash(local)
-        if (h == localHash(s)) return
+        if (!PasswordRecovery.dirty(h, localHash(s))) return
         try {
             val newRevision = upload(s, local)
             setLastRevision(s, newRevision)
@@ -1028,7 +1081,7 @@ class QuernSyncEngine(
         }
     }
 
-    private suspend fun upload(s: Section, local: JsonObject): Long {
+    private suspend fun upload(s: Section, local: JsonObject, lastRev: Long = lastRevision(s)): Long {
         val payload = if (s.encrypted) {
             val key = account.encryptionKey() ?: throw AccountException(AccountError.WRONG_CREDENTIALS, "No key")
             AccountCrypto.encrypt(local.toString(), key).also { key.fill(0) }
@@ -1036,7 +1089,6 @@ class QuernSyncEngine(
             local.toString()
         }
         val userId = account.state.value.userId
-        val lastRev = lastRevision(s)
         val insert = lastRev == 0L
         val body = buildJsonObject {
             if (insert) {
@@ -1433,7 +1485,7 @@ class QuernSyncEngine(
         }.use { resp ->
             val text = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw httpError(resp.code)
-            val arr = runCatching { json.parseToJsonElement(text).asJsonArrayOrNull() }.getOrNull().orEmpty()
+            val arr = requireNotNull(json.parseToJsonElement(text).asJsonArrayOrNull())
             arr.mapNotNull { el ->
                 val o = el as? JsonObject ?: return@mapNotNull null
                 RemoteRow(
@@ -1465,7 +1517,7 @@ class QuernSyncEngine(
         }
         vault.remove(KEY_ADDONS_RECOVERY)
         vault.remove(KEY_LAST_SYNC)
-        vault.putString(KEY_SYNC_USER, userId)
+        vault.commitStrings(mapOf(KEY_SYNC_USER to userId, KEY_FINGERPRINT to ""))
         _status.value = SyncStatus()
     }
 
@@ -1570,6 +1622,7 @@ class QuernSyncEngine(
         internal const val KEY_ADDONS_RECOVERY = "sync_addons_recovery"
         internal const val KEY_RESET_PENDING = "account_reset_pending"
         private const val KEY_RESTORE_PENDING = "account_restore_pending"
+        private const val KEY_FINGERPRINT = "acct_sync_key_fingerprint_v1"
         private const val KEY_SYNC_USER = "sync_user"
         private const val KEY_LAST_SYNC = "sync_last_at"
     }

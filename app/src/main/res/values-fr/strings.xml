@@ -442,7 +442,12 @@
     <string name="qa_sync_never">Pas encore synchronisé</string>
     <string name="qa_sync_just_now">Synchronisé à l\'instant</string>
     <string name="qa_sync_failed">La dernière synchro a échoué. Nouvel essai automatique prévu.</string>
-    <string name="qa_sync_key_mismatch">Le mot de passe a été modifié sur un autre appareil. Déconnectez-vous puis reconnectez-vous pour synchroniser les addons.</string>
+    <string name="qa_sync_key_mismatch">Votre mot de passe a changé. Vos données sont en sécurité sur cet appareil. Saisissez le nouveau mot de passe pour continuer la synchronisation.</string>
+    <string name="qa_previous_password">Les données enregistrées ont été chiffrées avec un ancien mot de passe. Cet appareil ne peut pas les lire.</string>
+    <string name="qa_start_fresh">Repartir de zéro avec cet appareil</string>
+    <string name="qa_start_fresh_warning">Vérifiez d’abord si vos données sont encore sur un autre téléviseur ou téléphone. Les extensions, plugins, clés et progressions de lecture illisibles du compte seront remplacés par les données de cet appareil, même si elles sont vides.</string>
+    <string name="qa_enter_new_password">Saisir le nouveau mot de passe</string>
+    <string name="qa_private_loss">Vos extensions, clés et progressions de lecture sont conservées uniquement sur cet appareil. La déconnexion les supprimera. Faites une sauvegarde complète avant de continuer.</string>
     <string name="qa_sign_out">Déconnexion</string>
     <string name="qa_delete">Supprimer le compte</string>
     <string name="qa_delete_confirm_title">Supprimer votre compte Quern ?</string>

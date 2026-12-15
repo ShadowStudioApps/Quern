@@ -442,7 +442,12 @@
     <string name="qa_sync_never">Noch nicht synchronisiert</string>
     <string name="qa_sync_just_now">Gerade synchronisiert</string>
     <string name="qa_sync_failed">Letzter Sync fehlgeschlagen. Wird automatisch wiederholt.</string>
-    <string name="qa_sync_key_mismatch">Das Passwort wurde auf einem anderen Gerät geändert. Melde dich ab und wieder an, um Addons weiter zu synchronisieren.</string>
+    <string name="qa_sync_key_mismatch">Dein Passwort wurde geändert. Deine Daten sind auf diesem Gerät sicher. Gib dein neues Passwort ein, um weiter zu synchronisieren.</string>
+    <string name="qa_previous_password">Die gespeicherten Daten wurden mit einem früheren Passwort verschlüsselt. Dieses Gerät kann sie nicht lesen.</string>
+    <string name="qa_start_fresh">Mit diesem Gerät neu anfangen</string>
+    <string name="qa_start_fresh_warning">Prüfe zuerst, ob ein anderer Fernseher oder ein anderes Telefon deine Daten noch hat. Nicht lesbare Addons, Plugins, Schlüssel und Wiedergabefortschritte im Konto werden durch die Daten auf diesem Gerät ersetzt, auch wenn es leer ist.</string>
+    <string name="qa_enter_new_password">Neues Passwort eingeben</string>
+    <string name="qa_private_loss">Deine Addons, Schlüssel und Wiedergabefortschritte sind nur auf diesem Gerät gespeichert und gehen beim Abmelden verloren. Erstelle zuerst eine vollständige Sicherung.</string>
     <string name="qa_sign_out">Abmelden</string>
     <string name="qa_delete">Konto löschen</string>
     <string name="qa_delete_confirm_title">Dein Quern-Konto löschen?</string>

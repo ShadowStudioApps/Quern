@@ -442,7 +442,12 @@
     <string name="qa_sync_never">لم تتم المزامنة بعد</string>
     <string name="qa_sync_just_now">تمت المزامنة للتو</string>
     <string name="qa_sync_failed">فشلت آخر مزامنة. ستُعاد المحاولة تلقائيًا.</string>
-    <string name="qa_sync_key_mismatch">تم تغيير كلمة المرور من جهاز آخر. سجّل الخروج ثم الدخول من جديد لتستمر مزامنة الإضافات.</string>
+    <string name="qa_sync_key_mismatch">تغيّرت كلمة مرورك. بياناتك آمنة على هذا الجهاز. أدخل كلمة المرور الجديدة لمتابعة المزامنة.</string>
+    <string name="qa_previous_password">شُفّرت البيانات المحفوظة بكلمة مرور سابقة، ولا يستطيع هذا الجهاز قراءتها.</string>
+    <string name="qa_start_fresh">ابدأ من جديد بهذا الجهاز</string>
+    <string name="qa_start_fresh_warning">تحقّق أولاً من وجود بياناتك على تلفزيون أو هاتف آخر. سيُستبدل ما تعذّرت قراءته من الإضافات والإضافات البرمجية والمفاتيح وتقدّم المشاهدة في حسابك بما على هذا الجهاز، حتى لو كان فارغاً.</string>
+    <string name="qa_enter_new_password">أدخل كلمة المرور الجديدة</string>
+    <string name="qa_private_loss">إضافاتك ومفاتيحك وتقدّم المشاهدة موجودة على هذا الجهاز فقط وستفقدها إذا سجّلت الخروج. أنشئ نسخة احتياطية كاملة أولاً.</string>
     <string name="qa_sign_out">تسجيل الخروج</string>
     <string name="qa_delete">حذف الحساب</string>
     <string name="qa_delete_confirm_title">تحذف حساب Quern؟</string>

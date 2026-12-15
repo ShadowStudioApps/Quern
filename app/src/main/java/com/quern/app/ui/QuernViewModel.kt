@@ -71,6 +71,7 @@ import com.quern.app.data.sync.QuernAccount
 import com.quern.app.data.sync.QuernAccountState
 import com.quern.app.data.sync.QuernSyncEngine
 import com.quern.app.data.sync.RelayConsumedStatus
+import com.quern.app.data.sync.FreshStartOffer
 import com.quern.app.data.sync.SyncStatus
 import com.quern.app.data.update.AppUpdateManager
 import com.quern.app.data.update.UpdateUiState
@@ -297,8 +298,8 @@ class QuernViewModel(
     val syncStatus: StateFlow<SyncStatus> = syncEngine.status
     val profilesAppliedCount: StateFlow<Int> = syncEngine.profilesAppliedCount
 
-    fun syncNow() {
-        viewModelScope.launch { syncEngine.syncNow() }
+    fun syncNow(confirmed: FreshStartOffer? = null) {
+        viewModelScope.launch { syncEngine.syncNow(confirmed) }
     }
 
     init {

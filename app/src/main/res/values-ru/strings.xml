@@ -442,7 +442,12 @@
     <string name="qa_sync_never">Ещё не синхронизировано</string>
     <string name="qa_sync_just_now">Синхронизировано только что</string>
     <string name="qa_sync_failed">Сбой синхронизации. Повтор выполнится автоматически.</string>
-    <string name="qa_sync_key_mismatch">Пароль был изменён на другом устройстве. Выйдите и войдите снова для синхронизации аддонов.</string>
+    <string name="qa_sync_key_mismatch">Пароль изменился. Ваши данные в безопасности на этом устройстве. Введите новый пароль для продолжения синхронизации.</string>
+    <string name="qa_previous_password">Сохранённые данные зашифрованы прежним паролем. Это устройство не может их прочитать.</string>
+    <string name="qa_start_fresh">Начать заново с этим устройством</string>
+    <string name="qa_start_fresh_warning">Сначала проверьте, остались ли данные на другом телевизоре или телефоне. Недоступные дополнения, плагины, ключи и прогресс просмотра в аккаунте будут заменены данными с этого устройства, даже если оно пустое.</string>
+    <string name="qa_enter_new_password">Ввести новый пароль</string>
+    <string name="qa_private_loss">Дополнения, ключи и прогресс просмотра хранятся только на этом устройстве и будут потеряны при выходе. Сначала создайте полную резервную копию.</string>
     <string name="qa_sign_out">Выйти</string>
     <string name="qa_delete">Удалить аккаунт</string>
     <string name="qa_delete_confirm_title">Удалить аккаунт Quern?</string>

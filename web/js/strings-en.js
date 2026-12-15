@@ -89,7 +89,7 @@ export const STRINGS_EN = {
   pluginRemove: "Remove this repository and its plugin choices from your account?",
   pluginConfirm: "Add and enable",
   pluginCount: "Plugins ({count})",
-  pluginUnreadable: "Couldn’t read the encrypted plugin data. Editing is disabled to protect it.",
+  pluginUnreadable: "Editing is paused because this data could not be decrypted. Do not sign out on the TV or phone that has your data. Enter your new password there to keep syncing.",
   disclosure_title: "Enable third-party repository?",
   disclosure_body: "Third-party plugin scripts run locally in an isolated sandbox and cannot read your Quern account, Debrid keys, or device files. The declared hosts above will see your device IP address. Quern does not verify or endorse third-party repositories.",
   disclosure_hosts_label: "Declared hosts this repository may contact:",
@@ -186,6 +186,8 @@ export const STRINGS_EN = {
   confirmedErrorBody: "Open the latest confirmation email or request a new one from the sign-in page.",
 
   // /reset
+  resetReuse: "If you remember your old password, use it again here to keep everything.",
+  resetAcknowledge: "I understand how resetting my password affects my encrypted data.",
   resetPageTitle: "Set a new password",
   resetPageSubtitle: "Enter your account email and a new password (at least 8 characters). Keys will be derived locally in your browser.",
   newPasswordLabel: "New password",
@@ -233,7 +235,7 @@ export const STRINGS_EN = {
   saved: "Saved.",
   conflictReloaded: "Changed on another device, reloaded.",
   undecryptableTitle: "Encrypted data could not be decrypted",
-  undecryptableBody: "The addons section on the server was encrypted with a different password. To avoid overwriting your data, editing is paused. Sign in again with the password that encrypted it, or sign in on your TV with your new password to re-upload.",
+  undecryptableBody: "Editing is paused because this data could not be decrypted. Do not sign out on the TV or phone that has your data. Enter your new password there to keep syncing.",
 
   // Home rows
   homeRowsTitle: "Home rows",

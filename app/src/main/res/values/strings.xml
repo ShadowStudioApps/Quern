@@ -442,7 +442,12 @@
     <string name="qa_sync_never">Not synced yet</string>
     <string name="qa_sync_just_now">Synced just now</string>
     <string name="qa_sync_failed">Last sync failed. It will retry automatically.</string>
-    <string name="qa_sync_key_mismatch">The password was changed on another device. Sign out and sign in again to keep syncing addons.</string>
+    <string name="qa_sync_key_mismatch">Your password changed. Your data is safe on this device. Enter your new password to keep syncing.</string>
+    <string name="qa_previous_password">The saved data was encrypted with an earlier password. This device cannot read it.</string>
+    <string name="qa_start_fresh">Start fresh with this device</string>
+    <string name="qa_start_fresh_warning">First check whether another TV or phone still has your data. The old addons, plugins, keys and watch progress in your account that cannot be read will be replaced with what is on this device, even if it is empty.</string>
+    <string name="qa_enter_new_password">Enter new password</string>
+    <string name="qa_private_loss">Your addons, keys and watch progress exist only on this device and will be lost if you sign out. Make a full backup first.</string>
     <string name="qa_sign_out">Sign Out</string>
     <string name="qa_delete">Delete Account</string>
     <string name="qa_delete_confirm_title">Delete your Quern account?</string>

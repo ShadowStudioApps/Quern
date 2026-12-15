@@ -146,6 +146,7 @@ class TvWebCompanionServer(
     private val linkPollIntervalMs = 2_000L
     private val linkMinRefreshIntervalMs = 1_500L
     private val linkLock = Any()
+    private var linkUserId = ""
     private var linkKeyPair: KeyPair? = null
     private var linkRelayJob: Job? = null
     private var linkScope: CoroutineScope? = null
@@ -228,6 +229,7 @@ class TvWebCompanionServer(
             val kp = DeviceLinkCrypto.generateEphemeralKeyPair()
             newPubB64 = DeviceLinkCrypto.encodePublicKey(kp.public)
             newSessionId = DeviceLinkCrypto.generateSessionId()
+            linkUserId = quernAccount.state.value.userId
             linkKeyPair = kp
             lastLinkCreatedAtMs = now
             _deviceLinkState.value = DeviceLinkSessionState(
@@ -341,6 +343,11 @@ class TvWebCompanionServer(
         }
     }
 
+    private fun linkStillActive(id: String?): Boolean = synchronized(linkLock) {
+        val link = _deviceLinkState.value
+        link.sessionId == id && link.isSigningIn && linkUserId == quernAccount.state.value.userId
+    }
+
     private suspend fun completeFromRelayEnvelope(sessionId: String, envelopeJson: String) {
         val envelope = DeviceLinkCrypto.decodeEnvelopeV2(envelopeJson)
         val bundle: DeviceLinkCrypto.LinkCredentialBundle? = synchronized(linkLock) {
@@ -385,11 +392,13 @@ class TvWebCompanionServer(
         val signInRes = quernAccount.signInWithDerivedKeys(
             email = bundle.email,
             authSecret = bundle.authSecret,
-            encKeyB64 = bundle.encKeyB64
+            encKeyB64 = bundle.encKeyB64,
+            stillActive = { linkStillActive(sessionId) }
         )
         signInRes.fold(
             onSuccess = {
                 synchronized(linkLock) {
+                    if (_deviceLinkState.value.sessionId != sessionId) return@synchronized
                     _deviceLinkState.value = _deviceLinkState.value.copy(
                         isSigningIn = false,
                         isSignedIn = true,
@@ -402,6 +411,7 @@ class TvWebCompanionServer(
             onFailure = { err ->
                 val msg = accountErrorText(err)
                 synchronized(linkLock) {
+                    if (_deviceLinkState.value.sessionId != sessionId) return@synchronized
                     _deviceLinkState.value = _deviceLinkState.value.copy(
                         isSigningIn = false,
                         isSignedIn = false,
@@ -968,11 +978,13 @@ class TvWebCompanionServer(
         val signInRes = quernAccount.signInWithDerivedKeys(
             email = bundle.email,
             authSecret = bundle.authSecret,
-            encKeyB64 = bundle.encKeyB64
+            encKeyB64 = bundle.encKeyB64,
+            stillActive = { linkStillActive(completedSessionId) }
         )
         signInRes.fold(
             onSuccess = {
                 synchronized(linkLock) {
+                    if (_deviceLinkState.value.sessionId != completedSessionId) return@synchronized
                     _deviceLinkState.value = _deviceLinkState.value.copy(
                         isSigningIn = false,
                         isSignedIn = true,
@@ -990,6 +1002,7 @@ class TvWebCompanionServer(
             onFailure = { err ->
                 val msg = accountErrorText(err)
                 synchronized(linkLock) {
+                    if (_deviceLinkState.value.sessionId != completedSessionId) return@synchronized
                     _deviceLinkState.value = _deviceLinkState.value.copy(
                         isSigningIn = false,
                         isSignedIn = false,

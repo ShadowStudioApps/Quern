@@ -442,7 +442,12 @@
     <string name="qa_sync_never">Ainda não sincronizado</string>
     <string name="qa_sync_just_now">Sincronizado agora</string>
     <string name="qa_sync_failed">A última sincronização falhou. Tentaremos novamente automaticamente.</string>
-    <string name="qa_sync_key_mismatch">A senha foi alterada em outro dispositivo. Saia e entre novamente para continuar sincronizando os addons.</string>
+    <string name="qa_sync_key_mismatch">Sua senha mudou. Seus dados estão seguros neste dispositivo. Digite a nova senha para continuar sincronizando.</string>
+    <string name="qa_previous_password">Os dados salvos foram criptografados com uma senha anterior. Este dispositivo não consegue lê-los.</string>
+    <string name="qa_start_fresh">Recomeçar com este dispositivo</string>
+    <string name="qa_start_fresh_warning">Primeiro verifique se outra TV ou outro telefone ainda tem seus dados. Os complementos, plugins, chaves e progressos de reprodução ilegíveis da conta serão substituídos pelos dados deste dispositivo, mesmo que esteja vazio.</string>
+    <string name="qa_enter_new_password">Digitar nova senha</string>
+    <string name="qa_private_loss">Seus complementos, chaves e progresso de reprodução estão apenas neste dispositivo e serão perdidos ao sair. Faça um backup completo antes de sair.</string>
     <string name="qa_sign_out">Sair</string>
     <string name="qa_delete">Excluir Conta</string>
     <string name="qa_delete_confirm_title">Excluir sua conta Quern?</string>

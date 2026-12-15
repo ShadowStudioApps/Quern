@@ -442,7 +442,12 @@
     <string name="qa_sync_never">Henüz eşitlenmedi</string>
     <string name="qa_sync_just_now">Az önce eşitlendi</string>
     <string name="qa_sync_failed">Son eşitleme başarısız oldu. Otomatik olarak tekrar denenecek.</string>
-    <string name="qa_sync_key_mismatch">Parola başka bir cihazda değiştirildi. Eklentileri eşitlemeye devam etmek için çıkış yapıp tekrar giriş yapın.</string>
+    <string name="qa_sync_key_mismatch">Parolanız değişti. Verileriniz bu cihazda güvende. Senkronizasyona devam etmek için yeni parolanızı girin.</string>
+    <string name="qa_previous_password">Kayıtlı veriler önceki bir parolayla şifrelendi. Bu cihaz verileri okuyamıyor.</string>
+    <string name="qa_start_fresh">Bu cihazla yeniden başla</string>
+    <string name="qa_start_fresh_warning">Önce başka bir televizyonda veya telefonda verilerinizin durup durmadığını kontrol edin. Hesabınızdaki okunamayan eklentiler, anahtarlar ve izleme ilerlemesi bu cihazdaki verilerle değiştirilecek. Bu cihaz boş olsa bile işlem uygulanacak.</string>
+    <string name="qa_enter_new_password">Yeni parolayı gir</string>
+    <string name="qa_private_loss">Eklentileriniz, anahtarlarınız ve izleme ilerlemeniz yalnızca bu cihazda bulunuyor ve oturumu kapatırsanız kaybolacak. Önce tam yedek alın.</string>
     <string name="qa_sign_out">Çıkış Yap</string>
     <string name="qa_delete">Hesabı Sil</string>
     <string name="qa_delete_confirm_title">Quern hesabınız silinsin mi?</string>
