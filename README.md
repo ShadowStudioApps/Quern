@@ -129,6 +129,25 @@ GitHub Actions builds every push to `main` as a short-lived, debug-signed **test
 
 When you sign out, Quern offers to sync pending changes before clearing the account data from that device. Signing back in restores the synced data. See the [account sync documentation](docs/account-sync-format.md) for the data format.
 
+### Forgot your password?
+
+> [!CAUTION]
+> **Resetting a forgotten password can permanently lose your private data. This is how the encryption works, not a bug.**
+>
+> Your password is the key that locks your private data, and nobody else has it, including us. A new password can't unlock data that was locked with the old one.
+>
+> - **Still signed in on a TV or phone?** That device keeps its own copy. Don't sign out, uninstall Quern or clear its data. When Quern asks, enter the new password there and it uploads your data again. This can take up to about an hour after the reset.
+> - **Not signed in on any device?** The private data in your account can't be recovered unless you have a [full backup](#profiles-sync-and-backup).
+
+| Can be lost | Always kept |
+|---|---|
+| Addons and plugins | Profiles |
+| Debrid keys, media servers and other connected services | Favorites |
+| Watch progress | Collections |
+| Profile PINs | App settings |
+
+If you know your current password, use **Change password** in your account on [quernapp.com](https://quernapp.com) instead. It keeps everything. To be safe, export a full backup from **Settings → Account** now and then, and include keys and passwords if you want those restored too.
+
 ## Tech stack
 
 Kotlin 2.1 · Jetpack Compose (Material 3) · Media3 1.5 · Coil · Room · OkHttp · kotlinx.serialization · CameraX · ZXing · QuickJS (quickjs-kt)
