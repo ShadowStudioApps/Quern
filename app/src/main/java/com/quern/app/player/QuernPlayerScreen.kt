@@ -92,6 +92,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -128,6 +129,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -471,8 +473,17 @@ fun QuernPlayerScreen(
     var exitBackPromptAtMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
     var seekPreview by remember(request.sessionId, activeStream.url) { mutableStateOf(SeekPreviewState()) }
     var previewThumbnailBitmap by remember(request.sessionId, activeStream.url) { mutableStateOf<Bitmap?>(null) }
+    var previewThumbnailStale by remember(request.sessionId, activeStream.url) { mutableStateOf(false) }
+    var lastScrubPosMs by remember(request.sessionId, activeStream.url) { mutableLongStateOf(-1L) }
+    var lastScrubDirection by remember(request.sessionId, activeStream.url) { mutableIntStateOf(1) }
     val thumbnailProvider = remember(request.sessionId, activeStream.url, okHttpClient) {
         SeekPreviewThumbnailProvider(stream = activeStream, httpClient = okHttpClient)
+    }
+    val thumbnailStreamDisabled by thumbnailProvider.streamDisabled.collectAsState()
+    var playerVideoDecoderName by remember(request.sessionId, activeStream.url) { mutableStateOf<String?>(null) }
+    var hardwarePreviewRecoveredForStream by remember(request.sessionId, activeStream.url) { mutableStateOf(false) }
+    LaunchedEffect(thumbnailProvider, playerVideoDecoderName) {
+        thumbnailProvider.setPlayerDecoderName(playerVideoDecoderName)
     }
     DisposableEffect(thumbnailProvider) {
         onDispose { thumbnailProvider.close() }
@@ -1333,6 +1344,49 @@ fun QuernPlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                // Playback always wins: if a decoder/reclaim error hits while a preview hardware
+                // decoder is open or within 2 s of closing, disable HW previews until restart and
+                // re-prepare ExoPlayer once at the same position with no failover or SourceMemory write.
+                val causeSummary = buildString {
+                    append(error.errorCodeName)
+                    var cur: Throwable? = error.cause
+                    var depth = 0
+                    while (cur != null && depth < 4) {
+                        append(' ')
+                        append(cur.javaClass.simpleName)
+                        cur.message?.let { append(' ').append(it) }
+                        cur = cur.cause
+                        depth++
+                    }
+                }
+                if (SeekPreviewHardwareGuard.processGlobal.shouldRecoverPlayerError(
+                        errorCode = error.errorCode,
+                        causeSummary = causeSummary,
+                        nowMs = System.currentTimeMillis(),
+                        alreadyRecoveredForStream = hardwarePreviewRecoveredForStream
+                    )
+                ) {
+                    hardwarePreviewRecoveredForStream = true
+                    thumbnailProvider.disableHardwareAndReleaseAsync()
+                    if (seekPreview.active) {
+                        seekPreview = SeekPreviewPolicy.cancel(seekPreview)
+                        previewThumbnailBitmap = null
+                        previewThumbnailStale = false
+                    }
+                    val resumePos = if (hasRenderedFirstFrame && exoPlayer.currentPosition > 0L) {
+                        exoPlayer.currentPosition
+                    } else {
+                        targetResumePosMs
+                    }
+                    val keepPlaying = exoPlayer.playWhenReady
+                    exoPlayer.prepare()
+                    if (resumePos > 0L) {
+                        exoPlayer.seekTo(resumePos)
+                    }
+                    exoPlayer.playWhenReady = keepPlaying
+                    return
+                }
+
                 onPlaybackFailure(error.errorCodeName)
                 if (hasRenderedFirstFrame && exoPlayer.currentPosition > 0L) {
                     targetResumePosMs = exoPlayer.currentPosition
@@ -1350,7 +1404,19 @@ fun QuernPlayerScreen(
                 )
             }
         }
+        val analyticsListener = object : AnalyticsListener {
+            override fun onVideoDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long
+            ) {
+                playerVideoDecoderName = decoderName
+                thumbnailProvider.setPlayerDecoderName(decoderName)
+            }
+        }
         exoPlayer.addListener(listener)
+        exoPlayer.addAnalyticsListener(analyticsListener)
         onDispose {
             failoverJob?.cancel()
             manualResolveJob?.cancel()
@@ -1369,6 +1435,7 @@ fun QuernPlayerScreen(
             exoPlayer.playWhenReady = false
             exoPlayer.pause()
             exoPlayer.stop()
+            exoPlayer.removeAnalyticsListener(analyticsListener)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
@@ -1472,38 +1539,113 @@ fun QuernPlayerScreen(
         pendingDialogReturn = false
     }
 
-    // Debounced 250 ms single-flight thumbnail extraction; cancels stale positions automatically
+    // Lifecycle hook for scrub start/end (opens file index when scrubbing starts; releases decoder 10 s after end)
+    LaunchedEffect(seekPreview.active, thumbnailProvider, settings.seekPreviewImagesEnabled) {
+        if (seekPreview.active) {
+            val fmt = exoPlayer.videoFormat
+            val bufferedAheadMs = (exoPlayer.bufferedPosition - exoPlayer.currentPosition).coerceAtLeast(0L)
+            val allowNet = SeekPreviewPolicy.shouldAllowNetworkRead(exoPlayer.isPlaying, bufferedAheadMs)
+            thumbnailProvider.onScrubbingStarted(
+                settingEnabled = settings.seekPreviewImagesEnabled,
+                videoWidth = fmt?.width ?: 0,
+                videoHeight = fmt?.height ?: 0,
+                codecString = fmt?.codecs ?: fmt?.sampleMimeType,
+                allowNetworkRead = allowNet
+            )
+        } else {
+            thumbnailProvider.onScrubbingEnded()
+            previewThumbnailBitmap = null
+            previewThumbnailStale = false
+            lastScrubPosMs = -1L
+        }
+    }
+
+    // Receive completed thumbnails from the background worker as soon as they are cached
+    LaunchedEffect(thumbnailProvider) {
+        thumbnailProvider.latestUpdate.collect { update ->
+            if (update != null && seekPreview.active) {
+                val currentBucket = SeekPreviewPolicy.cacheKeyForPosition(seekPreview.previewPositionMs, seekStepMs)
+                if (update.bucketKey == currentBucket) {
+                    previewThumbnailBitmap = update.bitmap
+                    previewThumbnailStale = false
+                }
+            }
+        }
+    }
+
+    // Newest-position-wins thumbnail request with 10 s buffer gate; keeps previous picture dimmed while loading
     LaunchedEffect(
         seekPreview.active,
         seekPreview.previewPositionMs,
         settings.seekPreviewImagesEnabled,
         thumbnailProvider
     ) {
-        if (!seekPreview.active) {
-            previewThumbnailBitmap = null
-            return@LaunchedEffect
-        }
+        if (!seekPreview.active) return@LaunchedEffect
         val targetPos = seekPreview.previewPositionMs
-        thumbnailProvider.getCached(targetPos, seekStepMs)?.let {
-            previewThumbnailBitmap = it
+        if (lastScrubPosMs >= 0L && targetPos != lastScrubPosMs) {
+            lastScrubDirection = if (targetPos > lastScrubPosMs) 1 else -1
+        }
+        lastScrubPosMs = targetPos
+
+        val fmt = exoPlayer.videoFormat
+        val durMs = exoPlayer.duration.coerceAtLeast(0L)
+        val cached = thumbnailProvider.getCached(targetPos, seekStepMs)
+        if (cached != null) {
+            previewThumbnailBitmap = cached
+            previewThumbnailStale = false
+            val bufferedAheadMs = (exoPlayer.bufferedPosition - exoPlayer.currentPosition).coerceAtLeast(0L)
+            val allowNet = SeekPreviewPolicy.shouldAllowNetworkRead(exoPlayer.isPlaying, bufferedAheadMs)
+            thumbnailProvider.requestPosition(
+                positionMs = targetPos,
+                stepMs = seekStepMs,
+                durationMs = durMs,
+                direction = lastScrubDirection,
+                settingEnabled = settings.seekPreviewImagesEnabled,
+                videoWidth = fmt?.width ?: 0,
+                videoHeight = fmt?.height ?: 0,
+                codecString = fmt?.codecs ?: fmt?.sampleMimeType,
+                allowNetworkRead = allowNet
+            )
             return@LaunchedEffect
         }
+
         if (!settings.seekPreviewImagesEnabled || thumbnailProvider.disabledForStream) {
             previewThumbnailBitmap = null
+            previewThumbnailStale = false
             return@LaunchedEffect
         }
+
+        // Keep showing the previous picture slightly dimmed while the next one loads
+        if (previewThumbnailBitmap != null) {
+            previewThumbnailStale = true
+        }
+
         delay(SeekPreviewPolicy.EXTRACT_DEBOUNCE_MS)
-        val fmt = exoPlayer.videoFormat
-        val bmp = thumbnailProvider.loadThumbnail(
-            positionMs = targetPos,
-            stepMs = seekStepMs,
-            settingEnabled = settings.seekPreviewImagesEnabled,
-            videoWidth = fmt?.width ?: 0,
-            videoHeight = fmt?.height ?: 0,
-            codecString = fmt?.codecs ?: fmt?.sampleMimeType
-        )
-        if (seekPreview.active) {
-            previewThumbnailBitmap = bmp
+
+        // Respect playback buffer gate: wait and re-check while scrubbing if < 10 s buffered and playing
+        while (seekPreview.active && !thumbnailProvider.disabledForStream) {
+            val bufferedAheadMs = (exoPlayer.bufferedPosition - exoPlayer.currentPosition).coerceAtLeast(0L)
+            val allowNet = SeekPreviewPolicy.shouldAllowNetworkRead(exoPlayer.isPlaying, bufferedAheadMs)
+            if (allowNet) {
+                val nowFmt = exoPlayer.videoFormat
+                val immediate = thumbnailProvider.requestPosition(
+                    positionMs = targetPos,
+                    stepMs = seekStepMs,
+                    durationMs = exoPlayer.duration.coerceAtLeast(0L),
+                    direction = lastScrubDirection,
+                    settingEnabled = settings.seekPreviewImagesEnabled,
+                    videoWidth = nowFmt?.width ?: 0,
+                    videoHeight = nowFmt?.height ?: 0,
+                    codecString = nowFmt?.codecs ?: nowFmt?.sampleMimeType,
+                    allowNetworkRead = true
+                )
+                if (immediate != null) {
+                    previewThumbnailBitmap = immediate
+                    previewThumbnailStale = false
+                }
+                break
+            }
+            delay(500L)
         }
     }
 
@@ -1559,9 +1701,12 @@ fun QuernPlayerScreen(
                     )
                     when (rootAction) {
                         SeekPreviewRootKeyAction.COMMIT -> {
+                            // Release any preview HW decoder asynchronously before ExoPlayer starts the seek.
+                            thumbnailProvider.onScrubbingEnded()
                             val committed = SeekPreviewPolicy.commit(seekPreview)
                             seekPreview = committed.nextState
                             previewThumbnailBitmap = null
+                            previewThumbnailStale = false
                             committed.seekTargetMs?.let { targetMs ->
                                 clock.positionMs = targetMs
                                 exoPlayer.seekTo(targetMs)
@@ -2405,6 +2550,8 @@ fun QuernPlayerScreen(
                         clock = clock,
                         seekPreview = seekPreview,
                         previewThumbnail = previewThumbnailBitmap,
+                        isThumbnailStale = previewThumbnailStale,
+                        imagesPossible = settings.seekPreviewImagesEnabled && !thumbnailStreamDisabled,
                         effectiveSegments = effectiveSegments,
                         effectiveChapters = effectiveChapters,
                         seekBarWidthPx = seekBarWidthPx,
@@ -2455,10 +2602,12 @@ fun QuernPlayerScreen(
                                 }
                             },
                             onCommitSeek = { targetMs ->
+                                thumbnailProvider.onScrubbingEnded()
                                 exoPlayer.seekTo(targetMs)
                                 clock.positionMs = targetMs
                                 seekPreview = SeekPreviewPolicy.cancel(seekPreview)
                                 previewThumbnailBitmap = null
+                                previewThumbnailStale = false
                                 hudInteraction++
                             },
                             onSeekToast = { seekToast = it },
@@ -3927,6 +4076,8 @@ private fun PlayerSeekPreviewOverlay(
     clock: PlayerClockState,
     seekPreview: SeekPreviewState,
     previewThumbnail: Bitmap?,
+    isThumbnailStale: Boolean,
+    imagesPossible: Boolean,
     effectiveSegments: DetectedSkipSegments,
     effectiveChapters: List<MediaChapter>,
     seekBarWidthPx: Int,
@@ -3952,7 +4103,8 @@ private fun PlayerSeekPreviewOverlay(
         SkipSegmentPolicy.PlayerSegmentLabel.MAIN -> qString(R.string.player_segment_main)
         null -> null
     }
-    val cardWidth = if (previewThumbnail != null) 188.dp else 132.dp
+    // Keep width stable while images are enabled so arriving pictures never shift the box horizontally.
+    val cardWidth = if (previewThumbnail != null || imagesPossible) 188.dp else 132.dp
     val cardWidthPx = with(density) { cardWidth.roundToPx() }
     val bottomLiftPx = (controlBarHeightPx - with(density) { 10.dp.roundToPx() }).coerceAtLeast(0)
     // Modifier.offset mirrors positive X automatically in RTL (Start -> End), matching Canvas xFor().
@@ -3972,16 +4124,26 @@ private fun PlayerSeekPreviewOverlay(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.padding(6.dp)
         ) {
-            if (previewThumbnail != null) {
-                Image(
-                    bitmap = previewThumbnail.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
+            if (imagesPossible || previewThumbnail != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(98.dp)
                         .clip(RoundedCornerShape(6.dp))
-                )
+                        .background(if (previewThumbnail != null) Color.Black else Color(0xFF0E131D))
+                ) {
+                    if (previewThumbnail != null) {
+                        Image(
+                            bitmap = previewThumbnail.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = if (isThumbnailStale) 0.55f else 1f }
+                        )
+                    }
+                }
                 Spacer(Modifier.height(5.dp))
             }
             Text(

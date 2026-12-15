@@ -54,7 +54,15 @@ enum class SeekPreviewRootKeyAction {
 object SeekPreviewPolicy {
     const val IDLE_CANCEL_MS = 10_000L
     const val EXTRACT_DEBOUNCE_MS = 250L
-    const val EXTRACTION_TIMEOUT_MS = 2_000L
+    const val FIRST_EXTRACTION_TIMEOUT_MS = 8_000L
+    const val SUBSEQUENT_EXTRACTION_TIMEOUT_MS = 4_000L
+    const val EXTRACTION_TIMEOUT_MS = SUBSEQUENT_EXTRACTION_TIMEOUT_MS
+    const val MAX_CONSECUTIVE_FAILURES = 3
+    const val MIN_BUFFER_AHEAD_MS = 10_000L
+    const val DECODER_IDLE_RELEASE_MS = 10_000L
+    const val PREFETCH_COUNT = 2
+    const val OPEN_MAX_BYTES = 24L * 1024L * 1024L // 24 MB
+    const val OPEN_MAX_REQUESTS = 24
     const val THUMB_WIDTH = 320
     const val THUMB_HEIGHT = 180
     const val CACHE_MAX_ENTRIES = 30
@@ -237,8 +245,251 @@ object SeekPreviewPolicy {
     }
 
     /**
-     * Safety gate for on-device MediaMetadataRetriever extraction:
-     * skips when disabled in settings, for Dolby Vision profile 7 / dual-layer, or above 4K.
+     * Playback protection gate: allow network thumbnail reads only when the player is paused or
+     * has at least [MIN_BUFFER_AHEAD_MS] (10 s) buffered ahead of the current playback position.
+     */
+    fun shouldAllowNetworkRead(isPlaying: Boolean, bufferedAheadMs: Long): Boolean =
+        !isPlaying || bufferedAheadMs >= MIN_BUFFER_AHEAD_MS
+
+    fun isDolbyVisionProfile5(codecString: String?): Boolean {
+        val c = codecString?.lowercase().orEmpty()
+        return c.contains("dvhe.05") || c.contains("dvh1.05") ||
+            (c.contains("dolby") && (c.contains("profile 5") || c.contains("p5")))
+    }
+
+    fun isDolbyVisionHevcCompatible(mime: String?, codecString: String?): Boolean {
+        if (isDolbyVisionProfile5(codecString)) return false
+        val m = mime?.lowercase().orEmpty()
+        val c = codecString?.lowercase().orEmpty()
+        return m == "video/dolby-vision" ||
+            c.contains("dvhe.07") || c.contains("dvh1.07") ||
+            c.contains("dvhe.08") || c.contains("dvh1.08")
+    }
+
+    fun isSoftwareOnlyCodecName(name: String): Boolean {
+        val lower = name.lowercase()
+        return lower.startsWith("c2.android.") || lower.startsWith("omx.google.")
+    }
+
+    // Standard MediaCodecInfo.CodecProfileLevel numeric constants (pure JVM, no Android dependency)
+    const val PROFILE_AVC_HIGH_10 = 16
+    const val PROFILE_HEVC_MAIN = 1
+    const val PROFILE_HEVC_MAIN_10 = 2
+    const val PROFILE_HEVC_MAIN_10_HDR10 = 4096
+    const val PROFILE_HEVC_MAIN_10_HDR10_PLUS = 8192
+    const val PROFILE_VP9_PROFILE_2 = 4
+    const val PROFILE_VP9_PROFILE_2_HDR = 4096
+    const val PROFILE_VP9_PROFILE_2_HDR10_PLUS = 16384
+    const val PROFILE_DV_DVHE_STN = 32 // DolbyVisionProfileDvheStn (Profile 5)
+    const val COLOR_TRANSFER_ST2084 = 6
+    const val COLOR_TRANSFER_HLG = 7
+    const val HW_DECODER_ERROR_WINDOW_MS = 2_000L
+
+    /**
+     * Resolves effective base MIME, bit depth (8 or 10), required profile, and Dolby Vision flags
+     * from track metadata and/or codec string.
+     */
+    fun resolveVideoSpec(
+        rawMime: String?,
+        trackProfile: Int?,
+        codecString: String?,
+        colorTransfer: Int?
+    ): SeekVideoSpec {
+        val mimeLower = rawMime?.lowercase().orEmpty()
+        val codecLower = codecString?.lowercase().orEmpty()
+
+        val isDv5 = isDolbyVisionProfile5(codecString) ||
+            (mimeLower == "video/dolby-vision" && trackProfile == PROFILE_DV_DVHE_STN)
+        if (isDv5) {
+            return SeekVideoSpec(
+                effectiveMime = "video/dolby-vision",
+                requiredBitDepth = 10,
+                requiredProfile = PROFILE_DV_DVHE_STN,
+                isDolbyVision = true,
+                isDolbyVisionProfile5 = true
+            )
+        }
+
+        val isDvHevc = isDolbyVisionHevcCompatible(rawMime, codecString)
+        val effectiveMime = when {
+            isDvHevc -> "video/hevc"
+            mimeLower.isNotBlank() -> mimeLower
+            codecLower.startsWith("hvc1") || codecLower.startsWith("hev1") -> "video/hevc"
+            codecLower.startsWith("avc1") || codecLower.startsWith("avc3") -> "video/avc"
+            else -> mimeLower
+        }
+
+        val isHdrTransfer = colorTransfer == COLOR_TRANSFER_ST2084 || colorTransfer == COLOR_TRANSFER_HLG
+        val is10Bit = when (effectiveMime) {
+            "video/hevc" -> isDvHevc ||
+                isHdrTransfer ||
+                trackProfile == PROFILE_HEVC_MAIN_10 ||
+                trackProfile == PROFILE_HEVC_MAIN_10_HDR10 ||
+                trackProfile == PROFILE_HEVC_MAIN_10_HDR10_PLUS ||
+                codecLower.startsWith("hvc1.2.") ||
+                codecLower.startsWith("hev1.2.") ||
+                codecLower.contains("main10") ||
+                codecLower.contains("10bit")
+            "video/avc" -> trackProfile == PROFILE_AVC_HIGH_10 ||
+                codecLower.startsWith("avc1.6e") ||
+                codecLower.startsWith("avc3.6e")
+            "video/x-vnd.on2.vp9" -> isHdrTransfer ||
+                trackProfile == PROFILE_VP9_PROFILE_2 ||
+                trackProfile == PROFILE_VP9_PROFILE_2_HDR ||
+                trackProfile == PROFILE_VP9_PROFILE_2_HDR10_PLUS ||
+                codecLower.startsWith("vp09.02")
+            "video/av01" -> isHdrTransfer || codecLower.contains(".10.")
+            else -> isHdrTransfer
+        }
+
+        val requiredProfile = when {
+            effectiveMime == "video/hevc" && is10Bit -> PROFILE_HEVC_MAIN_10
+            effectiveMime == "video/hevc" -> trackProfile ?: PROFILE_HEVC_MAIN
+            else -> trackProfile
+        }
+
+        return SeekVideoSpec(
+            effectiveMime = effectiveMime,
+            requiredBitDepth = if (is10Bit) 10 else 8,
+            requiredProfile = requiredProfile,
+            isDolbyVision = isDvHevc,
+            isDolbyVisionProfile5 = false
+        )
+    }
+
+    /**
+     * Checks whether [codec]'s reported profile list covers [spec].
+     * Software size limits are intentionally NOT checked (8-bit 4K decodes fine on software codecs).
+     */
+    fun canCodecDecodeProfile(codec: DecoderCandidateInfo, spec: SeekVideoSpec): Boolean {
+        if (spec.isDolbyVisionProfile5) return false
+        val profiles = codec.supportedProfiles
+        if (spec.effectiveMime == "video/hevc") {
+            return if (spec.requiredBitDepth >= 10) {
+                PROFILE_HEVC_MAIN_10 in profiles ||
+                    PROFILE_HEVC_MAIN_10_HDR10 in profiles ||
+                    PROFILE_HEVC_MAIN_10_HDR10_PLUS in profiles
+            } else {
+                profiles.isEmpty() ||
+                    PROFILE_HEVC_MAIN in profiles ||
+                    PROFILE_HEVC_MAIN_10 in profiles
+            }
+        }
+        if (spec.effectiveMime == "video/avc" && spec.requiredBitDepth >= 10) {
+            return PROFILE_AVC_HIGH_10 in profiles
+        }
+        if (spec.effectiveMime == "video/x-vnd.on2.vp9" && spec.requiredBitDepth >= 10) {
+            return PROFILE_VP9_PROFILE_2 in profiles ||
+                PROFILE_VP9_PROFILE_2_HDR in profiles ||
+                PROFILE_VP9_PROFILE_2_HDR10_PLUS in profiles
+        }
+        val req = spec.requiredProfile
+        if (req != null && profiles.isNotEmpty() && req !in profiles) {
+            // For 8-bit codecs where profile list is populated, allow if it's a lower/standard profile
+            return spec.requiredBitDepth <= 8
+        }
+        return true
+    }
+
+    /**
+     * Orders eligible decoders for [spec]:
+     * 1. Software decoders whose profile list covers the video (c2.android.* preferred over OMX.google.*).
+     * 2. Guarded hardware decoders (only when [!hardwarePreviewsDisabled], maxSupportedInstances >= 2,
+     *    and >= 3 if matching [playerDecoderName]).
+     */
+    fun selectDecoderCandidates(
+        spec: SeekVideoSpec,
+        codecs: List<DecoderCandidateInfo>,
+        playerDecoderName: String?,
+        hardwarePreviewsDisabled: Boolean,
+        excludedNames: Set<String> = emptySet()
+    ): List<DecoderSelection> {
+        if (spec.isDolbyVisionProfile5 || spec.effectiveMime.isBlank()) return emptyList()
+
+        val eligible = codecs.filter { codec ->
+            codec.name !in excludedNames && canCodecDecodeProfile(codec, spec)
+        }
+
+        val sw = eligible
+            .filter { it.isSoftware }
+            .sortedBy { if (it.name.startsWith("c2.android.", ignoreCase = true)) 0 else 1 }
+            .map { DecoderSelection(it.name, isSoftware = true, it.supportsP010, it.supportsYuv420Flexible) }
+
+        val hw = if (hardwarePreviewsDisabled) {
+            emptyList()
+        } else {
+            eligible
+                .filter { codec ->
+                    if (codec.isSoftware) return@filter false
+                    val isSameAsPlayer = playerDecoderName != null &&
+                        codec.name.equals(playerDecoderName, ignoreCase = true)
+                    val minInstances = if (isSameAsPlayer) 3 else 2
+                    codec.maxSupportedInstances >= minInstances
+                }
+                .sortedByDescending { it.maxSupportedInstances }
+                .map { DecoderSelection(it.name, isSoftware = false, it.supportsP010, it.supportsYuv420Flexible) }
+        }
+
+        return sw + hw
+    }
+
+    /**
+     * Pure decision for whether the shared [android.media.MediaExtractor] must be discarded at the
+     * end of an attempt and reopened on the next request:
+     * - aborted read -> discard (yes)
+     * - failed read -> discard (yes)
+     * - cancel without any interrupted read -> keep (no)
+     * - normal success -> keep (no)
+     */
+    fun shouldDiscardExtractorAfterAttempt(
+        hadAbortedRead: Boolean,
+        hadFailedRead: Boolean
+    ): Boolean = hadAbortedRead || hadFailedRead
+
+    /**
+     * Returns true when a playback exception looks like a decoder error or reclaimed codec resource.
+     */
+    fun isDecoderOrReclaimError(errorCode: Int, causeSummary: String?): Boolean {
+        // Media3 PlaybackException codes:
+        // 4001 = DECODER_INIT_FAILED, 4002 = DECODER_QUERY_FAILED, 4003 = DECODING_FAILED,
+        // 4006 = DECODING_RESOURCES_RECLAIMED
+        if (errorCode in setOf(4001, 4002, 4003, 4006)) return true
+        val msg = causeSummary?.lowercase().orEmpty()
+        return msg.contains("reclaim") ||
+            msg.contains("mediacodec") ||
+            msg.contains("codec") && (msg.contains("resource") || msg.contains("decoder"))
+    }
+
+    /**
+     * Computes up to [count] (2) prefetch bucket positions in [direction] (+1 forward, -1 backward),
+     * clamped to `[0, durationMs]` and deduplicated against [bucketPosMs].
+     */
+    fun computePrefetchTargets(
+        bucketPosMs: Long,
+        direction: Int,
+        stepMs: Long,
+        durationMs: Long,
+        count: Int = PREFETCH_COUNT
+    ): List<Long> {
+        if (direction == 0 || durationMs <= 0L || count <= 0) return emptyList()
+        val safeStep = stepMs.coerceAtLeast(1_000L)
+        val sign = if (direction > 0) 1L else -1L
+        val out = ArrayList<Long>(count)
+        for (i in 1..count) {
+            val raw = (bucketPosMs + sign * safeStep * i).coerceIn(0L, durationMs)
+            val key = cacheKeyForPosition(raw, safeStep)
+            if (key != bucketPosMs && key !in out) {
+                out += key
+            }
+        }
+        return out
+    }
+
+    /**
+     * Safety gate for software-only on-device extraction:
+     * - skips when disabled in settings, disabled for stream, or above 4K;
+     * - skips Dolby Vision profile 5 (IPTPQc2 colors would be wrong);
+     * - allows up to 4K HEVC, HDR10, and Dolby Vision profiles 7 & 8 (HEVC base layer).
      */
     fun shouldAllowDeviceExtraction(
         settingEnabled: Boolean,
@@ -249,13 +500,44 @@ object SeekPreviewPolicy {
     ): Boolean {
         if (!settingEnabled || streamDisabledForSession) return false
         if (videoWidth > MAX_EXTRACT_WIDTH || videoHeight > MAX_EXTRACT_HEIGHT) return false
-        val c = codecString?.lowercase().orEmpty()
-        if (c.contains("dvhe.07") || c.contains("dvh1.07") ||
-            (c.contains("dolby") && (c.contains("profile 7") || c.contains("p7") || c.contains("dual")))
-        ) {
-            return false
-        }
+        if (isDolbyVisionProfile5(codecString)) return false
         return true
+    }
+}
+
+/**
+ * Consecutive failure tracker for a single playback stream:
+ * 1 or 2 consecutive failures skip only that frame; [maxConsecutiveFailures] (3) in a row
+ * disables thumbnails for the stream. Any single success resets the counter to 0.
+ */
+class SeekPreviewFailureTracker(
+    private val maxConsecutiveFailures: Int = SeekPreviewPolicy.MAX_CONSECUTIVE_FAILURES
+) {
+    @Volatile
+    var consecutiveFailures: Int = 0
+        private set
+
+    @Volatile
+    var disabledForStream: Boolean = false
+        private set
+
+    @Synchronized
+    fun recordSuccess() {
+        consecutiveFailures = 0
+    }
+
+    @Synchronized
+    fun recordFailure(): Boolean {
+        consecutiveFailures += 1
+        if (consecutiveFailures >= maxConsecutiveFailures) {
+            disabledForStream = true
+        }
+        return disabledForStream
+    }
+
+    @Synchronized
+    fun disableImmediately() {
+        disabledForStream = true
     }
 }
 
@@ -285,5 +567,103 @@ class SeekThumbnailLru<T>(
     @Synchronized
     fun clear() {
         map.clear()
+    }
+}
+
+data class SeekVideoSpec(
+    val effectiveMime: String,
+    val requiredBitDepth: Int,
+    val requiredProfile: Int?,
+    val isDolbyVision: Boolean,
+    val isDolbyVisionProfile5: Boolean
+)
+
+data class DecoderCandidateInfo(
+    val name: String,
+    val isSoftware: Boolean,
+    val supportedProfiles: Set<Int>,
+    val maxSupportedInstances: Int,
+    val supportsP010: Boolean = false,
+    val supportsYuv420Flexible: Boolean = true
+)
+
+data class DecoderSelection(
+    val name: String,
+    val isSoftware: Boolean,
+    val supportsP010: Boolean,
+    val supportsYuv420Flexible: Boolean
+)
+
+/**
+ * Process-wide and per-stream guard for hardware preview decoders:
+ * - Tracks whether a preview hardware decoder is open or closed within the last 2 s.
+ * - If ExoPlayer hits a decoder/reclaim error in that window, instructs the player to re-prepare
+ *   once at the same position without counting a source failure or triggering failover, and
+ *   disables hardware preview decoders for the rest of the app process lifetime.
+ */
+class SeekPreviewHardwareGuard(
+    private val errorWindowMs: Long = SeekPreviewPolicy.HW_DECODER_ERROR_WINDOW_MS
+) {
+    @Volatile
+    var hardwarePreviewsDisabledUntilRestart: Boolean = false
+        private set
+
+    @Volatile
+    var hardwareDecoderOpen: Boolean = false
+        private set
+
+    @Volatile
+    var lastHardwareClosedAtMs: Long = 0L
+        private set
+
+    @Synchronized
+    fun onHardwareDecoderOpened() {
+        hardwareDecoderOpen = true
+    }
+
+    @Synchronized
+    fun onHardwareDecoderClosed(nowMs: Long) {
+        if (hardwareDecoderOpen) {
+            hardwareDecoderOpen = false
+            lastHardwareClosedAtMs = nowMs
+        }
+    }
+
+    @Synchronized
+    fun disableHardwareUntilRestart(nowMs: Long) {
+        hardwarePreviewsDisabledUntilRestart = true
+        if (hardwareDecoderOpen) {
+            hardwareDecoderOpen = false
+            lastHardwareClosedAtMs = nowMs
+        }
+    }
+
+    @Synchronized
+    fun isWithinHardwareImpactWindow(nowMs: Long): Boolean {
+        if (hardwareDecoderOpen) return true
+        val closedAt = lastHardwareClosedAtMs
+        return closedAt > 0L && (nowMs - closedAt) in 0L..errorWindowMs
+    }
+
+    /**
+     * Decides whether a playback error should be recovered by disabling hardware previews and
+     * re-preparing ExoPlayer once at the same position (instead of failing over / SourceMemory).
+     */
+    @Synchronized
+    fun shouldRecoverPlayerError(
+        errorCode: Int,
+        causeSummary: String?,
+        nowMs: Long,
+        alreadyRecoveredForStream: Boolean
+    ): Boolean {
+        if (alreadyRecoveredForStream) return false
+        if (!SeekPreviewPolicy.isDecoderOrReclaimError(errorCode, causeSummary)) return false
+        if (!isWithinHardwareImpactWindow(nowMs)) return false
+        disableHardwareUntilRestart(nowMs)
+        return true
+    }
+
+    companion object {
+        val processGlobal = SeekPreviewHardwareGuard()
     }
 }
