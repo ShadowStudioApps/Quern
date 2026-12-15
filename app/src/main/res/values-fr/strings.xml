@@ -495,7 +495,15 @@
     <string name="update_downloading">Téléchargement… %1$d%% (%2$s)</string>
     <string name="update_download_failed">Échec du téléchargement. Vérifiez votre connexion et réessayez.</string>
     <string name="update_installer_unavailable">Cet appareil n\'a pas ouvert l\'installeur. Installez l\'APK manuellement ou autorisez l\'installation d\'apps dans les paramètres système.</string>
-    <string name="update_unknown_sources_blocked">Ce téléviseur bloque les sources inconnues. Autorisez Quern dans Paramètres → Applications → Accès spécial → Installer des applis inconnues, puis réessayez Télécharger &amp; installer.</string>
+    <string name="update_unknown_sources_blocked">Cet appareil bloque les sources inconnues. Autorisez Quern dans Paramètres → Applications → Accès spécial → Installer des applis inconnues, puis réessayez Mettre à jour.</string>
+    <string name="update_permission_dialog_title">Autoriser l\'installation d\'applis</string>
+    <string name="update_permission_dialog_body">Android demande cette autorisation une fois pour que Quern puisse ouvrir le programme d\'installation des mises à jour.</string>
+    <string name="update_dialog_downloading_title">Mise à jour vers v%1$s</string>
+    <string name="update_dialog_failed_title">Échec de la mise à jour vers v%1$s</string>
+    <string name="update_action_allow">Autoriser</string>
+    <string name="update_action_cancel">Annuler</string>
+    <string name="update_action_close">Fermer</string>
+    <string name="update_action_retry">Réessayer</string>
     <string name="update_no_notes">Aucune note de version fournie.</string>
     <string name="update_show_whats_new_after_label">Afficher les nouveautés après mise à jour</string>
     <string name="update_whats_new_this_version">Nouveautés de cette version</string>

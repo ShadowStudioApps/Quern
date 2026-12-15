@@ -495,7 +495,15 @@
     <string name="update_downloading">Downloading update… %1$d%% (%2$s)</string>
     <string name="update_download_failed">Download failed. Check your connection and try again.</string>
     <string name="update_installer_unavailable">This device didn\'t open the package installer. Install the APK manually or allow app installs in system settings.</string>
-    <string name="update_unknown_sources_blocked">This TV blocks installs from unknown sources. Allow Quern under Settings → Apps → Special app access → Install unknown apps, then press Download &amp; Install again.</string>
+    <string name="update_unknown_sources_blocked">This device blocks installs from unknown sources. Allow Quern under Settings → Apps → Special app access → Install unknown apps, then press Update again.</string>
+    <string name="update_permission_dialog_title">Allow app installs</string>
+    <string name="update_permission_dialog_body">Android needs this permission once so Quern can open the installer for updates.</string>
+    <string name="update_dialog_downloading_title">Updating to v%1$s</string>
+    <string name="update_dialog_failed_title">Update to v%1$s failed</string>
+    <string name="update_action_allow">Allow</string>
+    <string name="update_action_cancel">Cancel</string>
+    <string name="update_action_close">Close</string>
+    <string name="update_action_retry">Try again</string>
     <string name="update_no_notes">No release notes provided.</string>
     <string name="update_show_whats_new_after_label">Show what\'s new after updates</string>
     <string name="update_whats_new_this_version">What\'s new in this version</string>

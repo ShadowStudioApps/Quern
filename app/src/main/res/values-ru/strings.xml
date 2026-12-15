@@ -495,7 +495,15 @@
     <string name="update_downloading">Загрузка обновления… %1$d%% (%2$s)</string>
     <string name="update_download_failed">Ошибка загрузки. Проверьте соединение и повторите попытку.</string>
     <string name="update_installer_unavailable">Устройство не открыло установщик пакетов. Установите APK вручную или разрешите установку в настройках системы.</string>
-    <string name="update_unknown_sources_blocked">Этот ТВ блокирует установку из неизвестных источников. Разрешите Quern в Настройки → Приложения → Специальный доступ → Установка неизвестных приложений, затем снова нажмите «Скачать и установить».</string>
+    <string name="update_unknown_sources_blocked">Это устройство блокирует установку из неизвестных источников. Разрешите Quern в Настройки → Приложения → Специальный доступ → Установка неизвестных приложений, затем снова нажмите «Обновить».</string>
+    <string name="update_permission_dialog_title">Разрешить установку приложений</string>
+    <string name="update_permission_dialog_body">Android запрашивает это разрешение один раз, чтобы Quern мог открывать установщик обновлений.</string>
+    <string name="update_dialog_downloading_title">Обновление до v%1$s</string>
+    <string name="update_dialog_failed_title">Не удалось обновить до v%1$s</string>
+    <string name="update_action_allow">Разрешить</string>
+    <string name="update_action_cancel">Отмена</string>
+    <string name="update_action_close">Закрыть</string>
+    <string name="update_action_retry">Повторить</string>
     <string name="update_no_notes">Список изменений отсутствует.</string>
     <string name="update_show_whats_new_after_label">Показывать «Что нового» после обновлений</string>
     <string name="update_whats_new_this_version">Что нового в этой версии</string>

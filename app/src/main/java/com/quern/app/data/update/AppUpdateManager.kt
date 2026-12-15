@@ -1,5 +1,6 @@
 package com.quern.app.data.update
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -33,11 +34,13 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.lang.ref.WeakReference
 
 @Serializable
 data class ReleaseNotesEntry(
@@ -100,10 +103,12 @@ enum class UpdateErrorKind {
 
 sealed interface UpdateDownloadState {
     data object Idle : UpdateDownloadState
+    data class PermissionRequired(val settingsUnavailable: Boolean = false) : UpdateDownloadState
     data class Downloading(val downloadedBytes: Long, val totalBytes: Long) : UpdateDownloadState {
         val progress: Float
             get() = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
     }
+    data class AwaitingForegroundToInstall(val apkPath: String) : UpdateDownloadState
     data class ReadyToInstall(val apkPath: String) : UpdateDownloadState
     data object UnknownSourcesBlocked : UpdateDownloadState
     data class Error(val kind: UpdateErrorKind) : UpdateDownloadState
@@ -141,12 +146,35 @@ class AppUpdateManager(
 
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
+    @Volatile
+    private var activeDownloadCall: Call? = null
+    @Volatile
+    private var activePartFile: File? = null
+    @Volatile
+    private var resumedActivityRef: WeakReference<Activity>? = null
     private var postUpdateFetchJob: Job? = null
     private var currentNotesJob: Job? = null
     private var launchHandled = false
+    private val controllerLock = Any()
 
     private val _state = MutableStateFlow(loadInitialState())
     val state: StateFlow<UpdateUiState> = _state.asStateFlow()
+
+    private val controller = DirectUpdateController(
+        canRequestPackageInstalls = { canInstallPackages() },
+        isActivityResumed = { currentResumedActivity() != null },
+        isApkAlreadyDownloaded = { release -> findCachedApkPath(release) },
+        startDownload = { release -> beginApkDownload(release) },
+        cancelDownload = { abortActiveDownload() },
+        openPermissionSettings = { openUnknownSourcesSettingsFromResumedActivity() },
+        launchInstaller = { apkPath -> launchInstallerFromResumedActivity(File(apkPath)) },
+        loadPending = { loadPendingDirectUpdate() },
+        savePending = { record -> persistPendingDirectUpdate(record) },
+        currentVersionName = { BuildConfig.VERSION_NAME },
+        onStateChanged = { dlState ->
+            _state.value = _state.value.copy(downloadState = dlState)
+        }
+    )
 
     private val cleanupJob: Job = scope.launch { cleanupStaleApks() }
 
@@ -282,22 +310,115 @@ class AppUpdateManager(
     }
 
     /**
-     * Downloads the release APK into `cacheDir/updates/` with live progress, then opens Android's
-     * system installer via [FileProvider]. Never installs silently or in the background.
+     * Debug-only helper for emulator end-to-end testing against a local APK with a higher
+     * versionCode and the same signature. Completely stripped in release builds.
+     */
+    fun debugInjectAvailableUpdate(version: String, downloadUrl: String, sizeBytes: Long) {
+        if (!BuildConfig.DEBUG) return
+        val cleanVersion = version.removePrefix("v").removePrefix("V")
+        val injected = AvailableUpdate(
+            version = cleanVersion,
+            tagName = "v$cleanVersion",
+            publishedAtIso = "2026-12-15T00:00:00Z",
+            publishedDateText = "2026-12-15",
+            releaseNotes = "## What's new\n- Local debug update test build.",
+            assetName = "Quern-v$cleanVersion-release.apk",
+            downloadUrl = downloadUrl,
+            assetSizeBytes = sizeBytes,
+            isPrerelease = false
+        )
+        prefs.edit()
+            .putString(KEY_CACHED_UPDATE, json.encodeToString(injected))
+            .remove(KEY_DISMISSED_VERSION)
+            .apply()
+        synchronized(controllerLock) {
+            controller.resetToIdle()
+        }
+        _state.value = _state.value.copy(
+            available = injected,
+            dismissedVersion = "",
+            downloadState = UpdateDownloadState.Idle
+        )
+    }
+
+    fun onActivityResumed(activity: Activity) {
+        resumedActivityRef = WeakReference(activity)
+        synchronized(controllerLock) {
+            controller.onActivityResumed(_state.value.available)
+        }
+    }
+
+    fun onActivityPaused(activity: Activity) {
+        if (resumedActivityRef?.get() === activity) {
+            resumedActivityRef = null
+        }
+    }
+
+    /**
+     * Shared entry point for starting an update from Home (banner or What's new) or Settings > About.
+     * Checks install permission first, downloads with progress, and opens Android's installer from
+     * the resumed Activity. Never starts two downloads at once.
      */
     fun downloadAndInstall(@Suppress("UNUSED_PARAMETER") activityContext: Context = context) {
         val release = _state.value.available ?: return
-        if (_state.value.downloadState is UpdateDownloadState.Downloading) return
-
-        // Persist release notes for the target version so the first launch after updating can show them.
         persistPendingPostUpdate(
             ReleaseNotesPayload(version = release.version, entries = release.releaseEntries)
         )
+        synchronized(controllerLock) {
+            controller.onUpdatePressed(release)
+        }
+    }
 
-        downloadJob?.cancel()
-        _state.value = _state.value.copy(
-            downloadState = UpdateDownloadState.Downloading(0L, release.assetSizeBytes)
+    fun allowUnknownSourcesPermission() {
+        synchronized(controllerLock) {
+            controller.onAllowPermissionPressed(_state.value.available)
+        }
+    }
+
+    fun cancelUpdate() {
+        synchronized(controllerLock) {
+            controller.onCancelOrDismiss()
+        }
+    }
+
+    fun retryUpdate() {
+        val release = _state.value.available ?: return
+        persistPendingPostUpdate(
+            ReleaseNotesPayload(version = release.version, entries = release.releaseEntries)
         )
+        synchronized(controllerLock) {
+            controller.onRetryPressed(release)
+        }
+    }
+
+    private fun currentResumedActivity(): Activity? {
+        val act = resumedActivityRef?.get() ?: return null
+        if (act.isFinishing || act.isDestroyed) return null
+        return act
+    }
+
+    private fun canInstallPackages(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
+
+    private fun findCachedApkPath(release: AvailableUpdate): String? {
+        val dir = File(context.cacheDir, UPDATES_DIR)
+        val target = File(dir, release.assetName)
+        val ready = target.isFile && target.length() > 0L &&
+            (release.assetSizeBytes <= 0L || target.length() == release.assetSizeBytes)
+        return if (ready) target.absolutePath else null
+    }
+
+    private fun abortActiveDownload() {
+        activeDownloadCall?.cancel()
+        activeDownloadCall = null
+        downloadJob?.cancel()
+        downloadJob = null
+        activePartFile?.let { runCatching { it.delete() } }
+        activePartFile = null
+    }
+
+    private fun beginApkDownload(release: AvailableUpdate) {
+        downloadJob?.cancel()
         downloadJob = scope.launch {
             // Wait for any startup cleanup pass to finish before touching cacheDir/updates.
             cleanupJob.join()
@@ -311,7 +432,6 @@ class AppUpdateManager(
                 val ready = target.isFile && target.length() > 0L &&
                     (release.assetSizeBytes <= 0L || target.length() == release.assetSizeBytes)
                 if (!ready) {
-                    // Remove older cached APKs before downloading the new one.
                     dir.listFiles()?.forEach { f ->
                         if (f.name != release.assetName) runCatching { f.delete() }
                     }
@@ -322,7 +442,9 @@ class AppUpdateManager(
             if (alreadyDownloaded) {
                 try {
                     withContext(Dispatchers.Main) {
-                        launchInstallerOrExplain(targetFile)
+                        synchronized(controllerLock) {
+                            controller.onDownloadFinished(targetFile.absolutePath)
+                        }
                     }
                 } finally {
                     withContext(NonCancellable) {
@@ -336,13 +458,16 @@ class AppUpdateManager(
             }
 
             val tempFile = File(updatesDir, tempName)
+            activePartFile = tempFile
             val ok = try {
                 val req = Request.Builder()
                     .url(release.downloadUrl)
                     .header("User-Agent", USER_AGENT)
                     .get()
                     .build()
-                httpClient.newCall(req).execute().use { resp ->
+                val call = httpClient.newCall(req)
+                activeDownloadCall = call
+                call.execute().use { resp ->
                     if (!resp.isSuccessful) {
                         Log.w(TAG, "APK download failed: HTTP ${resp.code}")
                         false
@@ -362,9 +487,9 @@ class AppUpdateManager(
                                     val now = System.currentTimeMillis()
                                     if (now - lastEmit >= 120L || downloaded == total) {
                                         lastEmit = now
-                                        _state.value = _state.value.copy(
-                                            downloadState = UpdateDownloadState.Downloading(downloaded, total)
-                                        )
+                                        synchronized(controllerLock) {
+                                            controller.onDownloadProgress(downloaded, total)
+                                        }
                                     }
                                 }
                                 out.flush()
@@ -389,6 +514,8 @@ class AppUpdateManager(
                 runCatching { tempFile.delete() }
                 false
             } finally {
+                activeDownloadCall = null
+                activePartFile = null
                 withContext(NonCancellable) {
                     updatesDirMutex.withLock {
                         activeDownloadNames.remove(release.assetName)
@@ -397,15 +524,14 @@ class AppUpdateManager(
                 }
             }
 
-            if (!ok || !targetFile.isFile) {
-                _state.value = _state.value.copy(
-                    downloadState = UpdateDownloadState.Error(UpdateErrorKind.DOWNLOAD_FAILED)
-                )
-                return@launch
-            }
-
             withContext(Dispatchers.Main) {
-                launchInstallerOrExplain(targetFile)
+                synchronized(controllerLock) {
+                    if (!ok || !targetFile.isFile) {
+                        controller.onDownloadFailed()
+                    } else {
+                        controller.onDownloadFinished(targetFile.absolutePath)
+                    }
+                }
             }
         }
     }
@@ -416,7 +542,10 @@ class AppUpdateManager(
         val intent = Intent(
             Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
             Uri.parse("package:${context.packageName}")
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        if (activityContext !is Activity) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
         return runCatching {
             activityContext.startActivity(intent)
             true
@@ -426,14 +555,14 @@ class AppUpdateManager(
         }
     }
 
-    private fun launchInstallerOrExplain(apkFile: File) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            !context.packageManager.canRequestPackageInstalls()
-        ) {
-            _state.value = _state.value.copy(downloadState = UpdateDownloadState.UnknownSourcesBlocked)
-            return
-        }
-        val launched = runCatching {
+    private fun openUnknownSourcesSettingsFromResumedActivity(): Boolean {
+        val activity = currentResumedActivity() ?: return false
+        return openUnknownSourcesSettings(activity)
+    }
+
+    private fun launchInstallerFromResumedActivity(apkFile: File): Boolean {
+        val activity = currentResumedActivity() ?: return false
+        return runCatching {
             val uri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
@@ -441,22 +570,14 @@ class AppUpdateManager(
             )
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, APK_MIME)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(intent)
+            activity.startActivity(intent)
             true
         }.getOrElse {
             Log.w(TAG, "Failed to launch system installer: ${it.javaClass.simpleName}")
             false
         }
-
-        _state.value = _state.value.copy(
-            downloadState = if (launched) {
-                UpdateDownloadState.ReadyToInstall(apkFile.absolutePath)
-            } else {
-                UpdateDownloadState.Error(UpdateErrorKind.INSTALLER_UNAVAILABLE)
-            }
-        )
     }
 
     private fun startCheck(channel: UpdateChannel, manual: Boolean) {
@@ -501,6 +622,7 @@ class AppUpdateManager(
                     val nextDownloadState = if (best != null && best.version == prevVersion) {
                         _state.value.downloadState
                     } else {
+                        synchronized(controllerLock) { controller.resetToIdle() }
                         UpdateDownloadState.Idle
                     }
 
@@ -663,6 +785,21 @@ class AppUpdateManager(
         }
     }
 
+    private fun loadPendingDirectUpdate(): PendingUpdateRecord? {
+        val raw = prefs.getString(KEY_PENDING_DIRECT_UPDATE, null) ?: return null
+        return runCatching { json.decodeFromString<PendingUpdateRecord>(raw) }.getOrNull()
+    }
+
+    private fun persistPendingDirectUpdate(record: PendingUpdateRecord?) {
+        if (record == null) {
+            prefs.edit().remove(KEY_PENDING_DIRECT_UPDATE).apply()
+            return
+        }
+        runCatching { json.encodeToString(record) }.getOrNull()?.let { encoded ->
+            prefs.edit().putString(KEY_PENDING_DIRECT_UPDATE, encoded).apply()
+        }
+    }
+
     private fun loadPendingPostUpdate(): ReleaseNotesPayload? {
         val raw = prefs.getString(KEY_PENDING_POST_UPDATE, null) ?: return null
         return runCatching { json.decodeFromString<ReleaseNotesPayload>(raw) }.getOrNull()
@@ -704,8 +841,12 @@ class AppUpdateManager(
         val dir = File(context.cacheDir, UPDATES_DIR)
         if (!dir.isDirectory) return@withLock
         val currentSemVer = SemVer.parse(BuildConfig.VERSION_NAME) ?: return@withLock
+        val pending = loadPendingDirectUpdate()
+        val protectedPendingAsset = pending
+            ?.takeIf { DirectUpdateController.isPendingValid(it, BuildConfig.VERSION_NAME, System.currentTimeMillis()) }
+            ?.assetName
         dir.listFiles()?.forEach { f ->
-            if (f.name in activeDownloadNames) return@forEach
+            if (f.name in activeDownloadNames || f.name == protectedPendingAsset) return@forEach
             if (f.name.endsWith(".part")) {
                 runCatching { f.delete() }
                 return@forEach
@@ -770,6 +911,7 @@ class AppUpdateManager(
         private const val KEY_CACHED_UPDATE = "cached_update_json"
         private const val KEY_LAST_RUN_VERSION = "last_run_version"
         private const val KEY_PENDING_POST_UPDATE = "pending_post_update_json"
+        private const val KEY_PENDING_DIRECT_UPDATE = "pending_direct_update_json"
         private const val KEY_CACHED_CURRENT_NOTES = "cached_current_version_notes_json"
         private const val UPDATES_DIR = "updates"
         private const val APK_MIME = "application/vnd.android.package-archive"

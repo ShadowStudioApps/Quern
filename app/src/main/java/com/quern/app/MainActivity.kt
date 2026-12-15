@@ -67,6 +67,16 @@ class MainActivity : ComponentActivity() {
         container.updateManager.checkIfDue(container.settingsStore.settings.value.updateChannel)
     }
 
+    override fun onResume() {
+        super.onResume()
+        (application as QuernApplication).container.updateManager.onActivityResumed(this)
+    }
+
+    override fun onPause() {
+        (application as QuernApplication).container.updateManager.onActivityPaused(this)
+        super.onPause()
+    }
+
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) {
@@ -80,6 +90,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        if (BuildConfig.DEBUG && intent?.action == DEBUG_ACTION_SET_LOCAL_UPDATE) {
+            val version = intent.getStringExtra("version")?.trim().orEmpty()
+            val url = intent.getStringExtra("url")?.trim().orEmpty()
+            val size = intent.getLongExtra("size", 0L)
+            if (version.isNotBlank() && url.isNotBlank()) {
+                (application as QuernApplication).container.updateManager
+                    .debugInjectAvailableUpdate(version, url, size)
+            }
+            return
+        }
         val data = intent?.dataString ?: return
         when {
             data.startsWith("stremio://", ignoreCase = true) -> {
@@ -91,5 +111,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    companion object {
+        private const val DEBUG_ACTION_SET_LOCAL_UPDATE = "com.quern.app.DEBUG_SET_LOCAL_UPDATE"
     }
 }

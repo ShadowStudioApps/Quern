@@ -406,7 +406,7 @@ fun SettingsScreen(
     onClearCache: () -> Unit,
     updateState: UpdateUiState = UpdateUiState(),
     onCheckForUpdates: () -> Unit = {},
-    onDownloadAndInstallUpdate: () -> Unit = {},
+    onDownloadAndInstallUpdate: (FocusRequester?) -> Unit = {},
     onDismissUpdate: () -> Unit = {},
     onOpenUnknownSourcesSettings: () -> Boolean = { false },
     onLoadCurrentVersionNotes: () -> Unit = {},
@@ -420,28 +420,41 @@ fun SettingsScreen(
     var compactGroupOpen by rememberSaveable { mutableStateOf(false) }
     var localSelectedGroup by remember { mutableStateOf(initialGroup) }
     var localActiveSubPage by remember { mutableStateOf(initialSubPage) }
-    val selectedGroup = screenMemory?.settingsSelectedGroup ?: localSelectedGroup
-    val activeSubPage = screenMemory?.settingsActiveSubPage ?: localActiveSubPage
+    var localLastAppliedNavNonce by remember { mutableIntStateOf(0) }
+
+    // Resolve deep-links ("Manage Addons", "Sign in", etc.) synchronously during composition so
+    // the rail focus-restore LaunchedEffect sees the requested group on the very first frame and
+    // never focuses the old group (which would clobber selectedGroup back on focus).
+    val navResolution = SettingsNavigationPolicy.resolve(
+        navigationNonce = navigationNonce,
+        lastAppliedNonce = screenMemory?.settingsLastAppliedNavNonce ?: localLastAppliedNavNonce,
+        initialGroup = initialGroup,
+        initialSubPage = initialSubPage,
+        rememberedGroup = screenMemory?.settingsSelectedGroup ?: localSelectedGroup,
+        rememberedSubPage = screenMemory?.settingsActiveSubPage ?: localActiveSubPage
+    )
+    if (navResolution.isFromDeepLink) {
+        compactGroupOpen = true
+        if (screenMemory != null) {
+            screenMemory.settingsSelectedGroup = navResolution.group
+            screenMemory.settingsActiveSubPage = navResolution.subPage
+            screenMemory.settingsLastAppliedNavNonce = navResolution.appliedNonce
+            screenMemory.settingsSubPageReturnTarget = null
+            screenMemory.settingsRestoreFocusToContent = false
+        } else {
+            localSelectedGroup = navResolution.group
+            localActiveSubPage = navResolution.subPage
+            localLastAppliedNavNonce = navResolution.appliedNonce
+        }
+    }
+
+    val selectedGroup = navResolution.group
+    val activeSubPage = navResolution.subPage
     val setSelectedGroup: (SettingsGroup) -> Unit = { grp ->
         if (screenMemory != null) screenMemory.settingsSelectedGroup = grp else localSelectedGroup = grp
     }
     val setActiveSubPage: (SettingsSubPage) -> Unit = { sub ->
         if (screenMemory != null) screenMemory.settingsActiveSubPage = sub else localActiveSubPage = sub
-    }
-    // Only explicit deep-links (e.g. "Manage Addons", "Services & Servers", "Update", QR sign-in)
-    // override the remembered group/sub-page. Re-entering Settings from the rail keeps the last place.
-    LaunchedEffect(navigationNonce, initialGroup, initialSubPage) {
-        val lastApplied = screenMemory?.settingsLastAppliedNavNonce ?: 0
-        if (navigationNonce > lastApplied) {
-            compactGroupOpen = true
-            setSelectedGroup(initialGroup)
-            setActiveSubPage(initialSubPage)
-            if (screenMemory != null) {
-                screenMemory.settingsLastAppliedNavNonce = navigationNonce
-                screenMemory.settingsSubPageReturnTarget = null
-                screenMemory.settingsRestoreFocusToContent = false
-            }
-        }
     }
     val closeSubPage: () -> Unit = {
         val returnsToIntegrationHub = selectedGroup == SettingsGroup.INTEGRATIONS && (
@@ -962,33 +975,35 @@ fun SettingsScreen(
             }
         }
         val settingsRestoreNonce = screenMemory?.settingsRestoreNonce ?: 0
-        LaunchedEffect(activeSubPage, settingsRestoreNonce) {
+        val currentSelectedGroup by rememberUpdatedState(selectedGroup)
+        LaunchedEffect(activeSubPage, settingsRestoreNonce, navigationNonce) {
             if (activeSubPage != SettingsSubPage.NONE) return@LaunchedEffect
             if (screenMemory?.settingsSubPageReturnTarget != null) return@LaunchedEffect
             withFrameNanos { }
+            val targetGroup = currentSelectedGroup
             val saved = if (screenMemory?.settingsRestoreFocusToContent == true) {
-                screenMemory.getSettingsFocus(selectedGroup)
+                screenMemory.getSettingsFocus(targetGroup)
             } else null
             if (saved != null && screenMemory != null) {
-                var ok = screenMemory.tryFocusSettings(selectedGroup, saved)
+                var ok = screenMemory.tryFocusSettings(targetGroup, saved)
                 if (!ok) {
-                    val listState = screenMemory.settingsListState(selectedGroup)
+                    val listState = screenMemory.settingsListState(targetGroup)
                     val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == saved.rowIndex }
                     if (!visible) {
                         listState.scrollToItem(saved.rowIndex.coerceAtLeast(0))
                     }
                     withFrameNanos { }
-                    ok = screenMemory.tryFocusSettings(selectedGroup, saved)
+                    ok = screenMemory.tryFocusSettings(targetGroup, saved)
                     if (!ok) {
                         withFrameNanos { }
-                        ok = screenMemory.tryFocusSettings(selectedGroup, saved)
+                        ok = screenMemory.tryFocusSettings(targetGroup, saved)
                     }
                 }
                 if (!ok) {
-                    returnFocusToSelectedGroup(selectedGroup)
+                    returnFocusToSelectedGroup(targetGroup)
                 }
             } else {
-                returnFocusToSelectedGroup(selectedGroup)
+                returnFocusToSelectedGroup(targetGroup)
             }
         }
 
@@ -2484,7 +2499,7 @@ private fun SystemSectionPane(
     expandRequest: Int = 0,
     updateState: UpdateUiState,
     onCheckForUpdates: () -> Unit,
-    onDownloadAndInstallUpdate: () -> Unit,
+    onDownloadAndInstallUpdate: (FocusRequester?) -> Unit,
     onDismissUpdate: () -> Unit,
     onOpenUnknownSourcesSettings: () -> Boolean,
     onLoadCurrentVersionNotes: () -> Unit,
@@ -2615,6 +2630,7 @@ private fun SystemSectionPane(
                         val parsedNotes = remember(avail, isAr) { parseAvailableUpdateNotes(avail, isAr) }
                         val previewText = remember(parsedNotes) { buildReleaseNotesPreview(parsedNotes) }
                         var showWhatsNew by remember(avail.version) { mutableStateOf(false) }
+                        val downloadBtnFocus = remember { FocusRequester() }
                         val whatsNewFocus = remember { FocusRequester() }
                         var pendingWhatsNewFocusReturn by remember { mutableStateOf(false) }
                         val windowInfo = LocalWindowInfo.current
@@ -2767,7 +2783,8 @@ private fun SystemSectionPane(
                                     else -> qString(R.string.update_action_download_install)
                                 },
                                 selected = true,
-                                onClick = { if (!isDownloading) onDownloadAndInstallUpdate() }
+                                modifier = Modifier.focusRequester(downloadBtnFocus),
+                                onClick = { if (!isDownloading) onDownloadAndInstallUpdate(downloadBtnFocus) }
                             )
                             if (parsedNotes.isNotEmpty()) {
                                 SelectablePillOption(
@@ -2813,7 +2830,7 @@ private fun SystemSectionPane(
                                 onUpdate = {
                                     pendingWhatsNewFocusReturn = false
                                     showWhatsNew = false
-                                    if (!isDownloading) onDownloadAndInstallUpdate()
+                                    if (!isDownloading) onDownloadAndInstallUpdate(downloadBtnFocus)
                                 },
                                 onLater = { showWhatsNew = false },
                                 onDismiss = { showWhatsNew = false }

@@ -495,7 +495,15 @@
     <string name="update_downloading">Update wird geladen… %1$d%% (%2$s)</string>
     <string name="update_download_failed">Download fehlgeschlagen. Prüfe deine Verbindung und versuche es erneut.</string>
     <string name="update_installer_unavailable">Dieses Gerät hat den Paket-Installer nicht geöffnet. Installiere die APK manuell oder erlaube App-Installationen in den Systemeinstellungen.</string>
-    <string name="update_unknown_sources_blocked">Dieser TV blockiert Installationen aus unbekannten Quellen. Erlaube Quern unter Einstellungen → Apps → Spezieller App-Zugriff → Unbekannte Apps installieren und drücke dann erneut „Laden &amp; installieren“.</string>
+    <string name="update_unknown_sources_blocked">Dieses Gerät blockiert Installationen aus unbekannten Quellen. Erlaube Quern unter Einstellungen → Apps → Spezieller App-Zugriff → Unbekannte Apps installieren und drücke dann erneut auf Aktualisieren.</string>
+    <string name="update_permission_dialog_title">App-Installationen erlauben</string>
+    <string name="update_permission_dialog_body">Android benötigt diese Berechtigung einmalig, damit Quern das Installationsprogramm für Updates öffnen kann.</string>
+    <string name="update_dialog_downloading_title">Update auf v%1$s</string>
+    <string name="update_dialog_failed_title">Update auf v%1$s fehlgeschlagen</string>
+    <string name="update_action_allow">Erlauben</string>
+    <string name="update_action_cancel">Abbrechen</string>
+    <string name="update_action_close">Schließen</string>
+    <string name="update_action_retry">Erneut versuchen</string>
     <string name="update_no_notes">Keine Versionshinweise vorhanden.</string>
     <string name="update_show_whats_new_after_label">Neuheiten nach Updates anzeigen</string>
     <string name="update_whats_new_this_version">Neu in dieser Version</string>

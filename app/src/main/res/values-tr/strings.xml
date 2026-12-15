@@ -495,7 +495,15 @@
     <string name="update_downloading">Güncelleme indiriliyor… %%%1$d (%2$s)</string>
     <string name="update_download_failed">İndirme başarısız oldu. Bağlantınızı kontrol edip tekrar deneyin.</string>
     <string name="update_installer_unavailable">Bu cihaz paket yükleyiciyi açamadı. APK dosyasını manuel yükleyin veya sistem ayarlarından uygulama kurulumuna izin verin.</string>
-    <string name="update_unknown_sources_blocked">Bu TV bilinmeyen kaynaklardan kurulumu engelliyor. Ayarlar → Uygulamalar → Özel uygulama erişimi → Bilinmeyen uygulamaları yükle altından Quern\'e izin verin, ardından tekrar İndir ve Yükle\'ye basın.</string>
+    <string name="update_unknown_sources_blocked">Bu cihaz bilinmeyen kaynaklardan kurulumu engelliyor. Ayarlar → Uygulamalar → Özel uygulama erişimi → Bilinmeyen uygulamaları yükle altından Quern\'e izin verin, ardından tekrar Güncelle\'ye basın.</string>
+    <string name="update_permission_dialog_title">Uygulama kurulumuna izin ver</string>
+    <string name="update_permission_dialog_body">Quern\'in güncellemeler için yükleyiciyi açabilmesi için Android bu izni bir kez ister.</string>
+    <string name="update_dialog_downloading_title">v%1$s sürümüne güncelleniyor</string>
+    <string name="update_dialog_failed_title">v%1$s güncellemesi başarısız</string>
+    <string name="update_action_allow">İzin ver</string>
+    <string name="update_action_cancel">İptal</string>
+    <string name="update_action_close">Kapat</string>
+    <string name="update_action_retry">Tekrar dene</string>
     <string name="update_no_notes">Sürüm notu sağlanmadı.</string>
     <string name="update_show_whats_new_after_label">Güncellemeden sonra yenilikleri göster</string>
     <string name="update_whats_new_this_version">Bu sürümdeki yenilikler</string>

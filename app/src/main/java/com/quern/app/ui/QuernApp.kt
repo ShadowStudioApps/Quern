@@ -111,6 +111,9 @@ import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import com.quern.app.data.OutTodayPolicy
 import com.quern.app.data.WatchedPolicy
+import com.quern.app.data.update.UpdateDownloadState
+import com.quern.app.ui.components.UpdateFlowDialog
+import com.quern.app.ui.screens.SettingsNavigationPolicy
 import com.quern.app.data.metadata.IntroDbClient
 import com.quern.app.data.metadata.MkvChapterReader
 import com.quern.app.player.SkipSegmentPolicy
@@ -242,13 +245,34 @@ fun QuernApp(
 
         var currentTab by rememberSaveable { mutableStateOf(QuernTab.HOME) }
         val screenMemory = rememberSaveable(saver = Saver(
-            save = { it.settingsSelectedGroup.name },
-            restore = { key -> ScreenMemory().apply { settingsSelectedGroup = SettingsGroup.fromStoredKey(key) } }
+            save = {
+                SettingsNavigationPolicy.encodeSavedState(
+                    group = it.settingsSelectedGroup,
+                    subPage = it.settingsActiveSubPage,
+                    appliedNonce = it.settingsLastAppliedNavNonce
+                )
+            },
+            restore = { raw ->
+                val (grp, sub, nonce) = SettingsNavigationPolicy.decodeSavedState(raw)
+                ScreenMemory().apply {
+                    settingsSelectedGroup = grp
+                    settingsActiveSubPage = sub
+                    settingsLastAppliedNavNonce = nonce
+                }
+            }
         )) { ScreenMemory() }
         var railFocusSyncSignal by remember { mutableIntStateOf(0) }
-        var settingsInitialGroup by remember { mutableStateOf(SettingsGroup.ADDONS) }
-        var settingsInitialSubPage by remember { mutableStateOf(SettingsSubPage.NONE) }
-        var settingsNavNonce by remember { mutableIntStateOf(0) }
+        var settingsInitialGroup by rememberSaveable(
+            stateSaver = Saver(save = { it.name }, restore = { SettingsGroup.fromStoredKey(it) })
+        ) { mutableStateOf(SettingsGroup.ADDONS) }
+        var settingsInitialSubPage by rememberSaveable(
+            stateSaver = Saver(
+                save = { it.name },
+                restore = { runCatching { SettingsSubPage.valueOf(it) }.getOrDefault(SettingsSubPage.NONE) }
+            )
+        ) { mutableStateOf(SettingsSubPage.NONE) }
+        var settingsNavNonce by rememberSaveable { mutableIntStateOf(0) }
+        var updateDialogReturnFocus by remember { mutableStateOf<FocusRequester?>(null) }
         var showingDetail by rememberSaveable { mutableStateOf(false) }
         var openDetailId by rememberSaveable { mutableStateOf<String?>(null) }
         var openDetailType by rememberSaveable { mutableStateOf<String?>(null) }
@@ -944,11 +968,9 @@ fun QuernApp(
                                     cardShape = settings.cardShape,
                                     cardCorner = settings.cardCorner,
                                     updateBannerRelease = if (updateState.showHomeBanner) updateState.available else null,
-                                    onOpenUpdate = {
-                                        settingsInitialGroup = SettingsGroup.ABOUT
-                                        settingsInitialSubPage = SettingsSubPage.NONE
-                                        settingsNavNonce += 1
-                                        currentTab = QuernTab.SETTINGS
+                                    onOpenUpdate = { openerFocus ->
+                                        updateDialogReturnFocus = openerFocus
+                                        viewModel.downloadAndInstallUpdate(context)
                                     },
                                     onDismissUpdate = { viewModel.dismissUpdateBanner() },
                                     isSafeMode = isSafeMode,
@@ -1168,7 +1190,10 @@ fun QuernApp(
                                     },
                                     updateState = updateState,
                                     onCheckForUpdates = { viewModel.checkForUpdatesManual() },
-                                    onDownloadAndInstallUpdate = { viewModel.downloadAndInstallUpdate(context) },
+                                    onDownloadAndInstallUpdate = { openerFocus ->
+                                        updateDialogReturnFocus = openerFocus
+                                        viewModel.downloadAndInstallUpdate(context)
+                                    },
                                     onDismissUpdate = { viewModel.dismissUpdateBanner() },
                                     onOpenUnknownSourcesSettings = { viewModel.openUnknownSourcesSettings(context) },
                                     onLoadCurrentVersionNotes = { viewModel.loadCurrentVersionNotes() },
@@ -1320,6 +1345,28 @@ fun QuernApp(
                 onBindCompanionServer = viewModel::acquireCompanionServer,
                 onUnbindCompanionServer = viewModel::releaseCompanionServer,
                 onDismiss = { showDiagnosticReportDialog = false }
+            )
+        }
+
+        val activeUpdateRelease = updateState.available
+        val isUpdateDialogOpen = activeUpdateRelease != null && (
+            updateState.downloadState is UpdateDownloadState.PermissionRequired ||
+                updateState.downloadState is UpdateDownloadState.Downloading ||
+                updateState.downloadState is UpdateDownloadState.Error
+            )
+        DialogFocusReturnEffect(
+            isOpen = isUpdateDialogOpen,
+            isTv = isTv,
+            openerFocus = updateDialogReturnFocus
+        )
+        if (activeUpdateRelease != null && isUpdateDialogOpen) {
+            UpdateFlowDialog(
+                release = activeUpdateRelease,
+                downloadState = updateState.downloadState,
+                isTv = isTv,
+                onAllowPermission = { viewModel.allowUnknownSourcesPermission() },
+                onRetry = { viewModel.retryAppUpdate() },
+                onCancel = { viewModel.cancelAppUpdate() }
             )
         }
 

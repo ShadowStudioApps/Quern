@@ -281,6 +281,18 @@ class QuernViewModel(
         updateManager.downloadAndInstall(activityContext)
     }
 
+    fun allowUnknownSourcesPermission() {
+        updateManager.allowUnknownSourcesPermission()
+    }
+
+    fun cancelAppUpdate() {
+        updateManager.cancelUpdate()
+    }
+
+    fun retryAppUpdate() {
+        updateManager.retryUpdate()
+    }
+
     fun openUnknownSourcesSettings(activityContext: android.content.Context): Boolean =
         updateManager.openUnknownSourcesSettings(activityContext)
 

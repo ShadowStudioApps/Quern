@@ -175,7 +175,7 @@ fun HomeScreen(
     cardShape: CardShapePreset = CardShapePreset.PORTRAIT,
     cardCorner: CardCornerPreset = CardCornerPreset.ROUNDED,
     updateBannerRelease: AvailableUpdate? = null,
-    onOpenUpdate: () -> Unit = {},
+    onOpenUpdate: (FocusRequester?) -> Unit = {},
     onDismissUpdate: () -> Unit = {},
     isSafeMode: Boolean = false,
     onRestartNormally: () -> Unit = {},
@@ -1096,7 +1096,7 @@ private fun HomeSafeModeBanner(
 private fun HomeUpdateBanner(
     release: AvailableUpdate,
     isTv: Boolean,
-    onOpenUpdate: () -> Unit,
+    onOpenUpdate: (FocusRequester?) -> Unit,
     onDismiss: () -> Unit
 ) {
     val palette = LocalQuernPalette.current
@@ -1104,6 +1104,7 @@ private fun HomeUpdateBanner(
     val isAr = LocalLayoutDirection.current == LayoutDirection.Rtl
     val parsedNotes = remember(release, isAr) { parseAvailableUpdateNotes(release, isAr) }
     var showWhatsNew by remember(release.version) { mutableStateOf(false) }
+    val updateBtnFocus = remember { FocusRequester() }
     val whatsNewFocus = remember { FocusRequester() }
     var pendingWhatsNewFocusReturn by remember { mutableStateOf(false) }
     val windowInfo = LocalWindowInfo.current
@@ -1133,10 +1134,11 @@ private fun HomeUpdateBanner(
             shape = RoundedCornerShape(999.dp),
             border = if (updateFocused) BorderStroke(1.5.dp, Color.White) else null,
             modifier = pillHeightMod
+                .focusRequester(updateBtnFocus)
                 .clip(RoundedCornerShape(999.dp))
                 .tvClickable(
                     onFocusChangedState = { updateFocused = it },
-                    onClick = onOpenUpdate
+                    onClick = { onOpenUpdate(updateBtnFocus) }
                 )
         ) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp, vertical = pillVertPad)) {
@@ -1285,7 +1287,7 @@ private fun HomeUpdateBanner(
             onUpdate = {
                 pendingWhatsNewFocusReturn = false
                 showWhatsNew = false
-                onOpenUpdate()
+                onOpenUpdate(updateBtnFocus)
             },
             onLater = {
                 pendingWhatsNewFocusReturn = false

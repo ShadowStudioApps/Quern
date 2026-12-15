@@ -495,7 +495,15 @@
     <string name="update_downloading">Baixando atualização… %1$d%% (%2$s)</string>
     <string name="update_download_failed">Falha no download. Verifique sua conexão e tente novamente.</string>
     <string name="update_installer_unavailable">Este dispositivo não abriu o instalador de pacotes. Instale o APK manualmente ou permita instalações nas configurações do sistema.</string>
-    <string name="update_unknown_sources_blocked">Esta TV bloqueia instalações de fontes desconhecidas. Permita o Quern em Configurações → Apps → Acesso especial → Instalar apps desconhecidos e pressione Baixar e Instalar novamente.</string>
+    <string name="update_unknown_sources_blocked">Este dispositivo bloqueia instalações de fontes desconhecidas. Permita o Quern em Configurações → Apps → Acesso especial → Instalar apps desconhecidos e pressione Atualizar novamente.</string>
+    <string name="update_permission_dialog_title">Permitir instalação de apps</string>
+    <string name="update_permission_dialog_body">O Android precisa desta permissão uma vez para que o Quern possa abrir o instalador de atualizações.</string>
+    <string name="update_dialog_downloading_title">Atualizando para v%1$s</string>
+    <string name="update_dialog_failed_title">Falha ao atualizar para v%1$s</string>
+    <string name="update_action_allow">Permitir</string>
+    <string name="update_action_cancel">Cancelar</string>
+    <string name="update_action_close">Fechar</string>
+    <string name="update_action_retry">Tentar novamente</string>
     <string name="update_no_notes">Nenhuma nota de versão fornecida.</string>
     <string name="update_show_whats_new_after_label">Mostrar novidades após atualizar</string>
     <string name="update_whats_new_this_version">Novidades nesta versão</string>
