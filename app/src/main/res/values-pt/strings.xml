@@ -122,8 +122,8 @@
     <string name="playback_skip_intro_help">Mostra Pular Intro usando capítulos, tempos online ou sua própria marcação.</string>
     <string name="playback_introdb_lookup_label">Tempos de intro online (IntroDB)</string>
     <string name="playback_introdb_lookup_help">Envia o ID do IMDb e o número do episódio para introdb.app para encontrar tempos de intro e créditos.</string>
-    <string name="playback_skip_outro_label">Pular Créditos / Próximo</string>
-    <string name="playback_skip_outro_help">Mostra Próximo Episódio perto do fim do episódio, usando marcadores de créditos quando disponíveis.</string>
+    <string name="playback_skip_outro_label">Botão de próximo episódio</string>
+    <string name="playback_skip_outro_help">Mostra o botão do próximo episódio perto do fim usando as marcas dos créditos quando disponíveis.</string>
     <string name="playback_autoplay_label">Reproduzir Próximo Automaticamente</string>
     <string name="playback_countdown_label">Contagem Regressiva</string>
     <string name="playback_external_app_title">Player Externo Instalado</string>
@@ -578,7 +578,7 @@
     <string name="player_skip_timings_subtitle">Defina uma vez para esta série. Aplicado a todos os episódios. Tempo atual: %1$s</string>
     <string name="player_skip_recap_label">Resumo</string>
     <string name="player_skip_intro_label">Intro</string>
-    <string name="player_skip_outro_label">Créditos / Final</string>
+    <string name="player_skip_outro_label">Início dos créditos (próximo episódio)</string>
     <string name="player_skip_set_start">Início</string>
     <string name="player_skip_set_end">Fim</string>
     <string name="player_skip_outro_here">Começa Aqui</string>
@@ -818,8 +818,12 @@
     <string name="toast_trakt_connected">Trakt conectado como %1$s</string>
     <string name="toast_trakt_user_fallback">Usuário</string>
     <string name="player_playback_failed_code">Falha na reprodução (%1$s)</string>
-    <string name="player_up_next_in">A SEGUIR EM %1$ds</string>
-    <string name="player_up_next">A SEGUIR</string>
+    <string name="player_episode_number">Episódio %1$d</string>
+    <string name="player_now_playing">Em reprodução</string>
+    <string name="player_episode_loading">Carregando episódio…</string>
+    <string name="player_watch_credits">Ver créditos</string>
+    <string name="player_up_next_in">Próximo episódio (%1$d)</string>
+    <string name="player_up_next">Próximo episódio</string>
     <string name="player_track_numbered">Faixa %1$d</string>
     <string name="hero_view_details">Ver Detalhes</string>
     <string name="addons_catalogs_count_badge">%1$d/%2$d Catálogos</string>

@@ -122,8 +122,8 @@
     <string name="playback_skip_intro_help">Zeigt „Intro überspringen“ anhand von Kapiteln, Online-Zeiten oder deiner eigenen Markierung.</string>
     <string name="playback_introdb_lookup_label">Online-Introzeiten (IntroDB)</string>
     <string name="playback_introdb_lookup_help">Sendet die IMDb-ID und Episodennummer an introdb.app, um Intro- und Abspannzeiten zu finden.</string>
-    <string name="playback_skip_outro_label">Abspann überspringen / Nächste Folge</string>
-    <string name="playback_skip_outro_help">Zeigt gegen Ende einer Folge „Nächste Folge“ an, anhand von Abspann-Markern falls verfügbar.</string>
+    <string name="playback_skip_outro_label">Taste für die nächste Folge</string>
+    <string name="playback_skip_outro_help">Zeigt die Taste für die nächste Folge kurz vor dem Ende und nutzt verfügbare Abspannmarkierungen.</string>
     <string name="playback_autoplay_label">Nächste Folge automatisch abspielen</string>
     <string name="playback_countdown_label">Auto-Play-Countdown</string>
     <string name="playback_external_app_title">Installierter externer Player</string>
@@ -578,7 +578,7 @@
     <string name="player_skip_timings_subtitle">Einmal für diese Serie festlegen. Gilt für alle Folgen. Aktuelle Zeit: %1$s</string>
     <string name="player_skip_recap_label">Rückblick</string>
     <string name="player_skip_intro_label">Intro</string>
-    <string name="player_skip_outro_label">Outro / Abspann</string>
+    <string name="player_skip_outro_label">Beginn des Abspanns (nächste Folge)</string>
     <string name="player_skip_set_start">Start setzen</string>
     <string name="player_skip_set_end">Ende setzen</string>
     <string name="player_skip_outro_here">Ab hier</string>
@@ -818,8 +818,12 @@
     <string name="toast_trakt_connected">Trakt verbunden als %1$s</string>
     <string name="toast_trakt_user_fallback">Benutzer</string>
     <string name="player_playback_failed_code">Wiedergabe fehlgeschlagen (%1$s)</string>
-    <string name="player_up_next_in">NÄCHSTE IN %1$ds</string>
-    <string name="player_up_next">NÄCHSTE FOLGE</string>
+    <string name="player_episode_number">Folge %1$d</string>
+    <string name="player_now_playing">Läuft gerade</string>
+    <string name="player_episode_loading">Folge wird geladen…</string>
+    <string name="player_watch_credits">Abspann ansehen</string>
+    <string name="player_up_next_in">Nächste Folge (%1$d)</string>
+    <string name="player_up_next">Nächste Folge</string>
     <string name="player_track_numbered">Spur %1$d</string>
     <string name="hero_view_details">Details ansehen</string>
     <string name="addons_catalogs_count_badge">%1$d/%2$d Kataloge</string>

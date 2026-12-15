@@ -122,8 +122,8 @@
     <string name="playback_skip_intro_help">Показывает кнопку пропуска заставки по главам, онлайн-меткам или вашим отметкам.</string>
     <string name="playback_introdb_lookup_label">Онлайн-метки заставок (IntroDB)</string>
     <string name="playback_introdb_lookup_help">Отправляет IMDb ID и номер серии на introdb.app для поиска меток заставки и титров.</string>
-    <string name="playback_skip_outro_label">Пропуск титров / Далее</string>
-    <string name="playback_skip_outro_help">Показывает «Далее» в конце серии по меткам титров, если они доступны.</string>
+    <string name="playback_skip_outro_label">Кнопка следующей серии</string>
+    <string name="playback_skip_outro_help">Кнопка следующей серии появляется ближе к концу с учётом меток титров, если они есть.</string>
     <string name="playback_autoplay_label">Автозапуск следующей серии</string>
     <string name="playback_countdown_label">Отсчёт автозапуска</string>
     <string name="playback_external_app_title">Установленный внешний плеер</string>
@@ -578,7 +578,7 @@
     <string name="player_skip_timings_subtitle">Задаётся один раз для сериала и действует на все серии. Текущее время: %1$s</string>
     <string name="player_skip_recap_label">Повтор</string>
     <string name="player_skip_intro_label">Заставка</string>
-    <string name="player_skip_outro_label">Титры</string>
+    <string name="player_skip_outro_label">Начало титров (следующая серия)</string>
     <string name="player_skip_set_start">Начало</string>
     <string name="player_skip_set_end">Конец</string>
     <string name="player_skip_outro_here">Начинается здесь</string>
@@ -818,8 +818,12 @@
     <string name="toast_trakt_connected">Trakt подключён как %1$s</string>
     <string name="toast_trakt_user_fallback">Пользователь</string>
     <string name="player_playback_failed_code">Ошибка воспроизведения (%1$s)</string>
-    <string name="player_up_next_in">ДАЛЕЕ ЧЕРЕЗ %1$d С</string>
-    <string name="player_up_next">ДАЛЕЕ</string>
+    <string name="player_episode_number">Серия %1$d</string>
+    <string name="player_now_playing">Сейчас играет</string>
+    <string name="player_episode_loading">Загрузка серии…</string>
+    <string name="player_watch_credits">Смотреть титры</string>
+    <string name="player_up_next_in">Следующая серия (%1$d)</string>
+    <string name="player_up_next">Следующая серия</string>
     <string name="player_track_numbered">Дорожка %1$d</string>
     <string name="hero_view_details">Подробнее</string>
     <string name="addons_catalogs_count_badge">Каталоги: %1$d/%2$d</string>

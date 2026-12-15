@@ -122,8 +122,8 @@
     <string name="playback_skip_intro_help">Bölüm işaretleri, çevrimiçi zamanlamalar veya kendi işaretinizle Girişi Atla düğmesini gösterir.</string>
     <string name="playback_introdb_lookup_label">Çevrimiçi giriş zamanlamaları (IntroDB)</string>
     <string name="playback_introdb_lookup_help">Giriş ve jenerik zamanlarını bulmak için içeriğin IMDb kimliğini ve bölüm numarasını introdb.app adresine gönderir.</string>
-    <string name="playback_skip_outro_label">Kapanışı Atla / Sıradaki</string>
-    <string name="playback_skip_outro_help">Varsa jenerik işaretlerini kullanarak bölüm sonuna doğru Sıradaki kartını gösterir.</string>
+    <string name="playback_skip_outro_label">Sonraki bölüm düğmesi</string>
+    <string name="playback_skip_outro_help">Sona doğru sonraki bölüm düğmesini gösterir ve varsa jenerik işaretlerini kullanır.</string>
     <string name="playback_autoplay_label">Sonraki Bölümü Otomatik Oynat</string>
     <string name="playback_countdown_label">Otomatik Oynatma Geri Sayımı</string>
     <string name="playback_external_app_title">Yüklü Harici Oynatıcı</string>
@@ -578,7 +578,7 @@
     <string name="player_skip_timings_subtitle">Bu dizi için bir kez ayarlanır ve tüm bölümlere uygulanır. Geçerli zaman: %1$s</string>
     <string name="player_skip_recap_label">Özet</string>
     <string name="player_skip_intro_label">Giriş</string>
-    <string name="player_skip_outro_label">Kapanış / Jenerik</string>
+    <string name="player_skip_outro_label">Jenerik başlangıcı (sonraki bölüm)</string>
     <string name="player_skip_set_start">Başlangıç</string>
     <string name="player_skip_set_end">Bitiş</string>
     <string name="player_skip_outro_here">Burada Başlar</string>
@@ -818,8 +818,12 @@
     <string name="toast_trakt_connected">Trakt, %1$s olarak bağlandı</string>
     <string name="toast_trakt_user_fallback">Kullanıcı</string>
     <string name="player_playback_failed_code">Oynatma başarısız (%1$s)</string>
-    <string name="player_up_next_in">%1$d SN İÇİNDE SIRADAKİ</string>
-    <string name="player_up_next">SIRADAKİ</string>
+    <string name="player_episode_number">Bölüm %1$d</string>
+    <string name="player_now_playing">Şimdi oynatılıyor</string>
+    <string name="player_episode_loading">Bölüm yükleniyor…</string>
+    <string name="player_watch_credits">Jeneriği izle</string>
+    <string name="player_up_next_in">Sonraki bölüm (%1$d)</string>
+    <string name="player_up_next">Sonraki bölüm</string>
     <string name="player_track_numbered">Parça %1$d</string>
     <string name="hero_view_details">Ayrıntıları Gör</string>
     <string name="addons_catalogs_count_badge">%1$d/%2$d Katalog</string>

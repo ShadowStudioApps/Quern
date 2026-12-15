@@ -122,8 +122,8 @@
     <string name="playback_skip_intro_help">Muestra Saltar intro según capítulos, tiempos en línea o tu propia marca.</string>
     <string name="playback_introdb_lookup_label">Tiempos de intro en línea (IntroDB)</string>
     <string name="playback_introdb_lookup_help">Envía el ID de IMDb y el número de episodio a introdb.app para obtener tiempos de intro y créditos.</string>
-    <string name="playback_skip_outro_label">Saltar créditos / Siguiente</string>
-    <string name="playback_skip_outro_help">Muestra Siguiente cerca del final del episodio, usando marcadores de créditos si están disponibles.</string>
+    <string name="playback_skip_outro_label">Botón de siguiente episodio</string>
+    <string name="playback_skip_outro_help">Muestra el botón del siguiente episodio al final y usa los marcadores de créditos si están disponibles.</string>
     <string name="playback_autoplay_label">Reproducir siguiente episodio</string>
     <string name="playback_countdown_label">Cuenta atrás de siguiente</string>
     <string name="playback_external_app_title">Reproductor externo instalado</string>
@@ -578,7 +578,7 @@
     <string name="player_skip_timings_subtitle">Configúralo una vez para esta serie. Se aplica a todos los episodios. Tiempo actual: %1$s</string>
     <string name="player_skip_recap_label">Resumen</string>
     <string name="player_skip_intro_label">Intro</string>
-    <string name="player_skip_outro_label">Créditos / Final</string>
+    <string name="player_skip_outro_label">Inicio de créditos (siguiente episodio)</string>
     <string name="player_skip_set_start">Fijar inicio</string>
     <string name="player_skip_set_end">Fijar fin</string>
     <string name="player_skip_outro_here">Empieza aquí</string>
@@ -818,8 +818,12 @@
     <string name="toast_trakt_connected">Trakt conectado como %1$s</string>
     <string name="toast_trakt_user_fallback">Usuario</string>
     <string name="player_playback_failed_code">Error de reproducción (%1$s)</string>
-    <string name="player_up_next_in">SIGUIENTE EN %1$ds</string>
-    <string name="player_up_next">SIGUIENTE</string>
+    <string name="player_episode_number">Episodio %1$d</string>
+    <string name="player_now_playing">En reproducción</string>
+    <string name="player_episode_loading">Cargando episodio…</string>
+    <string name="player_watch_credits">Ver créditos</string>
+    <string name="player_up_next_in">Siguiente episodio (%1$d)</string>
+    <string name="player_up_next">Siguiente episodio</string>
     <string name="player_track_numbered">Pista %1$d</string>
     <string name="hero_view_details">Ver detalles</string>
     <string name="addons_catalogs_count_badge">%1$d/%2$d catálogos</string>

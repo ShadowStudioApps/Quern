@@ -122,8 +122,8 @@
     <string name="playback_skip_intro_help">يعرض زر تخطي المقدمة من الفصول أو التوقيتات عبر الإنترنت أو علامتك اليدوية.</string>
     <string name="playback_introdb_lookup_label">توقيتات المقدمة عبر الإنترنت (IntroDB)</string>
     <string name="playback_introdb_lookup_help">يرسل معرف IMDb ورقم الحلقة إلى introdb.app للعثور على أوقات المقدمة والشارة.</string>
-    <string name="playback_skip_outro_label">تخطي الخاتمة / الحلقة التالية</string>
-    <string name="playback_skip_outro_help">يعرض بطاقة الحلقة التالية قرب نهاية الحلقة، باستخدام علامات الشارة عند توفرها.</string>
+    <string name="playback_skip_outro_label">زر الحلقة التالية</string>
+    <string name="playback_skip_outro_help">يظهر زر الحلقة التالية قرب النهاية اعتماداً على توقيت الشارة عند توفره.</string>
     <string name="playback_autoplay_label">تشغيل الحلقة التالية تلقائياً</string>
     <string name="playback_countdown_label">عداد التشغيل التلقائي</string>
     <string name="playback_external_app_title">المشغل الخارجي المثبت</string>
@@ -578,7 +578,7 @@
     <string name="player_skip_timings_subtitle">حدده مرة واحدة لهذا المسلسل ليُطبّق على جميع الحلقات. الوقت الحالي: %1$s</string>
     <string name="player_skip_recap_label">الملخص</string>
     <string name="player_skip_intro_label">المقدمة</string>
-    <string name="player_skip_outro_label">النهاية / الشارة</string>
+    <string name="player_skip_outro_label">بداية الشارة (الحلقة التالية)</string>
     <string name="player_skip_set_start">تحديد البداية</string>
     <string name="player_skip_set_end">تحديد النهاية</string>
     <string name="player_skip_outro_here">تبدأ من هنا</string>
@@ -818,7 +818,11 @@
     <string name="toast_trakt_connected">تم ربط Trakt باسم %1$s</string>
     <string name="toast_trakt_user_fallback">مستخدم</string>
     <string name="player_playback_failed_code">فشل التشغيل (%1$s)</string>
-    <string name="player_up_next_in">التالي خلال %1$d ث</string>
+    <string name="player_episode_number">الحلقة %1$d</string>
+    <string name="player_now_playing">قيد التشغيل الآن</string>
+    <string name="player_episode_loading">جاري تحميل الحلقة…</string>
+    <string name="player_watch_credits">مشاهدة الشارة</string>
+    <string name="player_up_next_in">الحلقة التالية (%1$d)</string>
     <string name="player_up_next">الحلقة التالية</string>
     <string name="player_track_numbered">المسار %1$d</string>
     <string name="hero_view_details">عرض التفاصيل</string>

@@ -64,6 +64,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.quern.app.domain.model.Episode
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Bedtime
@@ -223,6 +225,7 @@ data class PlaybackRequest(
     val outroStartMs: Long? = null,
     val outroEndMs: Long? = null,
     val sessionId: Long = System.nanoTime(),
+    val switchedEpisode: Boolean = false,
     val sourceMemoryTitle: MediaItem? = null,
     val expectedRuntimeMinutes: Int? = null,
     val availableSources: List<StreamSource> = emptyList(),
@@ -317,6 +320,7 @@ private class OffsetSubtitleParserFactory(
     }
 }
 
+@kotlin.OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @OptIn(UnstableApi::class)
 @Composable
 fun QuernPlayerScreen(
@@ -328,7 +332,12 @@ fun QuernPlayerScreen(
     onToggleWatchTogetherProfile: (String) -> Unit = {},
     onProgressUpdate: (positionMs: Long, durationMs: Long, isPlaying: Boolean) -> Unit,
     onPlaybackStop: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> },
-    onPlayNextEpisode: (isAutoPlay: Boolean) -> Unit = {},
+    episodes: List<Episode> = emptyList(),
+    watchedEpisodes: Set<String> = emptySet(),
+    episodeProgress: Map<String, Float> = emptyMap(),
+    episodeSwitch: EpisodeSwitchState = EpisodeSwitchState(),
+    onPlayEpisode: (String?, EpisodeReason, () -> Pair<Long, Long>) -> Unit = { _, _, _ -> },
+    onCancelEpisode: () -> Unit = {},
     onPreloadNextEpisode: () -> Unit = {},
     onUserInteraction: () -> Unit = {},
     onSaveSeriesAudio: (language: String?, label: String?) -> Unit = { _, _ -> },
@@ -546,7 +555,9 @@ fun QuernPlayerScreen(
         mutableIntStateOf(settings.nextEpisodeCountdownSec)
     }
 
-    val anyDialogOpen = showAudioDialog || showSubtitleDialog || showSpeedDialog ||
+    var showEpisodes by remember(request.sessionId) { mutableStateOf(false) }
+    val episodesFocus = remember { FocusRequester() }
+    val anyDialogOpen = showEpisodes || showAudioDialog || showSubtitleDialog || showSpeedDialog ||
         showEngineDialog || showSwitchSourceDialog ||
         showStillWatchingDialog || showWatchTogetherDialog || showEndOfSeasonCard
     val anyModalOpen = anyDialogOpen || showSubtitleSyncBar
@@ -635,7 +646,7 @@ fun QuernPlayerScreen(
     val effectiveRecapEndMs = effectiveSegments.recapEndMs
     val showSkipRecap by remember(settings.skipIntroEnabled, effectiveRecapStartMs, effectiveRecapEndMs) {
         derivedStateOf {
-            val blocking = showSubtitleSyncBar || showWatchTogetherDialog || showStillWatchingDialog
+            val blocking = showEpisodes || showSubtitleSyncBar || showWatchTogetherDialog || showStillWatchingDialog
             SkipSegmentPolicy.shouldShowSkipRecap(
                 skipIntroEnabled = settings.skipIntroEnabled,
                 isPlaying = isPlaying,
@@ -650,7 +661,7 @@ fun QuernPlayerScreen(
     val effectiveIntroEndMs = effectiveSegments.introEndMs
     val showSkipIntro by remember(settings.skipIntroEnabled, effectiveIntroStartMs, effectiveIntroEndMs) {
         derivedStateOf {
-            val blocking = showSubtitleSyncBar || showWatchTogetherDialog || showStillWatchingDialog
+            val blocking = showEpisodes || showSubtitleSyncBar || showWatchTogetherDialog || showStillWatchingDialog
             SkipSegmentPolicy.shouldShowSkipIntro(
                 skipIntroEnabled = settings.skipIntroEnabled,
                 isPlaying = isPlaying,
@@ -671,7 +682,7 @@ fun QuernPlayerScreen(
         effectiveOutroEndMs
     ) {
         derivedStateOf {
-            val blocking = showSubtitleSyncBar || showWatchTogetherDialog || showStillWatchingDialog
+            val blocking = showEpisodes || showSubtitleSyncBar || showWatchTogetherDialog || showStillWatchingDialog
             SkipSegmentPolicy.shouldShowSkipOutroCard(
                 hasNextEpisode = !request.nextEpisodeTitle.isNullOrBlank(),
                 skipOutroEnabled = settings.skipOutroEnabled,
@@ -680,30 +691,6 @@ fun QuernPlayerScreen(
                 nextEpisodeCancelled = nextEpisodeCancelled,
                 hasBlockingModal = blocking
             )
-        }
-    }
-
-    LaunchedEffect(showNextEpisodeCard, settings.autoPlayNext, finishEpisodeAndStop) {
-        if (showNextEpisodeCard && settings.autoPlayNext && !finishEpisodeAndStop && !nextEpisodeTriggered) {
-            countdownRemaining = settings.nextEpisodeCountdownSec.coerceAtLeast(3)
-            while (countdownRemaining > 0 && showNextEpisodeCard && !finishEpisodeAndStop && !nextEpisodeCancelled) {
-                delay(1000L)
-                if (isPlaying) {
-                    countdownRemaining--
-                }
-            }
-            if (SkipSegmentPolicy.shouldAutoTriggerNextEpisode(
-                    showNextEpisodeCard = showNextEpisodeCard,
-                    autoPlayNext = settings.autoPlayNext,
-                    finishEpisodeAndStop = finishEpisodeAndStop,
-                    nextEpisodeCancelled = nextEpisodeCancelled,
-                    nextEpisodeTriggered = nextEpisodeTriggered,
-                    countdownRemaining = countdownRemaining
-                )
-            ) {
-                nextEpisodeTriggered = true
-                onPlayNextEpisode(true)
-            }
         }
     }
 
@@ -831,6 +818,44 @@ fun QuernPlayerScreen(
             }
     }
 
+    fun switchEpisode(id: String?, reason: EpisodeReason) {
+        onPlayEpisode(id, reason) {
+            exoPlayer.currentPosition.coerceAtLeast(0L) to
+                (exoPlayer.duration.takeIf { it > 0 } ?: clock.durationMs)
+        }
+    }
+
+    LaunchedEffect(episodeSwitch.missing) {
+        if (episodeSwitch.missing != null) {
+            nextEpisodeTriggered = false
+            nextEpisodeCancelled = true
+        }
+    }
+
+    LaunchedEffect(showNextEpisodeCard, settings.autoPlayNext, finishEpisodeAndStop) {
+        if (showNextEpisodeCard && settings.autoPlayNext && !finishEpisodeAndStop && !nextEpisodeTriggered) {
+            countdownRemaining = settings.nextEpisodeCountdownSec.coerceAtLeast(3)
+            while (countdownRemaining > 0 && showNextEpisodeCard && !finishEpisodeAndStop && !nextEpisodeCancelled) {
+                delay(1000L)
+                if (isPlaying) {
+                    countdownRemaining--
+                }
+            }
+            if (SkipSegmentPolicy.shouldAutoTriggerNextEpisode(
+                    showNextEpisodeCard = showNextEpisodeCard,
+                    autoPlayNext = settings.autoPlayNext,
+                    finishEpisodeAndStop = finishEpisodeAndStop,
+                    nextEpisodeCancelled = nextEpisodeCancelled,
+                    nextEpisodeTriggered = nextEpisodeTriggered,
+                    countdownRemaining = countdownRemaining
+                )
+            ) {
+                nextEpisodeTriggered = true
+                switchEpisode(null, EpisodeReason.COUNTDOWN)
+            }
+        }
+    }
+
     var playbackView by remember { mutableStateOf<PlayerView?>(null) }
     var playbackFrameRate by remember(request.sessionId) { mutableStateOf<PlaybackFrameRate?>(null) }
     MatchPlaybackFrameRate(
@@ -866,6 +891,7 @@ fun QuernPlayerScreen(
         val nowMs = SystemClock.elapsedRealtime()
         val action = PlayerBackPolicy.resolveBackAction(
             state = PlayerBackState(
+                showEpisodes = showEpisodes,
                 isSeekPreviewActive = seekPreview.active,
                 hasErrorOverlay = errorMessage != null,
                 showStillWatchingDialog = showStillWatchingDialog,
@@ -884,6 +910,14 @@ fun QuernPlayerScreen(
             nowMs = nowMs
         )
         when (action) {
+            PlayerBackAction.CLOSE_EPISODES -> {
+                onCancelEpisode()
+                nextEpisodeTriggered = false
+                dialogReturnFocus = episodesFocus
+                pendingDialogReturn = true
+                showEpisodes = false
+                controlsVisible = true
+            }
             PlayerBackAction.CANCEL_SEEK_PREVIEW -> {
                 seekPreview = SeekPreviewPolicy.cancel(seekPreview)
                 previewThumbnailBitmap = null
@@ -1246,7 +1280,7 @@ fun QuernPlayerScreen(
                         onPlaybackStop(dur, dur)
                         if (finishEpisodeAndStop) {
                             exitPlayer(overridePosMs = dur, overrideDurMs = dur)
-                        } else if (HomeFeaturesPolicy.shouldAutoPlayNextEpisode(
+                        } else if (!showEpisodes && HomeFeaturesPolicy.shouldAutoPlayNextEpisode(
                                 autoPlaySettingEnabled = settings.autoPlayNext,
                                 hasNextEpisode = !currentReq.nextEpisodeTitle.isNullOrBlank(),
                                 nextEpisodeCancelled = nextEpisodeCancelled,
@@ -1254,8 +1288,8 @@ fun QuernPlayerScreen(
                             ) && !nextEpisodeTriggered
                         ) {
                             nextEpisodeTriggered = true
-                            onPlayNextEpisode(true)
-                        } else if (currentReq.nextEpisodeTitle.isNullOrBlank()) {
+                            switchEpisode(null, EpisodeReason.ENDED)
+                        } else if (!showEpisodes && currentReq.nextEpisodeTitle.isNullOrBlank()) {
                             showEndOfSeasonCard = true
                         }
                     } else if (!isSwitchingSource && !shortDurationRejectedForAttempt) {
@@ -1747,7 +1781,7 @@ fun QuernPlayerScreen(
                 // When HUD is hidden (pure watching mode):
                 when (code) {
                     KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        // Let the user move between Play Now and Cancel on the Skip Outro card
+                        // Allow horizontal navigation between Next episode and Watch credits.
                         if (showNextEpisodeCard) {
                             false
                         } else {
@@ -1782,7 +1816,7 @@ fun QuernPlayerScreen(
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                        // Let focused Skip Recap / Skip Intro / Skip Outro (Up Next) button handle OK!
+                        // Let the focused skip or next episode button handle OK.
                         if (showSkipRecap || showSkipIntro || showNextEpisodeCard) {
                             false
                         } else {
@@ -2080,20 +2114,9 @@ fun QuernPlayerScreen(
                         controlsVisible = controlsVisible && !showSubtitleSyncBar,
                         controlBarHeightPx = controlBarHeightPx
                     )
-                    .width(310.dp)
+                    .widthIn(max = 410.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = if (settings.autoPlayNext) {
-                            qString(R.string.player_up_next_in, countdownRemaining)
-                        } else {
-                            qString(R.string.player_up_next)
-                        },
-                        color = LumaCyan,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 1.4.sp
-                    )
                     Text(
                         text = request.nextEpisodeTitle.orEmpty(),
                         color = Color.White,
@@ -2102,23 +2125,31 @@ fun QuernPlayerScreen(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         PlayerPillButton(
-                            label = if (isAr) "▶ تشغيل الآن" else "▶ Play Now",
+                            label = if (settings.autoPlayNext) qString(R.string.player_up_next_in, countdownRemaining)
+                                else qString(R.string.a11y_next_episode),
                             isPrimary = true,
                             modifier = Modifier.focusRequester(nextEpisodePlayFocusRequester),
                             onClick = {
                                 if (!nextEpisodeTriggered) {
                                     onUserInteraction()
                                     nextEpisodeTriggered = true
-                                    onPlayNextEpisode(false)
+                                    switchEpisode(null, EpisodeReason.MANUAL)
                                 }
                             }
                         )
                         PlayerPillButton(
-                            label = if (isAr) "إلغاء" else "Cancel",
+                            label = qString(R.string.player_watch_credits),
                             isPrimary = false,
-                            onClick = { nextEpisodeCancelled = true }
+                            onClick = {
+                                if (nextEpisodeTriggered) onCancelEpisode()
+                                nextEpisodeTriggered = false
+                                nextEpisodeCancelled = true
+                            }
                         )
                     }
                 }
@@ -2418,7 +2449,20 @@ fun QuernPlayerScreen(
             }
         }
 
-        // Non-focusable double-BACK exit confirmation pill (does not pause playback or steal focus).
+        if (!showEpisodes) {
+            episodeSwitch.missing?.let { ep ->
+                Text(qString(R.string.toast_next_episode_missing, ep.seasonNumber, ep.episodeNumber),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(24.dp)
+                        .background(Color.Black.copy(.88f), RoundedCornerShape(12.dp)).padding(14.dp),
+                    color = Color.White)
+                LaunchedEffect(ep.id) {
+                    delay(4500)
+                    onCancelEpisode()
+                }
+            }
+        }
+
+        // Non-focusable double-BACK exit confirmation pill.
         AnimatedVisibility(
             visible = exitBackPromptAtMs != null && !controlsVisible && !anyModalOpen && errorMessage == null && !seekPreview.active,
             enter = fadeIn(tween(120)),
@@ -2693,8 +2737,23 @@ fun QuernPlayerScreen(
                                     if (!nextEpisodeTriggered) {
                                         onUserInteraction()
                                         nextEpisodeTriggered = true
-                                        onPlayNextEpisode(false)
+                                        switchEpisode(null, EpisodeReason.MANUAL)
                                     }
+                                }
+                            )
+                        }
+
+                        if (PlayerEpisodes.visible(request.mediaType, episodes)) {
+                            PlayerMinimalIconButton(
+                                icon = Icons.Default.VideoLibrary,
+                                contentDescription = qString(R.string.detail_episodes),
+                                modifier = Modifier.focusRequester(episodesFocus),
+                                onClick = {
+                                    seekPreview = SeekPreviewPolicy.cancel(seekPreview)
+                                    previewThumbnailBitmap = null
+                                    if (nextEpisodeTriggered) onCancelEpisode()
+                                    nextEpisodeTriggered = false
+                                    showEpisodes = true
                                 }
                             )
                         }
@@ -2964,6 +3023,13 @@ fun QuernPlayerScreen(
                 showSwitchSourceDialog = false
             }
         )
+    }
+
+    if (showEpisodes) {
+        PlayerEpisodePanel(episodes, request.episodeId, watchedEpisodes, episodeProgress,
+            settings.hideUnreleasedContent, settings.hideEpisodeSpoilers, episodeSwitch,
+            onDismiss = ::handleBackAction,
+            onChoose = { switchEpisode(it.id, EpisodeReason.MANUAL) })
     }
 
     if (showStillWatchingDialog) {

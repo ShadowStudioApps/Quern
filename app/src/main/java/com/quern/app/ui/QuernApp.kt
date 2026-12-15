@@ -681,52 +681,75 @@ fun QuernApp(
         val playback = activePlayback
         val watchTogetherProfileIds by viewModel.watchTogetherProfileIds.collectAsState()
         if (playback != null) {
-            QuernPlayerScreen(
-                request = playback,
-                settings = settings,
-                okHttpClient = mediaHttpClient,
-                mkvChapterReader = mkvChapterReader,
-                watchTogetherProfileIds = watchTogetherProfileIds,
-                onToggleWatchTogetherProfile = { id -> viewModel.toggleWatchTogetherProfile(id) },
-                onProgressUpdate = { pos, dur, playing -> viewModel.onPlaybackProgress(pos, dur, playing) },
-                onPlaybackStop = { pos, dur -> viewModel.onPlaybackStopped(pos, dur) },
-                onPlayNextEpisode = { isAuto -> viewModel.playNextEpisode(isAutoPlay = isAuto) },
-                onPreloadNextEpisode = { viewModel.preloadNextEpisodeForCurrentPlayback() },
-                onUserInteraction = { viewModel.onPlayerUserInteraction() },
-                onSaveSeriesAudio = { lang, label -> viewModel.saveSeriesAudioPreference(lang, label) },
-                onSaveSeriesSubtitle = { disabled, lang, label -> viewModel.saveSeriesSubtitlePreference(disabled, lang, label) },
-                onFetchAutoSkipSegments = {
-                    SkipSegmentPolicy.fetchIntroDbSegmentsIfEnabled(
-                        !viewModel.isSafeMode && settings.introDbLookupEnabled
-                    ) {
-                        val (season, episode) = IntroDbClient.parseSeasonEpisode(
-                            episodeId = playback.episodeId,
-                            contentId = playback.contentId,
-                            subtitle = playback.subtitle
-                        ) ?: (null to null)
-                        val resolvedImdb = IntroDbClient.extractImdbId(
-                            playback.imdbId,
-                            playback.sourceMemoryTitle?.imdbId,
-                            playback.sourceMemoryTitle?.id,
-                            playback.episodeId,
-                            playback.contentId
-                        )
-                        introDbClient.fetchSegments(
-                            imdbId = resolvedImdb,
-                            mediaType = playback.mediaType,
-                            season = season,
-                            episode = episode
-                        )
-                    }
-                },
-                onResolveStream = { stream -> viewModel.resolveStreamForPlayer(stream) },
-                onActiveStreamChanged = { stream -> viewModel.onPlayerActiveStreamChanged(stream) },
-                onRecordSourceResult = { stream, ok -> viewModel.recordPlaybackSourceResult(stream, ok) },
-                onFirstFrameRendered = { viewModel.onPlayerFirstFrameRendered(playback.sessionId) },
-                onSourceSwitched = { isAuto -> viewModel.onPlayerSourceSwitched(isAuto) },
-                onPlaybackFailure = { code -> viewModel.onPlayerFailure(code) },
-                onBack = { viewModel.closePlayer() }
-            )
+            val playingDetail by viewModel.detailState.collectAsState()
+            val watched by viewModel.watchedEpisodeIds.collectAsState()
+            val progress by viewModel.episodeProgressMap.collectAsState()
+            val switching by viewModel.episodeSwitch.collectAsState()
+            val episodeList = playingDetail.detail?.takeIf {
+                playback.episodeId != null && playingDetail.selectedEpisode?.id == playback.episodeId &&
+                    it.item.id == playback.sourceMemoryTitle?.id
+            }?.episodes.orEmpty()
+            LaunchedEffect(playback.sessionId) {
+                if (playback.switchedEpisode) {
+                    detailPlayerReturnEpisodeId = playback.episodeId
+                    openDetailId = playback.sourceMemoryTitle?.id
+                    openDetailType = playback.mediaType.name
+                    showingDetail = true
+                }
+            }
+            androidx.compose.runtime.key(playback.sessionId) {
+                QuernPlayerScreen(
+                    request = playback,
+                    settings = settings,
+                    okHttpClient = mediaHttpClient,
+                    mkvChapterReader = mkvChapterReader,
+                    watchTogetherProfileIds = watchTogetherProfileIds,
+                    onToggleWatchTogetherProfile = { id -> viewModel.toggleWatchTogetherProfile(id) },
+                    onProgressUpdate = { pos, dur, playing -> if (viewModel.activePlayback.value?.sessionId == playback.sessionId) viewModel.onPlaybackProgress(pos, dur, playing) },
+                    onPlaybackStop = { pos, dur -> if (viewModel.activePlayback.value?.sessionId == playback.sessionId) viewModel.onPlaybackStopped(pos, dur) },
+                    episodes = episodeList,
+                    watchedEpisodes = watched,
+                    episodeProgress = progress,
+                    episodeSwitch = switching,
+                    onPlayEpisode = viewModel::playEpisode,
+                    onCancelEpisode = viewModel::cancelEpisodeChoice,
+                    onPreloadNextEpisode = { viewModel.preloadNextEpisodeForCurrentPlayback() },
+                    onUserInteraction = { viewModel.onPlayerUserInteraction() },
+                    onSaveSeriesAudio = { lang, label -> viewModel.saveSeriesAudioPreference(lang, label) },
+                    onSaveSeriesSubtitle = { disabled, lang, label -> viewModel.saveSeriesSubtitlePreference(disabled, lang, label) },
+                    onFetchAutoSkipSegments = {
+                        SkipSegmentPolicy.fetchIntroDbSegmentsIfEnabled(
+                            !viewModel.isSafeMode && settings.introDbLookupEnabled
+                        ) {
+                            val (season, episode) = IntroDbClient.parseSeasonEpisode(
+                                episodeId = playback.episodeId,
+                                contentId = playback.contentId,
+                                subtitle = playback.subtitle
+                            ) ?: (null to null)
+                            val resolvedImdb = IntroDbClient.extractImdbId(
+                                playback.imdbId,
+                                playback.sourceMemoryTitle?.imdbId,
+                                playback.sourceMemoryTitle?.id,
+                                playback.episodeId,
+                                playback.contentId
+                            )
+                            introDbClient.fetchSegments(
+                                imdbId = resolvedImdb,
+                                mediaType = playback.mediaType,
+                                season = season,
+                                episode = episode
+                            )
+                        }
+                    },
+                    onResolveStream = { stream -> viewModel.resolveStreamForPlayer(stream) },
+                    onActiveStreamChanged = { stream -> viewModel.onPlayerActiveStreamChanged(stream) },
+                    onRecordSourceResult = { stream, ok -> viewModel.recordPlaybackSourceResult(stream, ok) },
+                    onFirstFrameRendered = { viewModel.onPlayerFirstFrameRendered(playback.sessionId) },
+                    onSourceSwitched = { isAuto -> viewModel.onPlayerSourceSwitched(isAuto) },
+                    onPlaybackFailure = { code -> viewModel.onPlayerFailure(code) },
+                    onBack = { viewModel.closePlayer() }
+                )
+            }
             return@QuernTheme
         }
 
@@ -1371,6 +1394,7 @@ fun QuernApp(
         }
 
         val contentFocusMemory = remember { ContentFocusMemory() }
+        val inputModeManager = androidx.compose.ui.platform.LocalInputModeManager.current
         CompositionLocalProvider(LocalHomeAmbientBackdrop provides homeAmbientBackdrop) {
         if (layoutClass != QuernLayoutClass.COMPACT) {
             var handledSidebarFocusSignal by remember { mutableStateOf(0) }
@@ -1465,7 +1489,10 @@ fun QuernApp(
                                         true
                                     } else false
                                 }
-                                .restoreLastContentFocus(contentFocusMemory)
+                                .restoreLastContentFocus(contentFocusMemory) {
+                                    layoutClass == QuernLayoutClass.WIDE && currentTab == QuernTab.SETTINGS &&
+                                        inputModeManager.inputMode == androidx.compose.ui.input.InputMode.Touch
+                                }
                         ) {
                             CompositionLocalProvider(LocalContentFocusMemory provides contentFocusMemory) {
                                 content()
@@ -1915,9 +1942,10 @@ fun QuernFloatingPhoneDock(
  * When focus enters the content area from outside (DPAD_RIGHT from the rail), put it back on
  * the exact item that had it before. Falls back to normal geometric search if that item is gone.
  */
-private fun Modifier.restoreLastContentFocus(memory: ContentFocusMemory): Modifier = this
+private fun Modifier.restoreLastContentFocus(memory: ContentFocusMemory, directTouch: () -> Boolean): Modifier = this
     .focusProperties {
-        enter = { if (memory.restore()) FocusRequester.Cancel else FocusRequester.Default }
+        // A tapped field already has a target. Restoring the group here cancels its focus request.
+        enter = { if (!directTouch() && memory.restore()) FocusRequester.Cancel else FocusRequester.Default }
     }
     .focusGroup()
 

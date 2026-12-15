@@ -151,7 +151,11 @@ class JellyfinEmbyClient(
         }.getOrDefault(emptyList())
     }
 
-    override suspend fun getDetail(config: MediaServerConfig, itemId: String): MediaDetail? = withContext(Dispatchers.IO) {
+    override suspend fun getDetail(config: MediaServerConfig, itemId: String): MediaDetail? =
+        loadDetail(config, itemId, resolveParent = true)
+
+    private suspend fun loadDetail(config: MediaServerConfig, itemId: String, resolveParent: Boolean): MediaDetail? =
+        withContext(Dispatchers.IO) {
         val base = ServerUrlSanitizer.strip(config.baseUrl).trimEnd('/')
         val token = config.apiKeyOrToken
         val userId = config.userId.ifBlank { fetchFirstUserId(base, token).orEmpty() }
@@ -166,6 +170,11 @@ class JellyfinEmbyClient(
             val itemObj = httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext null
                 json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+            }
+            // Direct resume stores the episode id. Follow its series reference at most once.
+            if (resolveParent && itemObj["Type"]?.jsonPrimitive?.content.equals("episode", true)) {
+                val parent = itemObj["SeriesId"]?.jsonPrimitive?.contentOrNull
+                if (!parent.isNullOrBlank()) return@withContext loadDetail(config, parent, resolveParent = false)
             }
             val mediaItem = parseSingleItem(itemObj, base, origin, config.id) ?: return@withContext null
             val episodes = if (mediaItem.type == MediaType.SERIES) {

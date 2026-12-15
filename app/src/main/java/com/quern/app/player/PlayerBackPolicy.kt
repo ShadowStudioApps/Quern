@@ -1,6 +1,7 @@
 package com.quern.app.player
 
 enum class PlayerBackAction {
+    CLOSE_EPISODES,
     CANCEL_SEEK_PREVIEW,
     EXIT_FROM_STILL_WATCHING,
     CLOSE_SUBTITLE_SYNC_BAR,
@@ -17,6 +18,7 @@ enum class PlayerBackAction {
 }
 
 data class PlayerBackState(
+    val showEpisodes: Boolean = false,
     val isSeekPreviewActive: Boolean = false,
     val hasErrorOverlay: Boolean = false,
     val showStillWatchingDialog: Boolean = false,
@@ -40,6 +42,7 @@ object PlayerBackPolicy {
         lastExitPromptAtMs: Long?,
         nowMs: Long
     ): PlayerBackAction = when {
+        state.showEpisodes -> PlayerBackAction.CLOSE_EPISODES
         state.isSeekPreviewActive -> PlayerBackAction.CANCEL_SEEK_PREVIEW
         state.showStillWatchingDialog -> PlayerBackAction.EXIT_FROM_STILL_WATCHING
         state.showSubtitleSyncBar -> PlayerBackAction.CLOSE_SUBTITLE_SYNC_BAR

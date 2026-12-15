@@ -98,7 +98,11 @@ class PlexClient(
         }.getOrDefault(emptyList())
     }
 
-    override suspend fun getDetail(config: MediaServerConfig, itemId: String): MediaDetail? = withContext(Dispatchers.IO) {
+    override suspend fun getDetail(config: MediaServerConfig, itemId: String): MediaDetail? =
+        loadDetail(config, itemId, resolveParent = true)
+
+    private suspend fun loadDetail(config: MediaServerConfig, itemId: String, resolveParent: Boolean): MediaDetail? =
+        withContext(Dispatchers.IO) {
         val base = ServerUrlSanitizer.strip(config.baseUrl).trimEnd('/')
         val token = config.apiKeyOrToken
         val ratingKey = itemId.substringAfterLast(":")
@@ -111,6 +115,11 @@ class PlexClient(
                     ?.get("Metadata")?.jsonArray?.firstOrNull()?.jsonObject
             } ?: return@withContext null
 
+            // Direct resume stores the episode id. Follow its series reference at most once.
+            if (resolveParent && metaObj["type"]?.jsonPrimitive?.content.equals("episode", true)) {
+                val parent = metaObj["grandparentRatingKey"]?.jsonPrimitive?.contentOrNull
+                if (!parent.isNullOrBlank()) return@withContext loadDetail(config, parent, resolveParent = false)
+            }
             val item = parseMetadataObject(metaObj, base, config.id) ?: return@withContext null
             val episodes = if (item.type == MediaType.SERIES) {
                 fetchAllLeaves(base, token, ratingKey, config.id)

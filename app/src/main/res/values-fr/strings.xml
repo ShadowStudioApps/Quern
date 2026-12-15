@@ -122,8 +122,8 @@
     <string name="playback_skip_intro_help">Affiche Passer l\'intro d\'après les chapitres, les repères en ligne ou votre propre marqueur.</string>
     <string name="playback_introdb_lookup_label">Repères d\'intro en ligne (IntroDB)</string>
     <string name="playback_introdb_lookup_help">Envoie l\'identifiant IMDb et le numéro d\'épisode à introdb.app pour obtenir les repères d\'intro et de générique.</string>
-    <string name="playback_skip_outro_label">Passer le générique / Suivant</string>
-    <string name="playback_skip_outro_help">Affiche Épisode suivant vers la fin d\'un épisode en utilisant les repères de générique si disponibles.</string>
+    <string name="playback_skip_outro_label">Bouton Épisode suivant</string>
+    <string name="playback_skip_outro_help">Affiche le bouton de l’épisode suivant vers la fin, selon les repères du générique si disponibles.</string>
     <string name="playback_autoplay_label">Lecture auto de l\'épisode suivant</string>
     <string name="playback_countdown_label">Compte à rebours auto</string>
     <string name="playback_external_app_title">Lecteur externe installé</string>
@@ -578,7 +578,7 @@
     <string name="player_skip_timings_subtitle">Défini une fois pour cette série et appliqué à tous les épisodes. Position actuelle : %1$s</string>
     <string name="player_skip_recap_label">Résumé</string>
     <string name="player_skip_intro_label">Intro</string>
-    <string name="player_skip_outro_label">Générique / Fin</string>
+    <string name="player_skip_outro_label">Début du générique (épisode suivant)</string>
     <string name="player_skip_set_start">Début ici</string>
     <string name="player_skip_set_end">Fin ici</string>
     <string name="player_skip_outro_here">Commence ici</string>
@@ -818,8 +818,12 @@
     <string name="toast_trakt_connected">Trakt connecté en tant que %1$s</string>
     <string name="toast_trakt_user_fallback">Utilisateur</string>
     <string name="player_playback_failed_code">Échec de lecture (%1$s)</string>
-    <string name="player_up_next_in">SUIVANT DANS %1$ds</string>
-    <string name="player_up_next">À SUIVRE</string>
+    <string name="player_episode_number">Épisode %1$d</string>
+    <string name="player_now_playing">En cours</string>
+    <string name="player_episode_loading">Chargement de l’épisode…</string>
+    <string name="player_watch_credits">Voir le générique</string>
+    <string name="player_up_next_in">Épisode suivant (%1$d)</string>
+    <string name="player_up_next">Épisode suivant</string>
     <string name="player_track_numbered">Piste %1$d</string>
     <string name="hero_view_details">Voir les détails</string>
     <string name="addons_catalogs_count_badge">%1$d/%2$d catalogues</string>
