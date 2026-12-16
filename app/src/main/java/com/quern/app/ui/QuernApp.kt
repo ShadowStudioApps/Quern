@@ -151,6 +151,7 @@ import com.quern.app.ui.components.LocalQuernLayout
 import com.quern.app.ui.components.QuernLayoutClass
 import com.quern.app.ui.components.tvClickable
 import com.quern.app.ui.screens.DetailScreen
+import com.quern.app.ui.screens.DiscoverScreen
 import com.quern.app.ui.screens.HomeScreen
 import com.quern.app.ui.screens.LibraryScreen
 import com.quern.app.ui.screens.SearchScreen
@@ -184,10 +185,11 @@ import com.quern.app.ui.theme.qString
 import okhttp3.OkHttpClient
 
 /**
- * Clean 4-tab primary navigation (Addons & Plugins live neatly inside Settings -> Media).
+ * Clean 5-tab primary navigation (Addons & Plugins live neatly inside Settings -> Addons & Catalogs).
  */
 enum class QuernTab(@DrawableRes val iconRes: Int, @DrawableRes val activeIconRes: Int) {
     HOME(R.drawable.ic_nav_home, R.drawable.ic_nav_home_active),
+    DISCOVER(R.drawable.ic_nav_discover, R.drawable.ic_nav_discover_active),
     SEARCH(R.drawable.ic_nav_search, R.drawable.ic_nav_search_active),
     LIBRARY(R.drawable.ic_nav_library, R.drawable.ic_nav_library_active),
     SETTINGS(R.drawable.ic_nav_settings, R.drawable.ic_nav_settings_active)
@@ -821,38 +823,37 @@ fun QuernApp(
             )
         }
 
-        val content: @Composable () -> Unit = {
-            Box(modifier = Modifier.fillMaxSize()) {
-                // Keep the active tab (especially Home) alive while Details is open so BACK
-                // never rebuilds all Home rows from scratch (~1s freeze). Hidden tabs do zero
-                // drawing (alpha = 0f) and block descendant focus entry via focusGroup + Cancel.
-                val tabFocusable = DetailPlayerReturnPolicy.isUnderlyingTabFocusable(
-                    showingDetail = showingDetail,
-                    showingPlayer = activePlayback != null
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = if (tabFocusable) 1f else 0f }
-                        .focusProperties {
-                            canFocus = tabFocusable
-                            enter = {
-                                when (
-                                    DetailPlayerReturnPolicy.resolveHiddenTabEnterAction(
-                                        tabFocusable = tabFocusable,
-                                        showingDetail = showingDetail,
-                                        detailEntryAttached = detailEntryFocus?.isAttached == true
-                                    )
-                                ) {
-                                    HiddenTabEnterAction.ALLOW_DEFAULT -> FocusRequester.Default
-                                    HiddenTabEnterAction.REDIRECT_TO_DETAIL ->
-                                        detailEntryFocus?.destination() ?: FocusRequester.Cancel
-                                    HiddenTabEnterAction.CANCEL -> FocusRequester.Cancel
-                                }
+        val tabContent: @Composable () -> Unit = {
+            // Keep the active tab (especially Home) alive while Details is open so BACK
+            // never rebuilds all Home rows from scratch (~1s freeze). Hidden tabs do zero
+            // drawing (alpha = 0f) and block descendant focus entry via focusGroup + Cancel.
+            val tabFocusable = DetailPlayerReturnPolicy.isUnderlyingTabFocusable(
+                showingDetail = showingDetail,
+                showingPlayer = activePlayback != null
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = if (tabFocusable) 1f else 0f }
+                    .focusProperties {
+                        if (!tabFocusable) canFocus = false
+                        enter = {
+                            when (
+                                DetailPlayerReturnPolicy.resolveHiddenTabEnterAction(
+                                    tabFocusable = tabFocusable,
+                                    showingDetail = showingDetail,
+                                    detailEntryAttached = detailEntryFocus?.isAttached == true
+                                )
+                            ) {
+                                HiddenTabEnterAction.ALLOW_DEFAULT -> FocusRequester.Default
+                                HiddenTabEnterAction.REDIRECT_TO_DETAIL ->
+                                    detailEntryFocus?.destination() ?: FocusRequester.Cancel
+                                HiddenTabEnterAction.CANCEL -> FocusRequester.Cancel
                             }
                         }
-                        .focusGroup()
-                ) {
+                    }
+                    .focusGroup()
+            ) {
                     AnimatedContent(
                         targetState = currentTab,
                         transitionSpec = {
@@ -1021,17 +1022,15 @@ fun QuernApp(
                             }
                         }
 
-                        QuernTab.SEARCH -> {
-                            val searchQuery by viewModel.searchQuery.collectAsState()
-                            val searchResults by viewModel.searchResults.collectAsState()
-                            val isSearching by viewModel.isSearching.collectAsState()
-                            val personTitle by viewModel.personSearchTitle.collectAsState()
+                        QuernTab.DISCOVER -> {
+                            val catalogsByType by viewModel.discoverCatalogsByType.collectAsState()
+                            val discoverSelection by viewModel.discoverSelection.collectAsState()
+                            val discoverPageState by viewModel.discoverPageState.collectAsState()
                             val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
-                            SearchScreen(
-                                personTitle = personTitle,
-                                query = searchQuery,
-                                results = searchResults,
-                                isSearching = isSearching,
+                            DiscoverScreen(
+                                catalogsByType = catalogsByType,
+                                selection = discoverSelection,
+                                pageState = discoverPageState,
                                 isTv = isTv,
                                 cardSize = settings.cardSize,
                                 showPosterLabels = settings.showPosterLabels,
@@ -1039,12 +1038,64 @@ fun QuernApp(
                                 cardCorner = settings.cardCorner,
                                 watchedMovieIds = watchedMovieIds,
                                 screenMemory = screenMemory,
-                                onQueryChange = { viewModel.updateSearchQuery(it) },
+                                onOpened = { viewModel.onDiscoverOpened() },
+                                onSelectType = { viewModel.selectDiscoverType(it) },
+                                onSelectAddon = { viewModel.selectDiscoverAddon(it) },
+                                onSelectGenre = { viewModel.selectDiscoverGenre(it) },
+                                onSelectLanguage = { viewModel.selectDiscoverLanguage(it) },
+                                onLoadMore = { viewModel.loadMoreDiscover() },
+                                onRetry = { viewModel.retryDiscover() },
+                                onBackToHome = {
+                                    railFocusSyncSignal += 1
+                                    currentTab = QuernTab.HOME
+                                },
+                                onOpenAddonsSettings = {
+                                    settingsInitialGroup = SettingsGroup.ADDONS
+                                    settingsInitialSubPage = SettingsSubPage.NONE
+                                    settingsNavNonce++
+                                    currentTab = QuernTab.SETTINGS
+                                },
+                                onItemClick = openItemDetail,
+                                onItemLongClick = { item ->
+                                    cardMenuRelatedSnapshot = null
+                                    cardMenuTarget = CardActionTarget.Poster(item)
+                                }
+                            )
+                        }
+
+                        QuernTab.SEARCH -> {
+                            val searchQuery by viewModel.searchQuery.collectAsState()
+                            val searchResults by viewModel.searchResults.collectAsState()
+                            val isSearching by viewModel.isSearching.collectAsState()
+                            val completedSearchQuery by viewModel.completedSearchQuery.collectAsState()
+                            val searchError by viewModel.searchError.collectAsState()
+                            val personTitle by viewModel.personSearchTitle.collectAsState()
+                            val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
+                            SearchScreen(
+                                personTitle = personTitle,
+                                query = searchQuery,
+                                results = searchResults,
+                                isSearching = isSearching,
+                                completedQuery = completedSearchQuery,
+                                searchError = searchError,
+                                isTv = isTv,
+                                cardSize = settings.cardSize,
+                                showPosterLabels = settings.showPosterLabels,
+                                cardShape = settings.cardShape,
+                                cardCorner = settings.cardCorner,
+                                watchedMovieIds = watchedMovieIds,
+                                screenMemory = screenMemory,
+                                onQueryChange = {
+                                    pendingCastReturn = null
+                                    viewModel.updateSearchQuery(it)
+                                },
                                 onExitToSidebar = { railFocusSyncSignal += 1 },
                                 onSearchSubmit = {
                                     pendingCastReturn = null
                                     viewModel.performSearch()
                                 },
+                                onRetrySearch = { viewModel.retrySearch() },
+                                onGridFocusChanged = { viewModel.setSearchGridFocused(it) },
                                 onItemClick = openItemDetail,
                                 onItemLongClick = { item ->
                                     cardMenuRelatedSnapshot = null
@@ -1233,9 +1284,11 @@ fun QuernApp(
                         }
                     }
                 }
-                }
+            }
+        }
 
-                if (showingDetail) {
+        val detailOverlay: @Composable () -> Unit = {
+            if (showingDetail) {
                     val detailState by viewModel.detailState.collectAsState()
                     val detailItemId = detailState.detail?.item?.id.orEmpty()
                     val isFavFlow = remember(detailItemId) { viewModel.repository.observeIsFavorite(detailItemId) }
@@ -1247,9 +1300,10 @@ fun QuernApp(
                     val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
                     val episodeProgressMap by viewModel.episodeProgressMap.collectAsState()
                     val baseContinueWatching by viewModel.continueWatching.collectAsState()
-                    val detailSeriesCwCard = remember(detailState.detail?.item, baseContinueWatching) {
-                        val detailItem = detailState.detail?.item
-                        if (detailItem == null || detailItem.type != MediaType.SERIES) {
+                    val detailSeriesCwCard = remember(detailState.detail, baseContinueWatching) {
+                        val detailObj = detailState.detail
+                        val detailItem = detailObj?.item
+                        if (detailItem == null || !detailObj.isEpisodic) {
                             null
                         } else {
                             val key = OutTodayPolicy.canonicalSeriesKey(detailItem)
@@ -1327,7 +1381,6 @@ fun QuernApp(
                             null
                         }
                     )
-                }
             }
         }
 
@@ -1421,48 +1474,75 @@ fun QuernApp(
                     modifier = Modifier.fillMaxSize().padding(innerPadding)
                 ) {
                     val sidebarWidth = (maxWidth * 0.12f).coerceAtLeast(150.dp)
-                    Row(Modifier.fillMaxSize()) {
-                        if (!showingDetail) {
-                            QuernTvNavigationRail(
-                                currentTab = currentTab,
-                                expandedWidth = sidebarWidth,
-                                autoHide = settings.sidebarAutoHide,
-                                activeProfile = settings.activeProfile,
-                                onOpenProfiles = {
-                                    profilePickerIsLaunchGate = false
-                                    profilePickerOpen = true
-                                    profilePickerShownThisLaunch = true
-                                },
-                                hasSettingsUpdateDot = updateState.showSettingsDot,
-                                focusSyncSignal = if (railFocusSyncSignal != handledSidebarFocusSignal) {
-                                    railFocusSyncSignal
-                                } else 0,
-                                onFocusSyncHandled = { handledSidebarFocusSignal = it },
-                                requestInitialFocus = isTv && !screenMemory.initialRailFocused &&
-                                    !screenMemory.hasPendingRestore(currentTab),
-                                onInitialFocusDone = { screenMemory.initialRailFocused = true },
-                                onExitToContent = {
-                                    if (settings.sidebarAutoHide && isTv) {
-                                        contentFocusMemory.restoreRemembered() || run {
-                                            screenMemory.requestRestoreForTab(currentTab)
-                                            screenMemory.hasPendingRestore(currentTab) || contentFocusMemory.restore()
-                                        }
-                                    } else {
-                                        contentFocusMemory.restore()
-                                    }
-                                },
-                                onBackToHome = if (currentTab != QuernTab.HOME) {
-                                    {
-                                        currentTab = QuernTab.HOME
-                                        railFocusSyncSignal += 1
-                                    }
-                                } else null,
-                                onBackExitApp = if (currentTab == QuernTab.HOME) {
-                                    { (context as? android.app.Activity)?.finish() }
-                                } else null,
-                                onSelectTab = { currentTab = it }
+                    val underlyingVisible = DetailPlayerReturnPolicy.isUnderlyingTabFocusable(
+                        showingDetail = showingDetail,
+                        showingPlayer = activePlayback != null
+                    )
+                    // Keep the sidebar mounted in the Row while Details is open (hidden via alpha = 0f
+                    // and focus-blocked inside each child focusGroup) so the tab pane keeps its exact
+                    // width and LazyVerticalGrid never shifts scroll position on BACK from Details.
+                    // Never put focusProperties directly on this Row without a focusGroup, or its
+                    // properties leak onto QuernTvNavigationRail's focusGroup and trap sidebar focus.
+                    val hiddenRailEnterAction: () -> FocusRequester = {
+                        when (
+                            DetailPlayerReturnPolicy.resolveHiddenTabEnterAction(
+                                tabFocusable = underlyingVisible,
+                                showingDetail = showingDetail,
+                                detailEntryAttached = detailEntryFocus?.isAttached == true
                             )
+                        ) {
+                            HiddenTabEnterAction.ALLOW_DEFAULT -> FocusRequester.Default
+                            HiddenTabEnterAction.REDIRECT_TO_DETAIL ->
+                                detailEntryFocus?.destination() ?: FocusRequester.Cancel
+                            HiddenTabEnterAction.CANCEL -> FocusRequester.Cancel
                         }
+                    }
+                    Row(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = if (underlyingVisible) 1f else 0f }
+                    ) {
+                        QuernTvNavigationRail(
+                            currentTab = currentTab,
+                            expandedWidth = sidebarWidth,
+                            autoHide = settings.sidebarAutoHide,
+                            isFocusable = underlyingVisible,
+                            hiddenEnterAction = hiddenRailEnterAction,
+                            activeProfile = settings.activeProfile,
+                            onOpenProfiles = {
+                                profilePickerIsLaunchGate = false
+                                profilePickerOpen = true
+                                profilePickerShownThisLaunch = true
+                            },
+                            hasSettingsUpdateDot = updateState.showSettingsDot,
+                            focusSyncSignal = if (!showingDetail && railFocusSyncSignal != handledSidebarFocusSignal) {
+                                railFocusSyncSignal
+                            } else 0,
+                            onFocusSyncHandled = { handledSidebarFocusSignal = it },
+                            requestInitialFocus = isTv && !showingDetail && !screenMemory.initialRailFocused &&
+                                !screenMemory.hasPendingRestore(currentTab),
+                            onInitialFocusDone = { screenMemory.initialRailFocused = true },
+                            onExitToContent = {
+                                if (settings.sidebarAutoHide && isTv) {
+                                    contentFocusMemory.restoreRemembered() || run {
+                                        screenMemory.requestRestoreForTab(currentTab)
+                                        screenMemory.hasPendingRestore(currentTab) || contentFocusMemory.restore()
+                                    }
+                                } else {
+                                    contentFocusMemory.restore()
+                                }
+                            },
+                            onBackToHome = if (currentTab != QuernTab.HOME) {
+                                {
+                                    currentTab = QuernTab.HOME
+                                    railFocusSyncSignal += 1
+                                }
+                            } else null,
+                            onBackExitApp = if (currentTab == QuernTab.HOME) {
+                                { (context as? android.app.Activity)?.finish() }
+                            } else null,
+                            onSelectTab = { currentTab = it }
+                        )
                         Box(
                             Modifier.weight(1f).fillMaxHeight().clipToBounds()
                                 .onFocusChanged { contentHasFocus = it.hasFocus }
@@ -1490,15 +1570,17 @@ fun QuernApp(
                                     } else false
                                 }
                                 .restoreLastContentFocus(contentFocusMemory) {
-                                    layoutClass == QuernLayoutClass.WIDE && currentTab == QuernTab.SETTINGS &&
+                                    layoutClass == QuernLayoutClass.WIDE &&
+                                        (currentTab == QuernTab.SETTINGS || currentTab == QuernTab.DISCOVER) &&
                                         inputModeManager.inputMode == androidx.compose.ui.input.InputMode.Touch
                                 }
                         ) {
                             CompositionLocalProvider(LocalContentFocusMemory provides contentFocusMemory) {
-                                content()
+                                tabContent()
                             }
                         }
                     }
+                    detailOverlay()
                 }
             }
         } else {
@@ -1512,7 +1594,8 @@ fun QuernApp(
                         .fillMaxSize()
                         .padding(innerPadding)
                 ) {
-                    content()
+                    tabContent()
+                    detailOverlay()
                     if (!showingDetail) {
                         QuernFloatingPhoneDock(
                             currentTab = currentTab,
@@ -1521,7 +1604,7 @@ fun QuernApp(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .navigationBarsPadding()
-                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                .padding(horizontal = 6.dp, vertical = 14.dp)
                         )
                     }
                 }
@@ -1721,6 +1804,7 @@ private fun tabLabel(tab: QuernTab): String {
     val s = LocalQuernStrings.current
     return when (tab) {
         QuernTab.HOME -> s.navHome
+        QuernTab.DISCOVER -> s.navDiscover
         QuernTab.SEARCH -> s.navSearch
         QuernTab.LIBRARY -> s.navLibrary
         QuernTab.SETTINGS -> s.navSettings
@@ -1873,7 +1957,7 @@ fun QuernFloatingPhoneDock(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = 4.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1896,12 +1980,12 @@ fun QuernFloatingPhoneDock(
                             else Modifier
                         )
                         .clickable { onSelectTab(tab) }
-                        .padding(horizontal = if (selected) 16.dp else 12.dp, vertical = 10.dp),
+                        .padding(horizontal = if (selected) 8.dp else 4.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Box {
                             Icon(
@@ -1957,6 +2041,8 @@ fun QuernTvNavigationRail(
     modifier: Modifier = Modifier,
     expandedWidth: Dp = 150.dp,
     autoHide: Boolean = false,
+    isFocusable: Boolean = true,
+    hiddenEnterAction: (() -> FocusRequester)? = null,
     activeProfile: UserProfile? = null,
     onOpenProfiles: (() -> Unit)? = null,
     hasSettingsUpdateDot: Boolean = false,
@@ -2088,7 +2174,16 @@ fun QuernTvNavigationRail(
                     else -> false
                 }
             }
-            .focusProperties { enter = { tabFocusRequesters.getValue(latestTab) } }
+            .focusProperties {
+                if (!isFocusable) canFocus = false
+                enter = {
+                    if (isFocusable) {
+                        tabFocusRequesters.getValue(latestTab)
+                    } else {
+                        hiddenEnterAction?.invoke() ?: FocusRequester.Cancel
+                    }
+                }
+            }
             .onFocusChanged { railHasFocus = it.hasFocus }
             .focusGroup()
             .then(if (isNonTvWide) Modifier.statusBarsPadding() else Modifier)

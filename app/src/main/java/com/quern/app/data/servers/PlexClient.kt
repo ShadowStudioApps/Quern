@@ -1,5 +1,6 @@
 package com.quern.app.data.servers
 
+import com.quern.app.data.awaitDiscoverPage
 import com.quern.app.data.runSuspendCatching
 import com.quern.app.domain.model.CatalogRow
 import com.quern.app.domain.model.Episode
@@ -81,22 +82,26 @@ class PlexClient(
         rows
     }
 
-    override suspend fun search(config: MediaServerConfig, query: String): List<MediaItem> = withContext(Dispatchers.IO) {
-        val base = ServerUrlSanitizer.strip(config.baseUrl).trimEnd('/')
-        val token = config.apiKeyOrToken
-        if (base.isBlank() || token.isBlank() || query.isBlank()) return@withContext emptyList()
+    override suspend fun search(config: MediaServerConfig, query: String): List<MediaItem> =
+        searchResult(config, query).orEmpty()
 
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        runSuspendCatching {
-            val req = plexRequest("$base/search?query=$encoded", token)
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyList()
-                val arr = json.parseToJsonElement(resp.body?.string().orEmpty())
-                    .jsonObject["MediaContainer"]?.jsonObject?.get("Metadata") as? JsonArray
+    override suspend fun searchResult(config: MediaServerConfig, query: String): List<MediaItem>? =
+        withContext(Dispatchers.IO) {
+            if (query.isBlank()) return@withContext emptyList()
+            val base = ServerUrlSanitizer.strip(config.baseUrl).trimEnd('/')
+            val token = config.apiKeyOrToken
+            if (base.isBlank() || token.isBlank()) return@withContext null
+
+            val encoded = URLEncoder.encode(query, "UTF-8")
+            runSuspendCatching {
+                val req = plexRequest("$base/search?query=$encoded", token)
+                val body = httpClient.newCall(req).awaitDiscoverPage() ?: return@withContext null
+                val root = json.parseToJsonElement(body) as? JsonObject ?: return@withContext null
+                val container = root["MediaContainer"] as? JsonObject ?: return@withContext null
+                val arr = container["Metadata"] as? JsonArray
                 parseMetadataArray(arr, base, config.id)
-            }
-        }.getOrDefault(emptyList())
-    }
+            }.getOrNull()
+        }
 
     override suspend fun getDetail(config: MediaServerConfig, itemId: String): MediaDetail? =
         loadDetail(config, itemId, resolveParent = true)

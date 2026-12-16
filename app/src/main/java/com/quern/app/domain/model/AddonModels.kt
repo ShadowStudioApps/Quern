@@ -158,7 +158,9 @@ data class StremioMetaPreview(
     val certification: String? = null,
     val ageRating: String? = null,
     val contentRating: String? = null,
-    val genres: List<String> = emptyList()
+    val genres: List<String> = emptyList(),
+    val imdb_id: kotlinx.serialization.json.JsonElement? = null,
+    val tmdb_id: kotlinx.serialization.json.JsonElement? = null
 )
 
 @Serializable

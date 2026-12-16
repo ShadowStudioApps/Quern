@@ -101,7 +101,7 @@ object SeriesPlaybackPolicy {
      */
     fun continueWatchingTitleId(progress: WatchProgress): String {
         val contentId = progress.contentId.trim()
-        if (progress.type != MediaType.SERIES) return contentId
+        if (!progress.isEpisodic) return contentId
 
         val titleId = titleProgressKey(contentId)
         if (imdbTitleId.matches(titleId) || tmdbTitleId.matches(titleId)) return titleId
@@ -124,7 +124,7 @@ object SeriesPlaybackPolicy {
     private val continueWatchingEpisodeSuffix = Regex("""(.+):([0-9]+):([0-9]+)""")
 
     fun continueWatchingCardKey(progress: WatchProgress): String =
-        "${progress.type.stremioValue}:${continueWatchingTitleId(progress)}"
+        "${progress.effectiveStremioType.lowercase()}:${continueWatchingTitleId(progress)}"
 
     fun latestContinueWatchingCards(history: List<WatchProgress>): List<WatchProgress> =
         history.sortedByDescending { it.updatedAt }
@@ -140,7 +140,8 @@ object SeriesPlaybackPolicy {
             posterUrl = progress.posterUrl,
             backdropUrl = progress.backdropUrl,
             imdbId = titleId.takeIf { imdbTitleId.matches(it) },
-            tmdbId = titleId.takeIf(tmdbTitleId::matches)?.substringAfterLast(':')?.toIntOrNull()
+            tmdbId = titleId.takeIf(tmdbTitleId::matches)?.substringAfterLast(':')?.toIntOrNull(),
+            rawType = progress.rawType
         )
     }
 
@@ -170,7 +171,7 @@ object SeriesPlaybackPolicy {
         } else {
             0L
         }
-        val episodeTag = matched.homeEpisodeTag().takeIf { item.type == MediaType.SERIES }
+        val episodeTag = matched.homeEpisodeTag().takeIf { item.type == MediaType.SERIES || matched.isEpisodic }
         return HeroResumeState(
             progress = matched,
             episodeTag = episodeTag,

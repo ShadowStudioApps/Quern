@@ -60,6 +60,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -73,6 +74,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -119,7 +121,7 @@ import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaType
 import com.quern.app.domain.model.SourceOrigin
 import com.quern.app.domain.model.WatchProgress
-import com.quern.app.domain.model.homeEpisodeTag
+import com.quern.app.domain.model.homeCardLabel
 import com.quern.app.player.SeriesPlaybackPolicy
 import java.util.Calendar
 import com.quern.app.ui.HOME_ROW_CONTINUE
@@ -146,6 +148,7 @@ import com.quern.app.ui.theme.LocalQuernStrings
 import com.quern.app.ui.theme.LumaTextPrimary
 import com.quern.app.ui.theme.LumaTextSecondary
 import com.quern.app.ui.theme.frostedSheen
+import com.quern.app.ui.theme.formatEpisodeTagForDisplay
 import com.quern.app.ui.theme.qString
 
 @Composable
@@ -326,10 +329,15 @@ fun HomeScreen(
 
     val firstFilteredRow = filteredRows.firstOrNull { !it.id.startsWith("collection_") }
     val firstRawRow = rows.firstOrNull { !it.id.startsWith("collection_") }
-    val featuredSlides = remember(firstFilteredRow, firstRawRow) {
+    val featuredSlides = remember(firstFilteredRow, firstRawRow, sortedContinueWatching) {
         val primary = firstFilteredRow?.items.orEmpty()
         val fallback = firstRawRow?.items.orEmpty()
-        (if (primary.isNotEmpty()) primary else fallback).take(8)
+        val base = when {
+            primary.isNotEmpty() -> primary
+            fallback.isNotEmpty() -> fallback
+            else -> sortedContinueWatching.map { SeriesPlaybackPolicy.continueWatchingDetailItem(it) }
+        }
+        base.take(8)
     }
 
     val hasContinueWatching = sortedContinueWatching.isNotEmpty()
@@ -459,7 +467,7 @@ fun HomeScreen(
             ambientAlpha = if (hasCustomProfileBackground) 0.42f else 1f
         )
 
-        if (isLoading && rows.isEmpty()) {
+        if (isLoading && rows.isEmpty() && !hasContinueWatching) {
             HomeSkeletonScreen(
                 isTv = isTv,
                 heroHeight = heroHeight,
@@ -467,7 +475,7 @@ fun HomeScreen(
                 cardShape = cardShape,
                 cardCorner = cardCorner
             )
-        } else if (rows.isEmpty() && emptyTvQr != null) {
+        } else if (rows.isEmpty() && !hasContinueWatching && emptyTvQr != null) {
             if (isSafeMode) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     HomeSafeModeBanner(
@@ -490,6 +498,12 @@ fun HomeScreen(
             val topBannerCount = (if (isSafeMode) 1 else 0) + (if (updateBannerRelease != null) 1 else 0)
             val heroItemIndex = topBannerCount
             var bannerStride by remember(heroItemIndex) { mutableIntStateOf(0) }
+            val rowIds = remember(filteredRows) { filteredRows.map { it.id } }
+            val focusedCatalogRowIdRef = remember { arrayOf<String?>(null) }
+            val focusedRowOffsetRef = remember { intArrayOf(Int.MIN_VALUE) }
+            val prevRowIdsRef = remember { arrayOf(rowIds) }
+            val currentRowIdsRef = remember { arrayOf(rowIds) }
+            currentRowIdsRef[0] = rowIds
             LaunchedEffect(tvListState, heroItemIndex) {
                 snapshotFlow { tvListState.layoutInfo }
                     .collect { layout ->
@@ -500,7 +514,42 @@ fun HomeScreen(
                                 .sumOf { it.size + layout.mainAxisItemSpacing }
                             if (sum > 0) bannerStride = sum
                         }
+                        val focusedRowId = focusedCatalogRowIdRef[0]
+                        if (focusedRowId != null && prevRowIdsRef[0] == currentRowIdsRef[0]) {
+                            layout.visibleItemsInfo.firstOrNull { it.key == focusedRowId }?.let { info ->
+                                focusedRowOffsetRef[0] = info.offset
+                            }
+                        }
                     }
+            }
+            // Keep the focused catalog row anchored at the exact same screen Y when late rows
+            // insert above it (uses synchronous requestScrollToItem in SideEffect so no shifted
+            // frame is drawn; does nothing when focus is on Hero, Continue Watching, or sidebar).
+            SideEffect {
+                val prevIds = prevRowIdsRef[0]
+                if (prevIds != rowIds) {
+                    val focusedRowId = focusedCatalogRowIdRef[0]
+                    if (focusedRowId != null && screenMemory?.homePendingRestore == null) {
+                        val oldIdx = prevIds.indexOf(focusedRowId)
+                        val newIdx = rowIds.indexOf(focusedRowId)
+                        if (oldIdx >= 0 && newIdx > oldIdx) {
+                            val verticalIndex = heroItemIndex + 1 + (if (hasContinueWatching) 1 else 0) + newIdx
+                            val liveOffset = tvListState.layoutInfo.visibleItemsInfo
+                                .firstOrNull { it.key == focusedRowId }
+                                ?.offset
+                            val savedOffset = liveOffset ?: focusedRowOffsetRef[0]
+                            if (savedOffset != Int.MIN_VALUE) {
+                                tvListState.requestScrollToItem(verticalIndex, -savedOffset)
+                            } else {
+                                tvListState.requestScrollToItem(
+                                    (tvListState.firstVisibleItemIndex + (newIdx - oldIdx)).coerceAtLeast(0),
+                                    tvListState.firstVisibleItemScrollOffset
+                                )
+                            }
+                        }
+                    }
+                    prevRowIdsRef[0] = rowIds
+                }
             }
             LaunchedEffect(hasContinueWatching) {
                 val prev = screenMemory?.homeWasContinueWatching
@@ -665,7 +714,14 @@ fun HomeScreen(
             CompositionLocalProvider(LocalBringIntoViewSpec provides verticalFocusSpec) {
                 LazyColumn(
                     state = tvListState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onFocusChanged {
+                            if (!it.hasFocus) {
+                                focusedCatalogRowIdRef[0] = null
+                                focusedRowOffsetRef[0] = Int.MIN_VALUE
+                            }
+                        },
                     contentPadding = PaddingValues(top = 0.dp, bottom = 44.dp),
                     verticalArrangement = Arrangement.spacedBy(QuernHomeSpacing.rowVerticalGap)
                 ) {
@@ -705,8 +761,16 @@ fun HomeScreen(
                             activeServiceBadge = activeServiceBadge,
                             firstRowFocusRequester = if (hasAnyContentRow) firstRowFocusRequester else null,
                             isFirstRowAttached = { attachedFirstRowTag == expectedFirstRowTag },
-                            onHeroFocused = { screenMemory?.recordHomeTarget(HOME_ROW_HERO, HERO_CTA_PRIMARY, 0) },
-                            onHeroDetailsFocused = { screenMemory?.recordHomeTarget(HOME_ROW_HERO, HERO_CTA_DETAILS, 1) },
+                            onHeroFocused = {
+                                focusedCatalogRowIdRef[0] = null
+                                focusedRowOffsetRef[0] = Int.MIN_VALUE
+                                screenMemory?.recordHomeTarget(HOME_ROW_HERO, HERO_CTA_PRIMARY, 0)
+                            },
+                            onHeroDetailsFocused = {
+                                focusedCatalogRowIdRef[0] = null
+                                focusedRowOffsetRef[0] = Int.MIN_VALUE
+                                screenMemory?.recordHomeTarget(HOME_ROW_HERO, HERO_CTA_DETAILS, 1)
+                            },
                             primaryCtaFocus = heroPrimaryCtaFocus,
                             detailsCtaFocus = heroDetailsCtaFocus
                         )
@@ -729,7 +793,11 @@ fun HomeScreen(
                                 initialScrollIndex = cwSaved.first,
                                 initialScrollOffset = cwSaved.second,
                                 onSaveScroll = { i, o -> screenMemory?.saveHomeRowScroll(HOME_ROW_CONTINUE, i, o) },
-                                onItemSelectedKey = { key, idx -> screenMemory?.recordHomeTarget(HOME_ROW_CONTINUE, key, idx) },
+                                onItemSelectedKey = { key, idx ->
+                                    focusedCatalogRowIdRef[0] = null
+                                    focusedRowOffsetRef[0] = Int.MIN_VALUE
+                                    screenMemory?.recordHomeTarget(HOME_ROW_CONTINUE, key, idx)
+                                },
                                 restoreItemKey = cwRestore?.itemKey,
                                 restoreItemIndex = cwRestore?.itemIndex ?: 0,
                                 restoreNonce = restoreNonce,
@@ -762,7 +830,13 @@ fun HomeScreen(
                             initialScrollIndex = saved.first,
                             initialScrollOffset = saved.second,
                             onSaveScroll = { i, o -> screenMemory?.saveHomeRowScroll(row.id, i, o) },
-                            onItemSelectedKey = { key, idx -> screenMemory?.recordHomeTarget(row.id, key, idx) },
+                            onItemSelectedKey = { key, idx ->
+                                focusedCatalogRowIdRef[0] = row.id
+                                tvListState.layoutInfo.visibleItemsInfo
+                                    .firstOrNull { it.key == row.id }
+                                    ?.let { focusedRowOffsetRef[0] = it.offset }
+                                screenMemory?.recordHomeTarget(row.id, key, idx)
+                            },
                             restoreItemKey = rowRestore?.itemKey,
                             restoreItemIndex = rowRestore?.itemIndex ?: 0,
                             restoreNonce = restoreNonce,
@@ -1542,11 +1616,8 @@ private fun ContinueWatchingRow(
                         animationSpec = tween(150, easing = FastOutSlowInEasing),
                         label = "cwFocus"
                     )
-                    val subLabel = if (progress.type == MediaType.SERIES) {
-                        progress.homeEpisodeTag()
-                    } else {
-                        progress.episodeLabel?.trim()?.takeIf { it.length == 4 && it.all(Char::isDigit) }
-                    }
+                    val isArabicUi = LocalLayoutDirection.current == LayoutDirection.Rtl
+                    val subLabel = progress.homeCardLabel()?.let { formatEpisodeTagForDisplay(it, isArabicUi) }
                     val catalogMatch = catalogItemsById[SeriesPlaybackPolicy.continueWatchingTitleId(progress)]
                     val cwCandidates = remember(
                         progress.backdropUrl,

@@ -5,6 +5,7 @@ import com.quern.app.domain.model.AppLanguage
 
 data class QuernStrings(
     val navHome: String,
+    val navDiscover: String,
     val navSearch: String,
     val navLibrary: String,
     val navSettings: String,
@@ -23,6 +24,7 @@ data class QuernStrings(
 
 val EnglishStrings = QuernStrings(
     navHome = "Home",
+    navDiscover = "Discover",
     navSearch = "Search",
     navLibrary = "Library",
     navSettings = "Settings",
@@ -41,6 +43,7 @@ val EnglishStrings = QuernStrings(
 
 val ArabicStrings = QuernStrings(
     navHome = "الرئيسية",
+    navDiscover = "اكتشف",
     navSearch = "بحث",
     navLibrary = "المكتبة",
     navSettings = "الإعدادات",
@@ -59,6 +62,7 @@ val ArabicStrings = QuernStrings(
 
 private val FrenchStrings = QuernStrings(
     navHome = "Accueil",
+    navDiscover = "Découvrir",
     navSearch = "Recherche",
     navLibrary = "Bibliothèque",
     navSettings = "Paramètres",
@@ -77,6 +81,7 @@ private val FrenchStrings = QuernStrings(
 
 private val SpanishStrings = QuernStrings(
     navHome = "Inicio",
+    navDiscover = "Explorar",
     navSearch = "Buscar",
     navLibrary = "Biblioteca",
     navSettings = "Ajustes",
@@ -95,6 +100,7 @@ private val SpanishStrings = QuernStrings(
 
 private val GermanStrings = QuernStrings(
     navHome = "Start",
+    navDiscover = "Entdecken",
     navSearch = "Suche",
     navLibrary = "Mediathek",
     navSettings = "Einstellungen",
@@ -113,6 +119,7 @@ private val GermanStrings = QuernStrings(
 
 private val TurkishStrings = QuernStrings(
     navHome = "Ana Sayfa",
+    navDiscover = "Keşfet",
     navSearch = "Ara",
     navLibrary = "Kütüphane",
     navSettings = "Ayarlar",
@@ -131,6 +138,7 @@ private val TurkishStrings = QuernStrings(
 
 private val RussianStrings = QuernStrings(
     navHome = "Главная",
+    navDiscover = "Обзор",
     navSearch = "Поиск",
     navLibrary = "Библиотека",
     navSettings = "Настройки",
@@ -149,6 +157,7 @@ private val RussianStrings = QuernStrings(
 
 private val PortugueseStrings = QuernStrings(
     navHome = "Início",
+    navDiscover = "Explorar",
     navSearch = "Buscar",
     navLibrary = "Biblioteca",
     navSettings = "Configurações",

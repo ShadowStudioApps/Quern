@@ -81,8 +81,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -96,6 +98,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -151,6 +154,7 @@ import com.quern.app.ui.theme.LumaGlassFillStrong
 import com.quern.app.ui.theme.LumaGreen
 import com.quern.app.ui.theme.LumaRose
 import com.quern.app.ui.theme.LumaTextSecondary
+import com.quern.app.ui.theme.qPlural
 import com.quern.app.ui.theme.qString
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -476,7 +480,7 @@ fun DetailScreen(
                                         )
                                         Spacer(Modifier.height(8.dp))
                                         Text(
-                                            text = "S${ep.seasonNumber} E${ep.episodeNumber} • $safeSelectedEpTitle",
+                                            text = "${qString(R.string.episode_short_tag, ep.seasonNumber, ep.episodeNumber)} • $safeSelectedEpTitle",
                                             color = palette.focusRing,
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold,
@@ -496,7 +500,7 @@ fun DetailScreen(
                                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             items(detail.seasons) { season ->
                                                 DetailFilterPill(
-                                                    label = "S$season",
+                                                    label = qString(R.string.season_short_tag, season),
                                                     selected = season == state.selectedSeason,
                                                     onClick = { onSelectSeason(season) }
                                                 )
@@ -508,7 +512,7 @@ fun DetailScreen(
                                                 key = { idx, ep -> "${ep.id}_$idx" }
                                             ) { _, ep ->
                                                 DetailFilterPill(
-                                                    label = "E${ep.episodeNumber}",
+                                                    label = qString(R.string.episode_only_tag, ep.episodeNumber),
                                                     selected = ep.id == state.selectedEpisode?.id,
                                                     onClick = { onSelectEpisode(ep) }
                                                 )
@@ -594,15 +598,17 @@ fun DetailScreen(
                 var episodeMenuTarget by remember(sessionKey) { mutableStateOf<Episode?>(null) }
                 var pendingMoreFocusReturn by remember(sessionKey) { mutableStateOf(false) }
                 val todayIso = remember { WatchedPolicy.todayIso() }
+                val isEpisodic = detail.isEpisodic
                 val furthestReachedEpisode = remember(
                     item.id,
                     item.imdbId,
+                    isEpisodic,
                     detail.episodes,
                     seriesContinueWatchingCard,
                     watchedEpisodeIds,
                     episodeProgressMap
                 ) {
-                    if (item.type != MediaType.SERIES) {
+                    if (!isEpisodic) {
                         null
                     } else {
                         OutTodayPolicy.furthestReachedEpisode(
@@ -614,12 +620,12 @@ fun DetailScreen(
                         )
                     }
                 }
-                val isMovieWatched = item.type == MediaType.MOVIE &&
+                val isMovieWatched = !isEpisodic &&
                     WatchedPolicy.isMovieWatched(item, watchedMovieIds)
-                val isSeasonWatched = item.type == MediaType.SERIES &&
+                val isSeasonWatched = isEpisodic &&
                     detail.episodes.isNotEmpty() &&
                     WatchedPolicy.isSeasonWatched(detail.episodes, state.selectedSeason, watchedEpisodeIds, todayIso)
-                val isSeriesWatched = item.type == MediaType.SERIES &&
+                val isSeriesWatched = isEpisodic &&
                     detail.episodes.isNotEmpty() &&
                     WatchedPolicy.isSeriesWatched(detail.episodes, watchedEpisodeIds, todayIso)
                 val isTitleWatched = isMovieWatched || isSeriesWatched
@@ -787,8 +793,19 @@ fun DetailScreen(
                             }
                         }
                 ) {
-                    // Compact phones keep their melted upper hero artwork over AmbientBlurredBackdrop.
+                    // Compact phones keep their melted upper hero artwork over AmbientBlurredBackdrop,
+                    // with a static readability scrim that tapers smoothly to transparent so there is
+                    // no hard edge against the page background over white, yellow, or dark artwork.
                     if (compactBackdropReq != null) {
+                        val compactScrim = remember {
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = 0.30f),
+                                0.32f to Color.Black.copy(alpha = 0.66f),
+                                0.56f to Color.Black.copy(alpha = 0.72f),
+                                0.78f to Color.Black.copy(alpha = 0.36f),
+                                1.0f to Color.Transparent
+                            )
+                        }
                         AsyncImage(
                             model = compactBackdropReq,
                             contentDescription = item.title,
@@ -797,6 +814,13 @@ fun DetailScreen(
                                 .fillMaxWidth()
                                 .fillMaxHeight(0.50f)
                                 .align(Alignment.TopCenter)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .fillMaxHeight(0.76f)
+                                .align(Alignment.TopCenter)
+                                .background(compactScrim)
                         )
                     }
 
@@ -1038,28 +1062,38 @@ fun DetailScreen(
                                 // Genres line (e.g. Romance • Comedy)
                                 val genreLine = if (item.genres.isNotEmpty()) {
                                     item.genres.take(4).joinToString(" • ")
+                                } else if (isEpisodic) {
+                                    qString(R.string.detail_series_origin, item.origin.displayName)
+                                } else if (item.type == MediaType.MOVIE) {
+                                    qString(R.string.detail_movie_origin, item.origin.displayName)
                                 } else {
-                                    if (item.type == MediaType.SERIES) {
-                                        qString(R.string.detail_series_origin, item.origin.displayName)
+                                    val rawLabel = item.rawType?.trim()?.takeIf { it.isNotEmpty() }
+                                        ?.replaceFirstChar { it.uppercaseChar() }
+                                    if (rawLabel != null) {
+                                        "$rawLabel • ${item.origin.displayName}"
                                     } else {
-                                        qString(R.string.detail_movie_origin, item.origin.displayName)
+                                        item.origin.displayName
                                     }
                                 }
                                 Spacer(Modifier.height(6.dp))
                                 Text(
                                     text = genreLine,
-                                    color = Color.White.copy(alpha = 0.72f),
+                                    color = Color.White.copy(alpha = 0.78f),
                                     fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = FontWeight.Medium,
+                                    textAlign = TextAlign.Start,
+                                    style = androidx.compose.ui.text.TextStyle(textDirection = TextDirection.Content)
                                 )
 
                                 if (!item.overview.isNullOrBlank()) {
                                     Spacer(Modifier.height(12.dp))
                                     Text(
                                         text = item.overview,
-                                        color = Color.White.copy(alpha = 0.88f),
+                                        color = Color.White.copy(alpha = 0.92f),
                                         fontSize = 13.sp,
                                         lineHeight = 19.sp,
+                                        textAlign = TextAlign.Start,
+                                        style = androidx.compose.ui.text.TextStyle(textDirection = TextDirection.Content),
                                         maxLines = 4,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -1076,8 +1110,10 @@ fun DetailScreen(
                                     val resumeFraction = if (hasResume && state.savedDurationMs > 0L) {
                                         (state.savedPositionMs.toFloat() / state.savedDurationMs.toFloat()).coerceIn(0.04f, 0.96f)
                                     } else 0f
-                                    val epCtaTag = if (item.type == MediaType.SERIES) {
-                                        state.selectedEpisode?.let { ep -> "S${ep.seasonNumber}E${ep.episodeNumber}" }
+                                    val epCtaTag = if (isEpisodic) {
+                                        state.selectedEpisode?.let { ep ->
+                                            qString(R.string.episode_short_tag, ep.seasonNumber, ep.episodeNumber)
+                                        }
                                     } else null
                                     val ctaText = when {
                                         state.isFindingBestSource -> qString(R.string.detail_finding_best_source)
@@ -1085,80 +1121,116 @@ fun DetailScreen(
                                             val base = qString(R.string.detail_resume_time, formatTimeShort(state.savedPositionMs))
                                             if (epCtaTag != null) "$epCtaTag · $base" else base
                                         }
-                                        state.streams.isNotEmpty() -> {
-                                            val base = qString(R.string.detail_play_count, state.streams.size)
-                                            if (epCtaTag != null) "$epCtaTag · $base" else base
-                                        }
                                         else -> {
                                             val base = qString(R.string.detail_play)
                                             if (epCtaTag != null) "$base $epCtaTag" else base
                                         }
                                     }
-                                    Surface(
-                                        color = if (playFocused) palette.accent else Color.White,
-                                        shape = RoundedCornerShape(999.dp),
-                                        border = if (playFocused) BorderStroke(2.5.dp, palette.focusRing) else null,
+                                    Box(
                                         modifier = Modifier
-                                            .then(if (LocalQuernLayout.current == QuernLayoutClass.COMPACT) Modifier.weight(1f) else Modifier.width(if (isTv) 268.dp else 220.dp))
-                                            .height(if (LocalQuernLayout.current == QuernLayoutClass.COMPACT) 48.dp else 46.dp)
-                                            .safeFocusRequester(playCtaFocus)
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .tvClickable(
-                                                enabled = !state.isFindingBestSource,
-                                                onFocusChangedState = { playFocused = it },
-                                                onClick = {
-                                                    onRememberPlaybackOrigin(null)
-                                                    onPlayBestSource(false) { showStreamsOverlay = true }
-                                                }
-                                            )
-                                    ) {
-                                        Box(modifier = Modifier.fillMaxSize()) {
-                                            Row(
-                                                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.Center
-                                            ) {
-                                                if (state.isFindingBestSource) {
-                                                    CircularProgressIndicator(
-                                                        color = if (playFocused) palette.onAccent else Color.Black,
-                                                        strokeWidth = 2.dp,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                } else {
-                                                    Icon(
-                                                        imageVector = Icons.Default.PlayArrow,
-                                                        contentDescription = null,
-                                                        tint = if (playFocused) palette.onAccent else Color.Black,
-                                                        modifier = Modifier.size(22.dp)
-                                                    )
-                                                }
-                                                Spacer(Modifier.width(6.dp))
-                                                Text(
-                                                    text = ctaText,
-                                                    color = if (playFocused) palette.onAccent else Color.Black,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
+                                            .then(if (LocalQuernLayout.current == QuernLayoutClass.COMPACT) Modifier.weight(1f) else Modifier.width(if (isTv) 276.dp else 228.dp))
+                                            .height(if (LocalQuernLayout.current == QuernLayoutClass.COMPACT) 56.dp else 54.dp)
+                                            .graphicsLayer {
+                                                val s = if (playFocused) 1.045f else 1f
+                                                scaleX = s
+                                                scaleY = s
                                             }
-                                            if (resumeFraction > 0f) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.BottomStart)
-                                                        .fillMaxWidth()
-                                                        .height(3.dp)
-                                                        .background(
-                                                            if (playFocused) palette.onAccent.copy(alpha = 0.2f)
-                                                            else Color.Black.copy(alpha = 0.14f)
+                                            .drawWithCache {
+                                                val gapStroke = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx())
+                                                val ringStroke = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5.dp.toPx())
+                                                val radius = CornerRadius(size.height / 2f, size.height / 2f)
+                                                val darkGapColor = Color(0xFF0A0C12)
+                                                onDrawWithContent {
+                                                    drawContent()
+                                                    if (playFocused) {
+                                                        // Dark separator ring + crisp outer white ring so focus pops
+                                                        // from sofa distance in all 6 themes without covering the progress bar.
+                                                        drawRoundRect(
+                                                            color = darkGapColor,
+                                                            topLeft = androidx.compose.ui.geometry.Offset(2.dp.toPx(), 2.dp.toPx()),
+                                                            size = androidx.compose.ui.geometry.Size(
+                                                                size.width - 4.dp.toPx(),
+                                                                size.height - 4.dp.toPx()
+                                                            ),
+                                                            cornerRadius = radius,
+                                                            style = gapStroke
                                                         )
+                                                        drawRoundRect(
+                                                            color = Color.White,
+                                                            topLeft = androidx.compose.ui.geometry.Offset(1.dp.toPx(), 1.dp.toPx()),
+                                                            size = androidx.compose.ui.geometry.Size(
+                                                                size.width - 2.dp.toPx(),
+                                                                size.height - 2.dp.toPx()
+                                                            ),
+                                                            cornerRadius = radius,
+                                                            style = ringStroke
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            .padding(4.dp)
+                                    ) {
+                                        Surface(
+                                            color = Color.White,
+                                            shape = RoundedCornerShape(999.dp),
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .safeFocusRequester(playCtaFocus)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .tvClickable(
+                                                    enabled = !state.isFindingBestSource,
+                                                    onFocusChangedState = { playFocused = it },
+                                                    onClick = {
+                                                        onRememberPlaybackOrigin(null)
+                                                        onPlayBestSource(false) { showStreamsOverlay = true }
+                                                    }
+                                                )
+                                        ) {
+                                            Box(modifier = Modifier.fillMaxSize()) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.Center
                                                 ) {
+                                                    if (state.isFindingBestSource) {
+                                                        CircularProgressIndicator(
+                                                            color = Color.Black,
+                                                            strokeWidth = 2.dp,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    } else {
+                                                        Icon(
+                                                            imageVector = Icons.Default.PlayArrow,
+                                                            contentDescription = null,
+                                                            tint = Color.Black,
+                                                            modifier = Modifier.size(22.dp)
+                                                        )
+                                                    }
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text(
+                                                        text = ctaText,
+                                                        color = Color.Black,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                if (resumeFraction > 0f) {
                                                     Box(
                                                         modifier = Modifier
-                                                            .fillMaxWidth(resumeFraction)
-                                                            .fillMaxHeight()
-                                                            .background(if (playFocused) palette.focusRing else palette.accent)
-                                                    )
+                                                            .align(Alignment.BottomStart)
+                                                            .fillMaxWidth()
+                                                            .height(3.5.dp)
+                                                            .background(Color.Black.copy(alpha = 0.16f))
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth(resumeFraction)
+                                                                .fillMaxHeight()
+                                                                .background(Color.Black.copy(alpha = 0.80f))
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -1200,7 +1272,7 @@ fun DetailScreen(
                                         Text(
                                             text = qString(
                                                 R.string.detail_previously_on_title,
-                                                "S${previouslyOn.seasonNumber}E${previouslyOn.episodeNumber} · ${bidiIsolate(previouslyOn.title)}"
+                                                "${qString(R.string.episode_short_tag, previouslyOn.seasonNumber, previouslyOn.episodeNumber)} · ${bidiIsolate(previouslyOn.title)}"
                                             ),
                                             color = palette.accent,
                                             fontSize = 12.sp,
@@ -1421,7 +1493,7 @@ fun DetailScreen(
                                                         modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
                                                     ) {
                                                         Text(
-                                                            "E${ep.episodeNumber}",
+                                                            qString(R.string.episode_only_tag, ep.episodeNumber),
                                                             color = Color.White,
                                                             fontSize = 10.sp,
                                                             fontWeight = FontWeight.Bold,
@@ -1697,29 +1769,13 @@ fun DetailScreen(
                         // TRAILERS SECTION (Exact Match to Image #2!)
                         item(key = "trailers_section") {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Text(qString(R.string.detail_trailers), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                                    Surface(
-                                        color = Color.White.copy(alpha = 0.14f),
-                                        shape = RoundedCornerShape(999.dp)
-                                    ) {
-                                        Text(
-                                            text = qString(R.string.detail_trailer_chip),
-                                            color = Color.White.copy(alpha = 0.9f),
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
+                                Text(qString(R.string.detail_trailers), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
 
                                 var trailerFocused by remember { mutableStateOf(false) }
-                                Column(
+                                Box(
                                     modifier = Modifier
                                         .width(214.dp)
+                                        .height(120.dp)
                                         .safeFocusRequester(trailerFocus)
                                         .focusProperties {
                                             if (state.recommendations.isNotEmpty()) {
@@ -1731,6 +1787,13 @@ fun DetailScreen(
                                                     ?: FocusRequester.Default
                                             }
                                         }
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xFF151923))
+                                        .border(
+                                            width = if (trailerFocused) 2.5.dp else 1.dp,
+                                            color = if (trailerFocused) Color.White else Color.White.copy(alpha = 0.16f),
+                                            shape = RoundedCornerShape(14.dp)
+                                        )
                                         .tvClickable(
                                             onFocusChangedState = { trailerFocused = it },
                                             onClick = {
@@ -1738,72 +1801,42 @@ fun DetailScreen(
                                             }
                                         )
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(120.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(Color(0xFF151923))
-                                            .border(
-                                                width = if (trailerFocused) 2.5.dp else 1.dp,
-                                                color = if (trailerFocused) Color.White else Color.White.copy(alpha = 0.16f),
-                                                shape = RoundedCornerShape(14.dp)
-                                            )
-                                    ) {
-                                        val trailerThumbReq = remember(artworkUrl) {
-                                            if (artworkUrl.isNullOrBlank()) null else {
-                                                ImageRequest.Builder(context)
-                                                    .data(artworkUrl)
-                                                    .size(480, 270)
-                                                    .precision(Precision.INEXACT)
-                                                    .crossfade(true)
-                                                    .build()
-                                            }
+                                    val trailerThumbReq = remember(artworkUrl) {
+                                        if (artworkUrl.isNullOrBlank()) null else {
+                                            ImageRequest.Builder(context)
+                                                .data(artworkUrl)
+                                                .size(480, 270)
+                                                .precision(Precision.INEXACT)
+                                                .crossfade(true)
+                                                .build()
                                         }
-                                        if (trailerThumbReq != null) {
-                                            AsyncImage(
-                                                model = trailerThumbReq,
-                                                contentDescription = qString(R.string.detail_official_trailer),
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(
-                                                    Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)))
-                                                )
-                                        )
-                                        Surface(
-                                            color = if (trailerFocused) palette.accent else Color.Black.copy(alpha = 0.65f),
-                                            shape = CircleShape,
-                                            modifier = Modifier
-                                                .size(38.dp)
-                                                .align(Alignment.Center)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(22.dp))
-                                            }
-                                        }
-                                        Text(
-                                            text = qString(R.string.detail_official_trailer),
-                                            color = Color.White,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Black,
-                                            letterSpacing = 1.sp,
-                                            modifier = Modifier
-                                                .align(Alignment.BottomStart)
-                                                .padding(10.dp)
+                                    }
+                                    if (trailerThumbReq != null) {
+                                        AsyncImage(
+                                            model = trailerThumbReq,
+                                            contentDescription = qString(R.string.detail_trailers),
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
                                         )
                                     }
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        text = qString(R.string.detail_trailer_chip),
-                                        color = if (trailerFocused) Color.White else Color.White.copy(alpha = 0.85f),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.56f)))
+                                            )
                                     )
+                                    Surface(
+                                        color = if (trailerFocused) palette.accent else Color.Black.copy(alpha = 0.65f),
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .align(Alignment.Center)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1938,7 +1971,11 @@ fun DetailScreen(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    text = if (item.type == MediaType.SERIES) qString(R.string.detail_series_details) else qString(R.string.detail_movie_details),
+                                    text = when {
+                                        isEpisodic -> qString(R.string.detail_series_details)
+                                        item.type == MediaType.MOVIE -> qString(R.string.detail_movie_details)
+                                        else -> qString(R.string.home_hero_details)
+                                    },
                                     color = Color.White,
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold
@@ -1954,7 +1991,7 @@ fun DetailScreen(
                                 val valSources = if (state.isLoadingStreams) {
                                     qString(R.string.detail_resolving)
                                 } else {
-                                    qString(R.string.detail_streams_count, state.streams.size)
+                                    qPlural(R.plurals.detail_streams_count, state.streams.size, state.streams.size)
                                 }
                                 val valSubtitles = qString(R.string.detail_subtitles_languages, state.subtitles.size)
 
@@ -2001,7 +2038,7 @@ fun DetailScreen(
                         DetailMoreMenuDialog(
                             hasResume = hasResume,
                             isFavorite = isFavorite,
-                            isSeries = item.type == MediaType.SERIES && detail.episodes.isNotEmpty(),
+                            isSeries = isEpisodic && detail.episodes.isNotEmpty(),
                             isMovieWatched = isMovieWatched,
                             selectedEpisode = selectedEp,
                             isSelectedEpisodeWatched = selectedEpWatched,
@@ -2181,9 +2218,9 @@ private fun StreamsPanelCard(
                 ) {
                     Text(
                         text = if (streamFilter == FILTER_ALL) {
-                            qString(R.string.detail_active_sources_count, filteredStreams.size)
+                            qPlural(R.plurals.detail_active_sources_count, filteredStreams.size, filteredStreams.size)
                         } else {
-                            qString(R.string.detail_filtered_sources_count, filterDisplayLabel(streamFilter), filteredStreams.size)
+                            qPlural(R.plurals.detail_filtered_sources_count, filteredStreams.size, filterDisplayLabel(streamFilter), filteredStreams.size)
                         },
                         color = Color(0xFF94A3B8),
                         fontSize = 11.5.sp,
@@ -2333,7 +2370,7 @@ private fun DetailMoreMenuDialog(
                     )
                 } else {
                     if (selectedEpisode != null && onToggleSelectedEpisodeWatched != null) {
-                        val epTag = "S${selectedEpisode.seasonNumber}E${selectedEpisode.episodeNumber}"
+                        val epTag = qString(R.string.episode_short_tag, selectedEpisode.seasonNumber, selectedEpisode.episodeNumber)
                         val baseLabel = qString(
                             if (isSelectedEpisodeWatched) R.string.detail_mark_unwatched else R.string.detail_mark_watched
                         )
@@ -2424,8 +2461,9 @@ private fun EpisodeActionDialog(
         onDismissRequest = onDismiss,
         containerColor = palette.surfaceElevated,
         title = {
+            val dlgEpTag = qString(R.string.episode_short_tag, episode.seasonNumber, episode.episodeNumber)
             Text(
-                text = "S${episode.seasonNumber}E${episode.episodeNumber} · $displayTitle",
+                text = "$dlgEpTag · $displayTitle",
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
                 maxLines = 2,
@@ -2678,7 +2716,7 @@ private fun StreamSourceCard(
                     honestBadges.hdr,
                     honestBadges.audio,
                     honestBadges.codec,
-                    honestBadges.sizeLabel
+                    honestBadges.sizeLabel?.let { "\u2066$it\u2069" }
                 )
                 if (reasonLabel != null ||
                     isSuspect ||
@@ -2774,15 +2812,51 @@ private fun StreamSourceCard(
     }
 }
 
-private fun formatRuntimeReadable(raw: String?): String? {
+private val RUNTIME_ISO_REGEX = Regex("""^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$""", RegexOption.IGNORE_CASE)
+private val RUNTIME_CLOCK_REGEX = Regex("""^(\d+):([0-5]\d):([0-5]\d)$""")
+private val RUNTIME_HM_REGEX = Regex("""^(\d+)\s*(?:h|hr|hrs|hour|hours)\b(?:\s*(\d+)\s*(?:m|min|mins|minute|minutes)\b)?$""", RegexOption.IGNORE_CASE)
+private val RUNTIME_MIN_REGEX = Regex("""^(\d+)(?:\s*(?:m|min|mins|minute|minutes))?$""", RegexOption.IGNORE_CASE)
+
+internal fun formatRuntimeReadable(raw: String?): String? {
     if (raw.isNullOrBlank()) return null
-    val mins = Regex("\\d+").find(raw)?.value?.toIntOrNull() ?: return raw
-    return if (mins >= 60) {
-        val h = mins / 60
-        val m = mins % 60
-        if (m > 0) "${h}h ${m}m" else "${h}h"
-    } else {
-        "${mins}m"
+    val s = raw.trim()
+    val totalMins: Int = when {
+        RUNTIME_ISO_REGEX.matches(s) -> {
+            val m = RUNTIME_ISO_REGEX.matchEntire(s)!!
+            val hStr = m.groupValues[1]
+            val mStr = m.groupValues[2]
+            val sStr = m.groupValues[3]
+            if (hStr.isEmpty() && mStr.isEmpty() && sStr.isEmpty()) return raw
+            val h = hStr.toIntOrNull() ?: 0
+            val mins = mStr.toIntOrNull() ?: 0
+            val secs = sStr.toIntOrNull() ?: 0
+            h * 60 + mins + if (secs >= 30) 1 else 0
+        }
+        RUNTIME_CLOCK_REGEX.matches(s) -> {
+            val m = RUNTIME_CLOCK_REGEX.matchEntire(s)!!
+            val h = m.groupValues[1].toIntOrNull() ?: return raw
+            val mins = m.groupValues[2].toIntOrNull() ?: return raw
+            h * 60 + mins
+        }
+        RUNTIME_HM_REGEX.matches(s) -> {
+            val m = RUNTIME_HM_REGEX.matchEntire(s)!!
+            val h = m.groupValues[1].toIntOrNull() ?: return raw
+            val mins = m.groupValues[2].toIntOrNull() ?: 0
+            h * 60 + mins
+        }
+        RUNTIME_MIN_REGEX.matches(s) -> {
+            val m = RUNTIME_MIN_REGEX.matchEntire(s)!!
+            m.groupValues[1].toIntOrNull() ?: return raw
+        }
+        else -> return raw
+    }
+    if (totalMins <= 0) return raw
+    val h = totalMins / 60
+    val m = totalMins % 60
+    return when {
+        h > 0 && m > 0 -> "${h}h ${m}m"
+        h > 0 -> "${h}h"
+        else -> "${m}m"
     }
 }
 

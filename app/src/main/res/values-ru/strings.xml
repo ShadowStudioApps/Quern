@@ -296,7 +296,8 @@
     <string name="search_placeholder">Поиск фильмов и сериалов по аддонам…</string>
     <string name="search_button">Найти</string>
     <string name="search_no_results">По запросу \"%1$s\" ничего не найдено.</string>
-    <string name="search_prompt">Введите название и нажмите «Найти».</string>
+    <string name="search_connection_error">Не удалось выполнить поиск. Проверьте подключение.</string>
+    <string name="search_prompt">Введите название для поиска.</string>
 
     <!-- Library Screen -->
     <string name="library_title">Библиотека и облако</string>
@@ -404,6 +405,27 @@
     <string name="detail_filter_cached">⚡ Кэш</string>
     <string name="detail_active_sources_count">Источники • потоков: %1$d</string>
     <string name="detail_filtered_sources_count">%1$s • потоков: %2$d</string>
+    <string name="episode_short_tag">S%1$dE%2$d</string>
+    <string name="season_short_tag">S%1$d</string>
+    <string name="episode_only_tag">E%1$d</string>
+    <plurals name="detail_streams_count">
+        <item quantity="one">%1$d источник</item>
+        <item quantity="few">%1$d источника</item>
+        <item quantity="many">%1$d источников</item>
+        <item quantity="other">%1$d источника</item>
+    </plurals>
+    <plurals name="detail_active_sources_count">
+        <item quantity="one">Источники • %1$d источник</item>
+        <item quantity="few">Источники • %1$d источника</item>
+        <item quantity="many">Источники • %1$d источников</item>
+        <item quantity="other">Источники • %1$d источника</item>
+    </plurals>
+    <plurals name="detail_filtered_sources_count">
+        <item quantity="one">%1$s • %2$d источник</item>
+        <item quantity="few">%1$s • %2$d источника</item>
+        <item quantity="many">%1$s • %2$d источников</item>
+        <item quantity="other">%1$s • %2$d источника</item>
+    </plurals>
     <string name="detail_subtitles_ready">Субтитров готово: %1$d</string>
     <string name="detail_fetching_streams">Поиск потоков в аддонах, Debrid и на серверах…</string>
     <string name="detail_no_matching_streams">Нет подходящих потоков для этого фильтра.</string>
@@ -865,4 +887,27 @@
     <string name="backup_wrong_password">Неверный пароль или повреждённый файл. Изменения не внесены.</string>
     <string name="backup_aborted">Замена отменена. Ничего не изменено. Проверьте раздел</string>
     <string name="backup_interrupted">Восстановление прервано. Выгрузка приостановлена до повтора замены. Раздел сбоя</string>
+    <!-- Discover -->
+    <string name="discover_title">Обзор</string>
+    <string name="discover_type_movies">Фильмы</string>
+    <string name="discover_type_series">Сериалы</string>
+    <string name="discover_type_anime">Аниме</string>
+    <string name="discover_filter_addons">Дополнения</string>
+    <string name="discover_filter_genre">Жанр</string>
+    <string name="discover_filter_language">Язык</string>
+    <string name="discover_filter_all">Все</string>
+    <string name="discover_no_catalogs_title">Нет доступных каталогов</string>
+    <string name="discover_no_catalogs_body">Обзор использует каталоги установленных дополнений. Добавьте или включите их в Настройках.</string>
+    <string name="discover_open_addons">Дополнения и каталоги</string>
+    <string name="discover_load_failed_title">Не удалось загрузить каталог</string>
+    <string name="discover_load_failed_body">Проверьте подключение и повторите попытку.</string>
+    <string name="discover_next_page_failed">Не удалось загрузить ещё.</string>
+    <string name="discover_retry">Повторить</string>
+    <string name="discover_no_results_title">Ничего не найдено</string>
+    <string name="discover_no_results_body">Этот каталог не вернул ни одного элемента.</string>
+    <string name="discover_no_results_genre_hint">Попробуйте выбрать другой жанр.</string>
+    <string name="discover_change_genre">Сменить жанр</string>
+    <string name="discover_choose_language_title">Выберите язык</string>
+    <string name="discover_choose_language_body">В ваших дополнениях нет каталогов для этого раздела. Выберите язык, чтобы открыть список.</string>
+    <string name="discover_choose_language_action">Выбрать язык</string>
 </resources>

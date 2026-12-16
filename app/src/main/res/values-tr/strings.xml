@@ -296,7 +296,8 @@
     <string name="search_placeholder">Eklentilerinizde film ve dizi arayın…</string>
     <string name="search_button">Ara</string>
     <string name="search_no_results">\"%1$s\" için sonuç bulunamadı.</string>
-    <string name="search_prompt">Bir başlık yazın ve Ara\'ya basın.</string>
+    <string name="search_connection_error">Arama yapılamadı. Bağlantınızı kontrol edin.</string>
+    <string name="search_prompt">Aramak için bir başlık yazın.</string>
 
     <!-- Library Screen -->
     <string name="library_title">Kitaplık ve Bulut</string>
@@ -404,6 +405,21 @@
     <string name="detail_filter_cached">⚡ Önbellekli</string>
     <string name="detail_active_sources_count">Etkin kaynaklar • %1$d akış</string>
     <string name="detail_filtered_sources_count">%1$s • %2$d akış</string>
+    <string name="episode_short_tag">S%1$dE%2$d</string>
+    <string name="season_short_tag">S%1$d</string>
+    <string name="episode_only_tag">E%1$d</string>
+    <plurals name="detail_streams_count">
+        <item quantity="one">%1$d kaynak</item>
+        <item quantity="other">%1$d kaynak</item>
+    </plurals>
+    <plurals name="detail_active_sources_count">
+        <item quantity="one">Etkin kaynaklar • %1$d kaynak</item>
+        <item quantity="other">Etkin kaynaklar • %1$d kaynak</item>
+    </plurals>
+    <plurals name="detail_filtered_sources_count">
+        <item quantity="one">%1$s • %2$d kaynak</item>
+        <item quantity="other">%1$s • %2$d kaynak</item>
+    </plurals>
     <string name="detail_subtitles_ready">%1$d Altyazı hazır</string>
     <string name="detail_fetching_streams">Eklentiler, Debrid ve Sunuculardan akışlar alınıyor…</string>
     <string name="detail_no_matching_streams">Bu filtreye uyan akış yok.</string>
@@ -865,4 +881,27 @@
     <string name="backup_wrong_password">Hatalı parola veya bozuk dosya. Hiçbir şey değiştirilmedi.</string>
     <string name="backup_aborted">Değiştirme iptal edildi. Hiçbir şey değiştirilmedi. Bu bölümü kontrol edin</string>
     <string name="backup_interrupted">Geri yükleme kesildi. Değiştirme yeniden denenene kadar yüklemeler duraklatıldı. Başarısız bölüm</string>
+    <!-- Discover -->
+    <string name="discover_title">Keşfet</string>
+    <string name="discover_type_movies">Filmler</string>
+    <string name="discover_type_series">Diziler</string>
+    <string name="discover_type_anime">Anime</string>
+    <string name="discover_filter_addons">Eklentiler</string>
+    <string name="discover_filter_genre">Tür</string>
+    <string name="discover_filter_language">Dil</string>
+    <string name="discover_filter_all">Tümü</string>
+    <string name="discover_no_catalogs_title">Kullanılabilir katalog yok</string>
+    <string name="discover_no_catalogs_body">Keşfet, kurulu eklentilerinizin kataloglarını gösterir. Ayarlar\'dan bir eklenti ekleyin veya etkinleştirin.</string>
+    <string name="discover_open_addons">Eklentiler ve Kataloglar</string>
+    <string name="discover_load_failed_title">Katalog yüklenemedi</string>
+    <string name="discover_load_failed_body">Bağlantınızı kontrol edip tekrar deneyin.</string>
+    <string name="discover_next_page_failed">Daha fazla içerik yüklenemedi.</string>
+    <string name="discover_retry">Tekrar dene</string>
+    <string name="discover_no_results_title">İçerik bulunamadı</string>
+    <string name="discover_no_results_body">Bu katalog hiçbir içerik döndürmedi.</string>
+    <string name="discover_no_results_genre_hint">Farklı bir tür seçmeyi deneyin.</string>
+    <string name="discover_change_genre">Türü değiştir</string>
+    <string name="discover_choose_language_title">Bir dil seçin</string>
+    <string name="discover_choose_language_body">Eklentilerinizde bu bölüm için katalog yok. Başlıkları görmek için bir dil seçin.</string>
+    <string name="discover_choose_language_action">Dil seç</string>
 </resources>

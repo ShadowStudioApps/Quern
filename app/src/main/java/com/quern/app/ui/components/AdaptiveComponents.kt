@@ -21,6 +21,7 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
+import com.quern.app.ui.theme.formatEpisodeTagForDisplay
 import com.quern.app.ui.theme.qString
 import android.app.UiModeManager
 import android.content.Context
@@ -136,6 +137,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.painterResource
 import com.quern.app.domain.model.AppIconOption
@@ -1054,7 +1056,8 @@ fun LumaHeroBanner(
                         color = Color.White.copy(alpha = 0.90f),
                         fontSize = 11.5.sp,
                         lineHeight = 16.sp,
-                        style = TextStyle(shadow = heroTextShadow),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                        style = TextStyle(shadow = heroTextShadow, textDirection = TextDirection.Content),
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1082,7 +1085,8 @@ fun LumaHeroBanner(
                 }
                 if (resolvedResume != null && onResumeDirect != null) {
                     val minsLeft = resolvedResume.minutesLeft
-                    val episodeTag = resolvedResume.episodeTag
+                    val isArabicUi = LocalLayoutDirection.current == LayoutDirection.Rtl
+                    val episodeTag = resolvedResume.episodeTag?.let { formatEpisodeTagForDisplay(it, isArabicUi) }
                     val resumeAction = if (episodeTag == null) {
                         qString(R.string.home_resume)
                     } else {
@@ -1817,21 +1821,6 @@ fun LumaPosterCard(
                         Text(item.rating, color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-                item.genres.firstOrNull()?.takeIf { it.isNotBlank() }?.let { genre ->
-                    Text(
-                        text = genre,
-                        color = Color.White,
-                        fontSize = 8.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(start = 5.dp, end = if (isWatched) 28.dp else 5.dp, bottom = 5.dp, top = 5.dp)
-                            .background(Color.Black.copy(alpha = 0.78f), PillShape)
-                            .padding(horizontal = 6.dp, vertical = 1.5.dp)
-                    )
-                }
             }
         }
 
@@ -1848,6 +1837,8 @@ fun LumaPosterCard(
                     text = item.title.trim(),
                     color = if (isFocused) palette.focusRing else LumaTextPrimary,
                     fontSize = 10.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                    style = TextStyle(textDirection = TextDirection.Content),
                     lineHeight = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,

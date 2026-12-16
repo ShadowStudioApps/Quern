@@ -296,7 +296,8 @@
     <string name="search_placeholder">Search movies &amp; series across your addons…</string>
     <string name="search_button">Search</string>
     <string name="search_no_results">No results found for \"%1$s\".</string>
-    <string name="search_prompt">Type a title and press Search.</string>
+    <string name="search_connection_error">Could not search. Check your connection.</string>
+    <string name="search_prompt">Type a title to search.</string>
 
     <!-- Library Screen -->
     <string name="library_title">Library &amp; Cloud</string>
@@ -404,6 +405,21 @@
     <string name="detail_filter_cached">⚡ Cached</string>
     <string name="detail_active_sources_count">Active sources • %1$d streams</string>
     <string name="detail_filtered_sources_count">%1$s • %2$d streams</string>
+    <string name="episode_short_tag">S%1$dE%2$d</string>
+    <string name="season_short_tag">S%1$d</string>
+    <string name="episode_only_tag">E%1$d</string>
+    <plurals name="detail_streams_count">
+        <item quantity="one">%1$d source</item>
+        <item quantity="other">%1$d sources</item>
+    </plurals>
+    <plurals name="detail_active_sources_count">
+        <item quantity="one">Active sources • %1$d source</item>
+        <item quantity="other">Active sources • %1$d sources</item>
+    </plurals>
+    <plurals name="detail_filtered_sources_count">
+        <item quantity="one">%1$s • %2$d source</item>
+        <item quantity="other">%1$s • %2$d sources</item>
+    </plurals>
     <string name="detail_subtitles_ready">%1$d Subtitles ready</string>
     <string name="detail_fetching_streams">Fetching streams across Addons, Debrid &amp; Servers…</string>
     <string name="detail_no_matching_streams">No matching streams for this filter.</string>
@@ -865,4 +881,28 @@
     <string name="backup_wrong_password">Incorrect password or damaged file. Nothing changed.</string>
     <string name="backup_aborted">Replace cancelled. Nothing changed. Check this section</string>
     <string name="backup_interrupted">Restore interrupted. Uploads paused until you retry Replace. Failed section</string>
+
+    <!-- Discover -->
+    <string name="discover_title">Discover</string>
+    <string name="discover_type_movies">Movies</string>
+    <string name="discover_type_series">Series</string>
+    <string name="discover_type_anime">Anime</string>
+    <string name="discover_filter_addons">Addons</string>
+    <string name="discover_filter_genre">Genre</string>
+    <string name="discover_filter_language">Language</string>
+    <string name="discover_filter_all">All</string>
+    <string name="discover_no_catalogs_title">No catalogs available</string>
+    <string name="discover_no_catalogs_body">Discover browses the catalogs of your installed addons. Add or enable one in Settings.</string>
+    <string name="discover_open_addons">Addons &amp; Catalogs</string>
+    <string name="discover_load_failed_title">Could not load this catalog</string>
+    <string name="discover_load_failed_body">Check your connection and try again.</string>
+    <string name="discover_next_page_failed">Could not load more items.</string>
+    <string name="discover_retry">Retry</string>
+    <string name="discover_no_results_title">No titles found</string>
+    <string name="discover_no_results_body">This catalog returned no titles.</string>
+    <string name="discover_no_results_genre_hint">Try choosing a different genre.</string>
+    <string name="discover_change_genre">Change genre</string>
+    <string name="discover_choose_language_title">Choose a language</string>
+    <string name="discover_choose_language_body">Your addons have no catalogs for this section. Choose a language to browse titles.</string>
+    <string name="discover_choose_language_action">Choose language</string>
 </resources>

@@ -2,11 +2,11 @@
     <string name="app_name">Quern</string>
 
     <!-- First-Run Empty Home State (Client-Only) -->
-    <string name="first_run_title">أضف إضافة (Addon) للبدء</string>
+    <string name="first_run_title">أضف إضافة للبدء</string>
     <string name="first_run_subtitle">تطبيق Quern هو مشغل عميل فقط ولا يحتوي على أي مصادر أو كتالوجات مدمجة. أضف إضافتك المتوافقة مع Stremio عبر الرابط أو امسح رمز QR من هاتفك.</string>
     <string name="first_run_subtitle_phone">تطبيق Quern هو مشغل عميل فقط ولا يحتوي على أي مصادر أو كتالوجات مدمجة. أضف إضافتك المتوافقة مع Stremio عبر الرابط للبدء.</string>
-    <string name="first_run_add_addon">إضافة Addon (رابط / QR)</string>
-    <string name="first_run_add_addon_phone">إضافة Addon (رابط)</string>
+    <string name="first_run_add_addon">إضافة برابط / QR</string>
+    <string name="first_run_add_addon_phone">إضافة برابط</string>
     <string name="first_run_open_services">الخدمات والسيرفرات</string>
     <string name="first_run_manage_addons">إدارة الإضافات</string>
 
@@ -38,7 +38,7 @@
     <string name="common_ok">حسناً</string>
 
     <!-- 7 Top-Level Settings Groups -->
-    <string name="group_addons">الإضافات (Addons)</string>
+    <string name="group_addons">الإضافات</string>
     <string name="group_addons_desc">التثبيت بالرابط أو QR، فحص الحالة، الترتيب، وإظهار الكتالوجات</string>
     <string name="group_addons_desc_phone">التثبيت بالرابط، فحص الحالة، الترتيب، وإظهار الكتالوجات</string>
     <string name="group_appearance">المظهر</string>
@@ -53,9 +53,9 @@
     <string name="group_system_desc">التخزين والكاش، التشخيص، قناة التحديث، التراخيص، وحول التطبيق</string>
 
     <!-- Section 1: Addons -->
-    <string name="addons_install_btn">إضافة رابط Addon</string>
+    <string name="addons_install_btn">إضافة رابط</string>
     <string name="addons_url_placeholder">اضغط OK لإدخال رابط الإضافة (https://.../manifest.json)</string>
-    <string name="addons_dialog_title">إضافة رابط Stremio Addon</string>
+    <string name="addons_dialog_title">إضافة رابط إضافة Stremio</string>
     <string name="addons_dialog_tip">الصق رابط manifest.json أو stremio:// أو امسح رمز QR من هاتفك.</string>
     <string name="addons_check_all">فحص جميع الإضافات</string>
     <string name="addons_checking">جاري الفحص…</string>
@@ -77,7 +77,7 @@
     <string name="addons_remove">حذف</string>
 
     <!-- Section 2: Appearance -->
-    <string name="appearance_theme_title">جو الثيم</string>
+    <string name="appearance_theme_title">المظهر</string>
     <string name="appearance_choose_theme">اختيار السمة</string>
     <string name="appearance_sidebar_title">الشريط الجانبي</string>
     <string name="appearance_sidebar_always">ظاهر دائماً</string>
@@ -95,7 +95,7 @@
 
     <!-- Section 3: Home & Layout -->
     <string name="home_visibility_title">الظهور والمحتوى</string>
-    <string name="home_hero_label">إظهار البانر المميز (Hero)</string>
+    <string name="home_hero_label">إظهار البانر المميز</string>
     <string name="home_hero_help">يعرض معاينة الفيلم أو المسلسل المثبتة في أعلى الرئيسية.</string>
     <string name="home_poster_labels_label">إظهار عناوين وسنوات البوسترات</string>
     <string name="home_poster_labels_help">أوقفها للحصول على شبكة بوسترات فقط بمظهر أنظف.</string>
@@ -296,7 +296,8 @@
     <string name="search_placeholder">ابحث عن الأفلام والمسلسلات في إضافاتك…</string>
     <string name="search_button">بحث</string>
     <string name="search_no_results">لا توجد نتائج لـ «%1$s».</string>
-    <string name="search_prompt">اكتب عنواناً واضغط بحث.</string>
+    <string name="search_connection_error">تعذر البحث. تحقق من اتصالك بالإنترنت.</string>
+    <string name="search_prompt">اكتب عنواناً للبحث.</string>
 
     <!-- شاشة المكتبة -->
     <string name="library_title">المكتبة والسحابة</string>
@@ -404,6 +405,33 @@
     <string name="detail_filter_cached">⚡ فوري</string>
     <string name="detail_active_sources_count">المصادر النشطة • %1$d مصدر</string>
     <string name="detail_filtered_sources_count">%1$s • %2$d مصدر</string>
+    <string name="episode_short_tag">م%1$d ح%2$d</string>
+    <string name="season_short_tag">م%1$d</string>
+    <string name="episode_only_tag">ح%1$d</string>
+    <plurals name="detail_streams_count">
+        <item quantity="zero">لا توجد مصادر</item>
+        <item quantity="one">مصدر واحد</item>
+        <item quantity="two">مصدران</item>
+        <item quantity="few">%1$d مصادر</item>
+        <item quantity="many">%1$d مصدرًا</item>
+        <item quantity="other">%1$d مصدر</item>
+    </plurals>
+    <plurals name="detail_active_sources_count">
+        <item quantity="zero">المصادر النشطة • لا توجد مصادر</item>
+        <item quantity="one">المصادر النشطة • مصدر واحد</item>
+        <item quantity="two">المصادر النشطة • مصدران</item>
+        <item quantity="few">المصادر النشطة • %1$d مصادر</item>
+        <item quantity="many">المصادر النشطة • %1$d مصدرًا</item>
+        <item quantity="other">المصادر النشطة • %1$d مصدر</item>
+    </plurals>
+    <plurals name="detail_filtered_sources_count">
+        <item quantity="zero">%1$s • لا توجد مصادر</item>
+        <item quantity="one">%1$s • مصدر واحد</item>
+        <item quantity="two">%1$s • مصدران</item>
+        <item quantity="few">%1$s • %2$d مصادر</item>
+        <item quantity="many">%1$s • %2$d مصدرًا</item>
+        <item quantity="other">%1$s • %2$d مصدر</item>
+    </plurals>
     <string name="detail_subtitles_ready">%1$d ترجمة جاهزة</string>
     <string name="detail_fetching_streams">جاري جلب المصادر من الإضافات و Debrid والسيرفرات…</string>
     <string name="detail_no_matching_streams">لا توجد مصادر مطابقة لهذا الفلتر.</string>
@@ -682,7 +710,7 @@
     <string name="library_favorites_tab_label">المفضلة</string>
     <string name="settings_account_sync_group">الحساب والمزامنة</string>
     <string name="settings_account_sync_desc">مزامنة حساب Quern، الخدمات، كود النسخ الاحتياطي، والاستيراد</string>
-    <string name="settings_addons_catalogs_group">الإضافات والكتالوغات</string>
+    <string name="settings_addons_catalogs_group">الإضافات والكتالوجات</string>
     <string name="settings_subtitles_group">الترجمة</string>
     <string name="settings_subtitles_desc">اللغة الافتراضية، حجم النص، اللون، الخلفية، وإزاحة التوقيت</string>
     <string name="settings_profiles_group">البروفايلات</string>
@@ -708,7 +736,7 @@
     <string name="settings_dim">معتمة</string>
     <string name="settings_none">بدون</string>
     <string name="settings_choose_background">اختيار الخلفية</string>
-    <string name="settings_catalog_count">الكتالوغات: %1$d</string>
+    <string name="settings_catalog_count">الكتالوجات: %1$d</string>
     <string name="settings_group_account">الحساب</string>
     <string name="settings_group_profile">الملف الشخصي</string>
     <string name="settings_group_appearance">المظهر</string>
@@ -741,7 +769,7 @@
     <string name="collections_delete">حذف</string>
     <string name="collections_delete_confirm">حذف هذا العنصر؟</string>
     <string name="collections_discover">استكشاف</string>
-    <string name="collections_catalog">كتالوغ مثبّت</string>
+    <string name="collections_catalog">كتالوج مثبّت</string>
     <string name="collections_tmdb_list">معرّف قائمة TMDB</string>
     <string name="collections_network">شبكة</string>
     <string name="collections_company">شركة</string>
@@ -865,4 +893,27 @@
     <string name="backup_wrong_password">كلمة المرور غير صحيحة أو الملف تالف. لم يتغير شيء.</string>
     <string name="backup_aborted">أُلغي الاستبدال ولم يتغير شيء. تحقق من القسم</string>
     <string name="backup_interrupted">توقفت الاستعادة. تم تعليق الرفع حتى تعيد الاستبدال. تعذر حفظ القسم</string>
+    <!-- Discover -->
+    <string name="discover_title">اكتشف</string>
+    <string name="discover_type_movies">أفلام</string>
+    <string name="discover_type_series">مسلسلات</string>
+    <string name="discover_type_anime">أنمي</string>
+    <string name="discover_filter_addons">الإضافات</string>
+    <string name="discover_filter_genre">التصنيف</string>
+    <string name="discover_filter_language">اللغة</string>
+    <string name="discover_filter_all">الكل</string>
+    <string name="discover_no_catalogs_title">لا توجد كتالوجات متاحة</string>
+    <string name="discover_no_catalogs_body">تعرض صفحة اكتشف كتالوجات الإضافات المثبتة. أضف إضافة أو فعّلها من الإعدادات.</string>
+    <string name="discover_open_addons">الإضافات والكتالوجات</string>
+    <string name="discover_load_failed_title">تعذّر تحميل هذا الكتالوج</string>
+    <string name="discover_load_failed_body">تحقق من الاتصال وحاول مجدداً.</string>
+    <string name="discover_next_page_failed">تعذّر تحميل المزيد.</string>
+    <string name="discover_retry">إعادة المحاولة</string>
+    <string name="discover_no_results_title">لا توجد نتائج</string>
+    <string name="discover_no_results_body">لم يُرجع هذا الكتالوج أي عناوين.</string>
+    <string name="discover_no_results_genre_hint">جرّب اختيار تصنيف آخر.</string>
+    <string name="discover_change_genre">تغيير التصنيف</string>
+    <string name="discover_choose_language_title">اختر لغة</string>
+    <string name="discover_choose_language_body">لا تملك إضافاتك كتالوجات لهذا القسم. اختر لغة لتصفح العناوين.</string>
+    <string name="discover_choose_language_action">اختيار اللغة</string>
 </resources>

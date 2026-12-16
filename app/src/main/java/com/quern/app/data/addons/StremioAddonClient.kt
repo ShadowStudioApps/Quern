@@ -1,6 +1,7 @@
 package com.quern.app.data.addons
 
 import com.quern.app.data.PosterArtworkResolver
+import com.quern.app.data.awaitDiscoverPage
 import com.quern.app.data.runSuspendCatching
 import com.quern.app.domain.model.AddonManifest
 import com.quern.app.domain.model.Episode
@@ -22,6 +23,11 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+
+sealed class CatalogFetchResult {
+    data class Success(val items: List<MediaItem>, val rawCount: Int, val lastPage: Boolean = false) : CatalogFetchResult()
+    data class Failure(val reason: String) : CatalogFetchResult()
+}
 
 /**
  * Implements the open Stremio Addon Protocol v3 (manifest, catalog, meta, stream, subtitles).
@@ -75,7 +81,36 @@ class StremioAddonClient(
         genre: String? = null,
         skip: Int? = null,
         extraParams: Map<String, String> = emptyMap()
-    ): List<MediaItem> = withContext(Dispatchers.IO) {
+    ): List<MediaItem> = when (
+        val res = fetchCatalogResult(
+            addon = addon,
+            type = type,
+            catalogId = catalogId,
+            search = search,
+            genre = genre,
+            skip = skip,
+            extraParams = extraParams
+        )
+    ) {
+        is CatalogFetchResult.Success -> res.items
+        is CatalogFetchResult.Failure -> emptyList()
+    }
+
+    /**
+     * Fetches a Stremio catalog page while distinguishing failures from empty/end-of-list responses
+     * and reporting the raw item count before deduplication (for accurate `skip` paging).
+     */
+    suspend fun fetchCatalogResult(
+        addon: InstalledAddon,
+        type: String,
+        catalogId: String,
+        search: String? = null,
+        genre: String? = null,
+        skip: Int? = null,
+        extraParams: Map<String, String> = emptyMap(),
+        discover: Boolean = false,
+        useKnownIds: Boolean = false
+    ): CatalogFetchResult = withContext(Dispatchers.IO) {
         fun encodeSegmentPart(raw: String): String =
             URLEncoder.encode(raw, "UTF-8").replace("+", "%20")
 
@@ -94,17 +129,24 @@ class StremioAddonClient(
         val url = "${addon.baseUrl}/catalog/$type/$encodedCatalog$extraSegment.json"
 
         runSuspendCatching {
-            httpClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyList()
-                val parsed = json.decodeFromString<StremioCatalogResponse>(resp.body?.string().orEmpty())
-                parsed.metas.distinctBy { "${it.type}_${it.id}" }.map { dto ->
+            val call = httpClient.newCall(Request.Builder().url(url).build())
+            val body = if (discover || !search.isNullOrBlank()) call.awaitDiscoverPage() else call.execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext CatalogFetchResult.Failure("HTTP ${resp.code}")
+                resp.body?.string()
+            }
+            if (body == null) return@withContext CatalogFetchResult.Failure("catalog")
+            run {
+                val parsed = json.decodeFromString<StremioCatalogResponse>(body)
+                val rawCount = parsed.metas.size
+                val items = parsed.metas.distinctBy { "${it.type}_${it.id}" }.map { dto ->
                     val normalizedPoster = PosterArtworkResolver.normalizeImageUrl(dto.poster, addon.baseUrl)
                     val normalizedBackdrop = PosterArtworkResolver.normalizeImageUrl(dto.background, addon.baseUrl)
                     val normalizedLogo = PosterArtworkResolver.normalizeImageUrl(dto.logo, addon.baseUrl)
+                    val rawItemType = dto.type.takeIf { it.isNotBlank() } ?: type
                     MediaItem(
                         id = dto.id,
                         title = dto.name,
-                        type = MediaType.fromStremio(dto.type),
+                        type = MediaType.fromStremio(rawItemType),
                         posterUrl = normalizedPoster,
                         backdropUrl = normalizedBackdrop ?: normalizedPoster,
                         logoUrl = normalizedLogo,
@@ -114,21 +156,33 @@ class StremioAddonClient(
                         runtime = dto.runtime?.takeIf { it.isNotBlank() },
                         rating = dto.imdbRating,
                         ageRating = (dto.certification ?: dto.ageRating ?: dto.contentRating)?.trim()?.takeIf { it.isNotEmpty() },
-                        imdbId = dto.id.takeIf { it.startsWith("tt") },
+                        imdbId = dto.id.takeIf { it.startsWith("tt") }
+                            ?: if (useKnownIds) (dto.imdb_id as? kotlinx.serialization.json.JsonPrimitive)?.content?.takeIf { it.startsWith("tt") } else null,
+                        tmdbId = if (useKnownIds) (dto.tmdb_id as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() else null,
                         origin = SourceOrigin.ADDON,
                         sourceId = addon.baseUrl,
-                        genres = dto.genres
+                        genres = dto.genres,
+                        rawType = rawItemType
                     )
                 }
+                CatalogFetchResult.Success(items = items, rawCount = rawCount)
             }
-        }.getOrDefault(emptyList())
+        }.getOrElse { err ->
+            CatalogFetchResult.Failure(err.message ?: err.javaClass.simpleName)
+        }
     }
 
-    suspend fun fetchMeta(addon: InstalledAddon, type: MediaType, id: String): MediaDetail? =
+    suspend fun fetchMeta(
+        addon: InstalledAddon,
+        type: MediaType,
+        id: String,
+        rawType: String? = null
+    ): MediaDetail? =
         withContext(Dispatchers.IO) {
-            if (!addon.manifest.supportsResource("meta", type.stremioValue, id)) return@withContext null
+            val stremioType = rawType?.takeIf { it.isNotBlank() } ?: type.stremioValue
+            if (!addon.manifest.supportsResource("meta", stremioType, id)) return@withContext null
             val encodedId = URLEncoder.encode(id, "UTF-8")
-            val url = "${addon.baseUrl}/meta/${type.stremioValue}/$encodedId.json"
+            val url = "${addon.baseUrl}/meta/$stremioType/$encodedId.json"
             runSuspendCatching {
                 httpClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
                     if (!resp.isSuccessful) return@withContext null
@@ -137,10 +191,11 @@ class StremioAddonClient(
                     val normalizedPoster = PosterArtworkResolver.normalizeImageUrl(meta.poster, addon.baseUrl)
                     val normalizedBackdrop = PosterArtworkResolver.normalizeImageUrl(meta.background, addon.baseUrl)
                     val normalizedLogo = PosterArtworkResolver.normalizeImageUrl(meta.logo, addon.baseUrl)
+                    val resolvedRawType = meta.type.takeIf { it.isNotBlank() } ?: stremioType
                     val item = MediaItem(
                         id = meta.id,
                         title = meta.name,
-                        type = MediaType.fromStremio(meta.type),
+                        type = MediaType.fromStremio(resolvedRawType),
                         posterUrl = normalizedPoster,
                         backdropUrl = normalizedBackdrop ?: normalizedPoster,
                         logoUrl = normalizedLogo,
@@ -152,7 +207,8 @@ class StremioAddonClient(
                         imdbId = meta.id.takeIf { it.startsWith("tt") },
                         origin = SourceOrigin.ADDON,
                         sourceId = addon.baseUrl,
-                        genres = meta.genres
+                        genres = meta.genres,
+                        rawType = resolvedRawType
                     )
                     val episodes = meta.videos.mapNotNull { vid ->
                         val s = vid.season ?: return@mapNotNull null
@@ -178,11 +234,17 @@ class StremioAddonClient(
             }.getOrNull()
         }
 
-    suspend fun fetchStreams(addon: InstalledAddon, type: MediaType, id: String): List<StreamSource> =
+    suspend fun fetchStreams(
+        addon: InstalledAddon,
+        type: MediaType,
+        id: String,
+        rawType: String? = null
+    ): List<StreamSource> =
         withContext(Dispatchers.IO) {
-            if (!addon.manifest.supportsResource("stream", type.stremioValue, id)) return@withContext emptyList()
+            val stremioType = rawType?.takeIf { it.isNotBlank() } ?: type.stremioValue
+            if (!addon.manifest.supportsResource("stream", stremioType, id)) return@withContext emptyList()
             val encodedId = URLEncoder.encode(id, "UTF-8")
-            val url = "${addon.baseUrl}/stream/${type.stremioValue}/$encodedId.json"
+            val url = "${addon.baseUrl}/stream/$stremioType/$encodedId.json"
             runSuspendCatching {
                 httpClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
                     if (!resp.isSuccessful) return@withContext emptyList()
@@ -225,11 +287,17 @@ class StremioAddonClient(
             }.getOrDefault(emptyList())
         }
 
-    suspend fun fetchSubtitles(addon: InstalledAddon, type: MediaType, id: String): List<SubtitleTrack> =
+    suspend fun fetchSubtitles(
+        addon: InstalledAddon,
+        type: MediaType,
+        id: String,
+        rawType: String? = null
+    ): List<SubtitleTrack> =
         withContext(Dispatchers.IO) {
-            if (!addon.manifest.supportsResource("subtitles", type.stremioValue, id)) return@withContext emptyList()
+            val stremioType = rawType?.takeIf { it.isNotBlank() } ?: type.stremioValue
+            if (!addon.manifest.supportsResource("subtitles", stremioType, id)) return@withContext emptyList()
             val encodedId = URLEncoder.encode(id, "UTF-8")
-            val url = "${addon.baseUrl}/subtitles/${type.stremioValue}/$encodedId.json"
+            val url = "${addon.baseUrl}/subtitles/$stremioType/$encodedId.json"
             runSuspendCatching {
                 httpClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
                     if (!resp.isSuccessful) return@withContext emptyList()

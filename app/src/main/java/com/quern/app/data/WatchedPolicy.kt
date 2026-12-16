@@ -42,7 +42,7 @@ object WatchedPolicy {
     fun shouldIncludeInContinueWatching(progress: WatchProgress): Boolean {
         val finished = SourceStreamGuard.isFinishedProgress(progress.positionMs, progress.durationMs)
         if (!finished) return true
-        if (progress.type == MediaType.MOVIE) return false
+        if (!progress.isEpisodic) return false
         return !isManualWatchedMark(progress.positionMs, progress.durationMs)
     }
 
@@ -54,17 +54,18 @@ object WatchedPolicy {
 
     fun watchedMovieIdsFromRecords(records: Collection<WatchProgress>): Set<String> =
         records.asSequence()
-            .filter { it.type == MediaType.MOVIE && isRecordWatched(it.positionMs, it.durationMs) }
+            .filter { !it.isEpisodic && isRecordWatched(it.positionMs, it.durationMs) }
             .map { it.contentId.trim() }
             .filter { it.isNotEmpty() }
             .toSet()
 
     /**
-     * Poster cards (Home, Library, Search, "More like this") show the watched badge only for
-     * watched movies. Series watched status is computed only where episodes are already loaded (Details).
+     * Poster cards (Home, Library, Search, "More like this") show the watched badge for
+     * watched single-title items (movies and non-episodic custom types). Series watched status
+     * is computed only where episodes are already loaded (Details).
      */
     fun isMovieWatched(item: MediaItem, watchedMovieIds: Set<String>): Boolean {
-        if (item.type != MediaType.MOVIE || watchedMovieIds.isEmpty()) return false
+        if ((item.type != MediaType.MOVIE && item.type != MediaType.OTHER) || watchedMovieIds.isEmpty()) return false
         if (item.id in watchedMovieIds) return true
         val imdb = item.imdbId?.trim()
         return !imdb.isNullOrEmpty() && imdb in watchedMovieIds
@@ -208,14 +209,15 @@ object WatchedPolicy {
         return WatchProgress(
             contentId = episode.id,
             title = item.title,
-            type = MediaType.SERIES,
+            type = item.type,
             posterUrl = item.posterUrl,
             backdropUrl = item.backdropUrl,
             positionMs = 0L,
             durationMs = 0L,
             episodeId = episode.id,
             episodeLabel = label,
-            updatedAt = updatedAtMs
+            updatedAt = updatedAtMs,
+            rawType = item.rawType
         )
     }
 

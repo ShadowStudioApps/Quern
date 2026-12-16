@@ -17,6 +17,18 @@ enum class MediaType(val stremioValue: String) {
             "channel" -> CHANNEL
             else -> OTHER
         }
+
+        /**
+         * Returns the trimmed custom Stremio type string when [raw] represents a non-standard type
+         * (e.g. `"anime"`), or `null` for built-in types (`movie`, `series`, `tv`, `channel`, `other`).
+         */
+        fun customRawTypeOrNull(raw: String?): String? {
+            val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            return when (trimmed.lowercase()) {
+                "movie", "series", "tv", "channel", "other" -> null
+                else -> trimmed
+            }
+        }
     }
 }
 
@@ -55,8 +67,12 @@ data class MediaItem(
     val tmdbId: Int? = null,
     val origin: SourceOrigin = SourceOrigin.ADDON,
     val sourceId: String? = null, // Addon base URL or MediaServer ID
-    val genres: List<String> = emptyList()
-)
+    val genres: List<String> = emptyList(),
+    val rawType: String? = null // Raw declared Stremio type (e.g. "anime") preserved for meta/stream requests
+) {
+    val effectiveStremioType: String
+        get() = rawType?.takeIf { it.isNotBlank() } ?: type.stremioValue
+}
 
 @Immutable
 @Serializable
@@ -86,6 +102,10 @@ data class MediaDetail(
 ) {
     val seasons: List<Int>
         get() = (availableSeasons + episodes.map { it.seasonNumber }).distinct().sorted()
+
+    /** True for standard series and any custom-type title (e.g. anime) that has episodes. */
+    val isEpisodic: Boolean
+        get() = item.type == MediaType.SERIES || episodes.isNotEmpty()
 
     fun episodesForSeason(season: Int): List<Episode> =
         episodes.filter { it.seasonNumber == season }.sortedBy { it.episodeNumber }
@@ -160,15 +180,33 @@ data class WatchProgress(
     val episodeId: String? = null,
     val episodeLabel: String? = null,
     val lastStreamUrl: String? = null,
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val rawType: String? = null
 ) {
+    val effectiveStremioType: String
+        get() = rawType?.takeIf { it.isNotBlank() } ?: type.stremioValue
+
+    /** True for standard series and episodic custom-type titles (e.g. anime with episode IDs/labels). */
+    val isEpisodic: Boolean
+        get() = when (type) {
+            MediaType.MOVIE -> false
+            MediaType.SERIES -> true
+            else -> !episodeId.isNullOrBlank() || homeEpisodeTagPattern.containsMatchIn(episodeLabel.orEmpty().trim())
+        }
+
+    val playbackType: MediaType get() = if (isEpisodic) MediaType.SERIES else type
+
     val progressFraction: Float
         get() = if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
 }
 
-private val homeEpisodeTagPattern = Regex("""^S[0-9]+\s*E[0-9]+(?=\s*(?:[•·]|$))""", RegexOption.IGNORE_CASE)
+private val homeEpisodeTagPattern = Regex("""^S[0-9]+\s*E[0-9]+(?=$|[\s•·–—:-])""", RegexOption.IGNORE_CASE)
 
 internal fun WatchProgress.homeEpisodeTag(): String? =
-    if (type == MediaType.SERIES) {
+    if (isEpisodic) {
         episodeLabel?.trim()?.let { homeEpisodeTagPattern.find(it)?.value }
     } else null
+
+internal fun WatchProgress.homeCardLabel(): String? =
+    if (isEpisodic) homeEpisodeTag()
+    else episodeLabel?.trim()?.takeIf { it.length == 4 && it.all(Char::isDigit) }

@@ -1,6 +1,12 @@
 package com.quern.app.data.metadata
 
 import com.quern.app.BuildConfig
+import com.quern.app.data.DiscoverGenres
+import com.quern.app.data.DiscoverLanguage
+import com.quern.app.data.DiscoverPolicy
+import com.quern.app.data.DiscoverSelection
+import com.quern.app.data.addons.CatalogFetchResult
+import com.quern.app.data.awaitDiscoverPage
 import com.quern.app.data.OutTodayPolicy
 import com.quern.app.data.PosterArtworkResolver
 import com.quern.app.data.arrOrNull
@@ -198,28 +204,45 @@ class TmdbClient(
         }
     }
 
-    suspend fun search(query: String): List<MediaItem> = withContext(Dispatchers.IO) {
+    suspend fun search(query: String): List<MediaItem> =
+        when (val res = searchResult(query)) {
+            is com.quern.app.ui.SearchSourceResult.Success -> res.items
+            else -> emptyList()
+        }
+
+    /**
+     * Cancellable TMDB multi-search capped at [timeoutMs] (10 s by default).
+     * Distinguishes Skipped (no key), Success (0+ titles), and Failure (network error / timeout).
+     */
+    suspend fun searchResult(
+        query: String,
+        timeoutMs: Long = com.quern.app.ui.SearchSessionCoordinator.SEARCH_SOURCE_TIMEOUT_MS
+    ): com.quern.app.ui.SearchSourceResult = withContext(Dispatchers.IO) {
         val cfg = getConfig()
-        if (!cfg.isConfigured || query.isBlank()) return@withContext emptyList()
+        if (!cfg.isConfigured || query.isBlank()) {
+            return@withContext com.quern.app.ui.SearchSourceResult.Skipped
+        }
         val encoded = URLEncoder.encode(query, "UTF-8")
-        runSuspendCatching {
-            val req = buildRequest("/search/multi?query=$encoded&include_adult=false", cfg.apiKey, cfg.language)
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyList()
-                val results = json.parseToJsonElement(resp.body?.string().orEmpty())
-                    .asJsonObjectOrNull()?.arrOrNull("results") ?: return@withContext emptyList()
-                results.mapNotNull { elem ->
-                    val obj = elem as? JsonObject ?: return@mapNotNull null
-                    val mediaTypeRaw = obj.strOrNull("media_type")
-                    val type = when (mediaTypeRaw) {
-                        "movie" -> MediaType.MOVIE
-                        "tv" -> MediaType.SERIES
-                        else -> return@mapNotNull null
-                    }
-                    parseTmdbItem(obj, type)
-                }
+        val body = withTimeoutOrNull(timeoutMs) {
+            runSuspendCatching {
+                val req = buildRequest("/search/multi?query=$encoded&include_adult=false", cfg.apiKey, cfg.language)
+                httpClient.newCall(req).awaitDiscoverPage()
+            }.getOrNull()
+        } ?: return@withContext com.quern.app.ui.SearchSourceResult.Failure
+        val results = runCatching {
+            json.parseToJsonElement(body).asJsonObjectOrNull()?.arrOrNull("results")
+        }.getOrNull() ?: return@withContext com.quern.app.ui.SearchSourceResult.Failure
+        val items = results.mapNotNull { elem ->
+            val obj = elem as? JsonObject ?: return@mapNotNull null
+            val mediaTypeRaw = obj.strOrNull("media_type")
+            val type = when (mediaTypeRaw) {
+                "movie" -> MediaType.MOVIE
+                "tv" -> MediaType.SERIES
+                else -> return@mapNotNull null
             }
-        }.getOrDefault(emptyList())
+            parseTmdbItem(obj, type)
+        }
+        com.quern.app.ui.SearchSourceResult.Success(items)
     }
 
     suspend fun personTitles(name: String, personId: Int?): Pair<String, List<MediaItem>>? =
@@ -647,6 +670,50 @@ class TmdbClient(
             } else null
         }
     }.getOrNull()
+
+    private data class DiscoverPage(val expires: Long, val result: CatalogFetchResult.Success)
+    private val discoverPages = object : LinkedHashMap<String, DiscoverPage>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DiscoverPage>) = size > 90
+    }
+
+    internal suspend fun fetchDiscoverPage(
+        selection: DiscoverSelection, type: String, page: Int
+    ): CatalogFetchResult = withContext(Dispatchers.IO) {
+        val failure = CatalogFetchResult.Failure("TMDB")
+        val language = selection.selectedLanguage?.let(DiscoverLanguage::code) ?: return@withContext failure
+        if (selection.selectedAddonKey != null || page !in 1..500) return@withContext failure
+        val cfg = getConfig()
+        if (!cfg.isConfigured) return@withContext failure
+        val movie = type == DiscoverPolicy.TYPE_MOVIES
+        val genres = linkedSetOf<Int>()
+        if (selection.typeKey == DiscoverPolicy.TYPE_ANIME) genres += 16
+        selection.selectedGenre?.let { genres += DiscoverGenres.id(type, it) ?: return@withContext failure }
+        val path = buildString {
+            append(if (movie) "/discover/movie" else "/discover/tv")
+            append("?with_original_language=$language&sort_by=popularity.desc&page=$page")
+            if (genres.isNotEmpty()) append("&with_genres=" + genres.joinToString(","))
+        }
+        val cacheKey = cfg.language + ":" + path
+        synchronized(discoverPages) {
+            discoverPages[cacheKey]?.takeIf { it.expires > System.nanoTime() }?.let { return@withContext it.result }
+        }
+        runSuspendCatching {
+            val body = httpClient.newCall(buildRequest(path, cfg.apiKey, cfg.language)).awaitDiscoverPage()
+                ?: return@withContext failure
+            val obj = json.parseToJsonElement(body).asJsonObjectOrNull() ?: return@withContext failure
+            val rows = obj.arrOrNull("results") ?: return@withContext failure
+            val kind = if (movie) MediaType.MOVIE else MediaType.SERIES
+            val items = rows.mapNotNull {
+                val row = it.asJsonObjectOrNull() ?: return@mapNotNull null
+                parseTmdbItem(row, kind)?.copy(imdbId = row.strOrNull("imdb_id"))
+            }
+            val result = CatalogFetchResult.Success(items, rows.size, page >= minOf(obj.intOrNull("total_pages") ?: 500, 500))
+            synchronized(discoverPages) {
+                discoverPages[cacheKey] = DiscoverPage(System.nanoTime() + TimeUnit.MINUTES.toNanos(30), result)
+            }
+            result
+        }.getOrElse { failure }
+    }
 
     private fun fetchList(path: String, type: MediaType, cfg: TmdbConfig): List<MediaItem> = runCatching {
         val req = buildRequest(path, cfg.apiKey, cfg.language)

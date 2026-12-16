@@ -38,6 +38,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -52,6 +53,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,9 +63,12 @@ import com.quern.app.domain.model.CardCornerPreset
 import com.quern.app.domain.model.CardShapePreset
 import com.quern.app.domain.model.CardSizePreset
 import com.quern.app.ui.ScreenMemory
+import com.quern.app.ui.components.LocalContentFocusMemory
 import com.quern.app.ui.components.LocalQuernLayout
 import com.quern.app.ui.components.QuernHomeSpacing
 import com.quern.app.ui.components.QuernLayoutClass
+import com.quern.app.ui.components.SafeFocusRequester
+import com.quern.app.ui.components.safeFocusRequester
 import androidx.compose.material3.LinearProgressIndicator
 import com.quern.app.R
 import com.quern.app.data.debrid.DebridStatusHelper
@@ -120,8 +125,11 @@ fun LibraryScreen(
     val favGridState = screenMemory?.libraryFavGridState ?: rememberLazyGridState()
     val cloudListState = screenMemory?.libraryCloudListState ?: rememberLazyListState()
     val webDavListState = screenMemory?.libraryWebDavListState ?: rememberLazyListState()
-    val tabRequesters = remember { List(3) { FocusRequester() } }
+    val tabRequesters = remember { List(3) { SafeFocusRequester() } }
     val restoreRequester = remember { FocusRequester() }
+    val hostView = LocalView.current
+    val contentFocusMemory = LocalContentFocusMemory.current
+    var pendingSidebarEntryNonce by remember { mutableIntStateOf(0) }
     val pendingRestore = screenMemory?.libraryPendingRestore
     val restoreNonce = screenMemory?.libraryRestoreNonce ?: 0
     val connectedDebrid = remember(debridStatuses) {
@@ -159,6 +167,35 @@ fun LibraryScreen(
         }
     }
 
+    DisposableEffect(contentFocusMemory, selectedTab) {
+        val memory = contentFocusMemory
+        if (memory != null) {
+            val entry: () -> Boolean = {
+                val tabReq = tabRequesters[selectedTab.coerceIn(0, 2)]
+                if (tabReq.isAttached) {
+                    tabReq.requestFocusSafe()
+                } else {
+                    pendingSidebarEntryNonce += 1
+                    false
+                }
+            }
+            memory.fallbackEntry = entry
+            onDispose {
+                if (memory.fallbackEntry === entry) {
+                    memory.fallbackEntry = null
+                }
+            }
+        } else {
+            onDispose {}
+        }
+    }
+
+    LaunchedEffect(pendingSidebarEntryNonce) {
+        if (pendingSidebarEntryNonce == 0) return@LaunchedEffect
+        val tabReq = tabRequesters[selectedTab.coerceIn(0, 2)]
+        tabReq.requestFocusWhenAttached(hostView)
+    }
+
     LaunchedEffect(restoreNonce, pendingRestore, selectedTab, favorites.size, cloudItems.size, webDavEntries.size) {
         val pending = pendingRestore ?: return@LaunchedEffect
         if (!isTv) {
@@ -193,7 +230,7 @@ fun LibraryScreen(
                 runCatching { restoreRequester.requestFocus() }
             }
         } else {
-            runCatching { tabRequesters[selectedTab.coerceIn(0, 2)].requestFocus() }
+            tabRequesters[selectedTab.coerceIn(0, 2)].requestFocusSafe()
         }
         screenMemory.clearLibraryRestore()
     }
@@ -249,7 +286,7 @@ fun LibraryScreen(
                         if (focused) palette.focusRing else if (selected) Color.White else palette.border
                     ),
                     modifier = Modifier
-                        .focusRequester(tabRequesters[idx])
+                        .safeFocusRequester(tabRequesters[idx])
                         .then(if (isCompact) Modifier.heightIn(min = 48.dp) else Modifier)
                         .clip(RoundedCornerShape(999.dp))
                         .tvClickable(
@@ -296,7 +333,12 @@ fun LibraryScreen(
                     LazyVerticalGrid(
                         state = favGridState,
                         columns = GridCells.Adaptive(minSize = gridMinSize),
-                        contentPadding = PaddingValues(bottom = listBottomPadding),
+                        contentPadding = PaddingValues(
+                            top = if (isTv) 14.dp else 4.dp,
+                            start = if (isTv) 6.dp else 0.dp,
+                            end = if (isTv) 6.dp else 0.dp,
+                            bottom = listBottomPadding
+                        ),
                         horizontalArrangement = Arrangement.spacedBy(QuernHomeSpacing.cardHorizontalGap(layout)),
                         verticalArrangement = Arrangement.spacedBy(if (isCompact) 14.dp else 18.dp)
                     ) {
@@ -342,7 +384,10 @@ fun LibraryScreen(
                 } else {
                     LazyColumn(
                         state = cloudListState,
-                        contentPadding = PaddingValues(bottom = listBottomPadding),
+                        contentPadding = PaddingValues(
+                            top = if (isTv) 12.dp else 4.dp,
+                            bottom = listBottomPadding
+                        ),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         if (connectedDebrid.isNotEmpty()) {
@@ -563,7 +608,10 @@ fun LibraryScreen(
                         Spacer(Modifier.height(10.dp))
                         LazyColumn(
                             state = webDavListState,
-                            contentPadding = PaddingValues(bottom = listBottomPadding),
+                            contentPadding = PaddingValues(
+                                top = if (isTv) 12.dp else 4.dp,
+                                bottom = listBottomPadding
+                            ),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             lazyItemsIndexed(webDavEntries, key = { _, it -> it.fullUrl }) { index, entry ->

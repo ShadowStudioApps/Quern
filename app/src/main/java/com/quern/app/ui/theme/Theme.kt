@@ -2,6 +2,7 @@ package com.quern.app.ui.theme
 
 import android.content.res.Configuration
 import android.content.res.Resources
+import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -162,10 +163,61 @@ val LocalQuernAccent = staticCompositionLocalOf { Color(0xFF345372) }
 val LocalQuernScaledDensity = staticCompositionLocalOf<Density?> { null }
 val LocalQuernResources = staticCompositionLocalOf<Resources?> { null }
 
+internal fun toWesternDigits(text: String): String {
+    var hasNonAsciiDigit = false
+    for (ch in text) {
+        if (ch in '\u0660'..'\u0669' || ch in '\u06F0'..'\u06F9') {
+            hasNonAsciiDigit = true
+            break
+        }
+    }
+    if (!hasNonAsciiDigit) return text
+    val sb = StringBuilder(text.length)
+    for (ch in text) {
+        sb.append(
+            when (ch) {
+                in '\u0660'..'\u0669' -> ('0'.code + (ch.code - 0x0660)).toChar()
+                in '\u06F0'..'\u06F9' -> ('0'.code + (ch.code - 0x06F0)).toChar()
+                else -> ch
+            }
+        )
+    }
+    return sb.toString()
+}
+
 @Composable
 fun qString(@StringRes id: Int, vararg args: Any): String {
     val res = LocalQuernResources.current ?: LocalContext.current.resources
-    return if (args.isEmpty()) res.getString(id) else res.getString(id, *args)
+    val raw = if (args.isEmpty()) res.getString(id) else res.getString(id, *args)
+    return toWesternDigits(raw)
+}
+
+@Composable
+fun qPlural(@PluralsRes id: Int, quantity: Int, vararg args: Any): String {
+    val res = LocalQuernResources.current ?: LocalContext.current.resources
+    val raw = if (args.isEmpty()) res.getQuantityString(id, quantity) else res.getQuantityString(id, quantity, *args)
+    return toWesternDigits(raw)
+}
+
+private val DISPLAY_SEASON_EPISODE_REGEX = Regex("""\bS(\d+)\s*E(\d+)\b""", RegexOption.IGNORE_CASE)
+private val DISPLAY_EPISODE_ONLY_REGEX = Regex("""\bE(\d+)\b""", RegexOption.IGNORE_CASE)
+private val DISPLAY_SEASON_ONLY_REGEX = Regex("""\bS(\d+)\b""", RegexOption.IGNORE_CASE)
+
+/**
+ * Display-only localization for episode tags ("S1 E3" / "S1E3" -> "م1 ح3", "E3" -> "ح3", "S1" -> "م1")
+ * in Arabic UI. Stored, synced, and parsed labels must keep the canonical "S1 E3" format.
+ */
+fun formatEpisodeTagForDisplay(raw: String, isArabic: Boolean): String {
+    if (!isArabic || raw.isBlank()) return raw
+    val withSeasonEp = DISPLAY_SEASON_EPISODE_REGEX.replace(raw) { m ->
+        "م${m.groupValues[1]} ح${m.groupValues[2]}"
+    }
+    val withEp = DISPLAY_EPISODE_ONLY_REGEX.replace(withSeasonEp) { m ->
+        "ح${m.groupValues[1]}"
+    }
+    return DISPLAY_SEASON_ONLY_REGEX.replace(withEp) { m ->
+        "م${m.groupValues[1]}"
+    }
 }
 
 private val QuernTypography = Typography(
@@ -224,7 +276,11 @@ fun QuernTheme(
     val effectiveLang = language.resolveEffective()
 
     val localizedResources = remember(baseContext, effectiveLang) {
-        val locale = Locale(effectiveLang.code)
+        val locale = if (effectiveLang == AppLanguage.ARABIC) {
+            Locale.forLanguageTag("ar-u-nu-latn")
+        } else {
+            Locale(effectiveLang.code)
+        }
         val cfg = Configuration(baseContext.resources.configuration)
         cfg.setLocale(locale)
         cfg.setLayoutDirection(locale)

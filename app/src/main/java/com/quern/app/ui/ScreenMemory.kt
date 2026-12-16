@@ -85,6 +85,27 @@ class ScreenMemory {
         homePendingRestore = null
     }
 
+    // ---- Discover ----
+    val discoverGridState = LazyGridState()
+    var discoverLastFocusedFilterKey: String? = null
+    internal var discoverLastTarget: GridFocusTarget? = null
+    internal var discoverPendingRestore by mutableStateOf<GridFocusTarget?>(null)
+    var discoverRestoreNonce by mutableIntStateOf(0)
+
+    internal fun recordDiscoverTarget(itemKey: String, itemIndex: Int) {
+        discoverLastTarget = GridFocusTarget(itemKey = itemKey, itemIndex = itemIndex)
+    }
+
+    fun requestDiscoverRestore() {
+        val target = discoverLastTarget ?: return
+        discoverPendingRestore = target
+        discoverRestoreNonce += 1
+    }
+
+    fun clearDiscoverRestore() {
+        discoverPendingRestore = null
+    }
+
     // ---- Search ----
     val searchGridState = LazyGridState()
     internal var searchLastTarget: GridFocusTarget? = null
@@ -235,6 +256,7 @@ class ScreenMemory {
     fun requestRestoreForTab(tab: QuernTab) {
         when (tab) {
             QuernTab.HOME -> requestHomeRestore()
+            QuernTab.DISCOVER -> requestDiscoverRestore()
             QuernTab.SEARCH -> requestSearchRestore()
             QuernTab.LIBRARY -> requestLibraryRestore()
             QuernTab.SETTINGS -> {
@@ -247,6 +269,7 @@ class ScreenMemory {
 
     fun hasPendingRestore(tab: QuernTab): Boolean = when (tab) {
         QuernTab.HOME -> homePendingRestore != null
+        QuernTab.DISCOVER -> discoverPendingRestore != null
         QuernTab.SEARCH -> searchPendingRestore != null
         QuernTab.LIBRARY -> libraryPendingRestore != null
         QuernTab.SETTINGS -> settingsRestoreFocusToContent || settingsSubPageReturnTarget != null
@@ -260,6 +283,9 @@ class ScreenMemory {
         homeRowScrolls.clear()
         homeLastTarget = null
         homePendingRestore = null
+        discoverLastFocusedFilterKey = null
+        discoverLastTarget = null
+        discoverPendingRestore = null
         libraryLastTargets.clear()
         libraryPendingRestore = null
     }

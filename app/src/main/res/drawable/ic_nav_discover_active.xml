@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Soft outer glow -->
+    <path
+        android:pathData="M12,2.8A9.2,9.2 0 1,1 11.999,2.8Z"
+        android:fillColor="#00000000"
+        android:strokeColor="#D4DCFF"
+        android:strokeWidth="3.6"
+        android:strokeAlpha="0.12" />
+    <path
+        android:pathData="M12,2.8A9.2,9.2 0 1,1 11.999,2.8Z"
+        android:fillColor="#00000000"
+        android:strokeColor="#D4DCFF"
+        android:strokeWidth="2.0"
+        android:strokeAlpha="0.25" />
+    <!-- Outer compass ring with crystal gradient -->
+    <path
+        android:pathData="M12,2.8A9.2,9.2 0 1,1 11.999,2.8Z"
+        android:fillColor="#00000000"
+        android:strokeWidth="1.8">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="2.8"
+                android:startY="2.8"
+                android:endX="21.2"
+                android:endY="21.2">
+                <item android:offset="0" android:color="#FFC9CBFF" />
+                <item android:offset="1" android:color="#FF8A7AC8" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Compass needle with gradient -->
+    <path
+        android:pathData="M16.2,7.8L13.7,13.7L7.8,16.2L10.3,10.3Z"
+        android:strokeWidth="0.5"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="7.8"
+                android:startY="7.8"
+                android:endX="16.2"
+                android:endY="16.2">
+                <item android:offset="0" android:color="#FFC9CBFF" />
+                <item android:offset="1" android:color="#FF8A7AC8" />
+            </gradient>
+        </aapt:attr>
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="7.8"
+                android:startY="7.8"
+                android:endX="16.2"
+                android:endY="16.2">
+                <item android:offset="0" android:color="#FFC9CBFF" />
+                <item android:offset="1" android:color="#FF8A7AC8" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Highlight north-east crystal facet -->
+    <path
+        android:pathData="M16.2,7.8L13.7,13.7L10.3,10.3Z"
+        android:fillColor="#F4F5FF" />
+</vector>

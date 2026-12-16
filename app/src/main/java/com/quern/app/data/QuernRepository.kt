@@ -187,7 +187,8 @@ class QuernRepository(
                 episodeId = it.episodeId,
                 episodeLabel = it.episodeLabel,
                 lastStreamUrl = it.lastStreamUrl.cleanServerUrl(it.contentId, origins),
-                updatedAt = it.updatedAt
+                updatedAt = it.updatedAt,
+                rawType = MediaType.customRawTypeOrNull(it.mediaType)
             )
         }
     }
@@ -233,10 +234,11 @@ class QuernRepository(
                     episodeId = row.episodeId,
                     episodeLabel = row.episodeLabel,
                     lastStreamUrl = row.lastStreamUrl.cleanServerUrl(row.contentId, origins),
-                    updatedAt = row.updatedAt
+                    updatedAt = row.updatedAt,
+                    rawType = MediaType.customRawTypeOrNull(row.mediaType)
                 )
                 nextCache[row.contentId] = wp
-                if (wp.type == MediaType.MOVIE && WatchedPolicy.isRecordWatched(row.positionMs, row.durationMs)) {
+                if (!wp.isEpisodic && WatchedPolicy.isRecordWatched(row.positionMs, row.durationMs)) {
                     watchedMovies.add(row.contentId)
                 }
             }
@@ -291,7 +293,8 @@ class QuernRepository(
                 year = it.year,
                 rating = it.rating,
                 origin = runCatching { SourceOrigin.valueOf(it.origin) }.getOrDefault(SourceOrigin.ADDON),
-                sourceId = it.sourceId
+                sourceId = it.sourceId,
+                rawType = MediaType.customRawTypeOrNull(it.mediaType)
             )
         }
     }
@@ -314,7 +317,7 @@ class QuernRepository(
                     profileId = pid,
                     contentId = item.id,
                     title = item.title,
-                    mediaType = item.type.stremioValue,
+                    mediaType = item.effectiveStremioType,
                     posterUrl = item.posterUrl.cleanServerUrl(item.id, origins),
                     backdropUrl = item.backdropUrl.cleanServerUrl(item.id, origins),
                     year = item.year,
@@ -354,7 +357,7 @@ class QuernRepository(
                     profileId = profile,
                     contentId = progress.contentId,
                     title = progress.title,
-                    mediaType = progress.type.stremioValue,
+                    mediaType = progress.effectiveStremioType,
                     posterUrl = cleanProgress.posterUrl,
                     backdropUrl = cleanProgress.backdropUrl,
                     positionMs = progress.positionMs,
@@ -389,7 +392,7 @@ class QuernRepository(
                         profileId = pid,
                         contentId = cid,
                         title = item.title,
-                        mediaType = MediaType.MOVIE.stremioValue,
+                        mediaType = item.effectiveStremioType,
                         posterUrl = item.posterUrl.cleanServerUrl(cid, origins),
                         backdropUrl = item.backdropUrl.cleanServerUrl(cid, origins),
                         positionMs = duration,
@@ -405,12 +408,13 @@ class QuernRepository(
                     WatchProgress(
                         contentId = cid,
                         title = item.title,
-                        type = MediaType.MOVIE,
+                        type = item.type,
                         posterUrl = item.posterUrl.cleanServerUrl(cid, origins),
                         backdropUrl = item.backdropUrl.cleanServerUrl(cid, origins),
                         positionMs = duration,
                         durationMs = duration,
-                        updatedAt = now
+                        updatedAt = now,
+                        rawType = item.rawType
                     )
                 )
             }
@@ -452,7 +456,7 @@ class QuernRepository(
                         profileId = pid,
                         contentId = ep.id,
                         title = item.title,
-                        mediaType = MediaType.SERIES.stremioValue,
+                        mediaType = item.effectiveStremioType,
                         posterUrl = item.posterUrl.cleanServerUrl(ep.id, origins),
                         backdropUrl = item.backdropUrl.cleanServerUrl(ep.id, origins),
                         positionMs = duration,
@@ -468,14 +472,15 @@ class QuernRepository(
                     WatchProgress(
                         contentId = ep.id,
                         title = item.title,
-                        type = MediaType.SERIES,
+                        type = item.type,
                         posterUrl = item.posterUrl.cleanServerUrl(ep.id, origins),
                         backdropUrl = item.backdropUrl.cleanServerUrl(ep.id, origins),
                         positionMs = duration,
                         durationMs = duration,
                         episodeId = ep.id,
                         episodeLabel = label,
-                        updatedAt = ts
+                        updatedAt = ts,
+                        rawType = item.rawType
                     )
                 )
             }
@@ -498,12 +503,18 @@ class QuernRepository(
         if (candidateTitleIds.isEmpty()) return emptyList()
         return historyDao.getAllRows()
             .asSequence()
-            .filter { it.profileId == pid && MediaType.fromStremio(it.mediaType) == MediaType.SERIES }
+            .filter {
+                it.profileId == pid && (
+                    MediaType.fromStremio(it.mediaType) == MediaType.SERIES ||
+                        !it.episodeId.isNullOrBlank() ||
+                        !it.episodeLabel.isNullOrBlank()
+                    )
+            }
             .map {
                 WatchProgress(
                     contentId = it.contentId,
                     title = it.title,
-                    type = MediaType.SERIES,
+                    type = MediaType.fromStremio(it.mediaType),
                     posterUrl = it.posterUrl.cleanServerUrl(it.contentId, origins),
                     backdropUrl = it.backdropUrl.cleanServerUrl(it.contentId, origins),
                     positionMs = it.positionMs,
@@ -511,7 +522,8 @@ class QuernRepository(
                     episodeId = it.episodeId,
                     episodeLabel = it.episodeLabel,
                     lastStreamUrl = it.lastStreamUrl.cleanServerUrl(it.contentId, origins),
-                    updatedAt = it.updatedAt
+                    updatedAt = it.updatedAt,
+                    rawType = MediaType.customRawTypeOrNull(it.mediaType)
                 )
             }
             .filter { row ->
@@ -555,7 +567,8 @@ class QuernRepository(
                         episodeId = updated.episodeId,
                         episodeLabel = updated.episodeLabel,
                         lastStreamUrl = updated.lastStreamUrl.cleanServerUrl(updated.contentId, origins),
-                        updatedAt = bumpedTs
+                        updatedAt = bumpedTs,
+                        rawType = MediaType.customRawTypeOrNull(updated.mediaType)
                     )
                 )
                 return@withTransaction
@@ -574,7 +587,7 @@ class QuernRepository(
                     profileId = pid,
                     contentId = nextUp.contentId,
                     title = nextUp.title,
-                    mediaType = MediaType.SERIES.stremioValue,
+                    mediaType = nextUp.effectiveStremioType,
                     posterUrl = nextUp.posterUrl,
                     backdropUrl = nextUp.backdropUrl,
                     positionMs = nextUp.positionMs,
@@ -608,7 +621,7 @@ class QuernRepository(
      * - Series: marks ONLY that card's episode finished using the manual-mark sentinel (leaves Continue Watching).
      */
     suspend fun markContinueWatchingWatched(progress: WatchProgress) {
-        if (progress.type == MediaType.MOVIE) {
+        if (!progress.isEpisodic) {
             val detailItem = SeriesPlaybackPolicy.continueWatchingDetailItem(progress)
             markMovieWatched(detailItem.copy(id = progress.contentId))
             return
@@ -625,7 +638,7 @@ class QuernRepository(
                     profileId = pid,
                     contentId = progress.contentId,
                     title = progress.title,
-                    mediaType = MediaType.SERIES.stremioValue,
+                    mediaType = progress.effectiveStremioType,
                     posterUrl = cleanProgress.posterUrl,
                     backdropUrl = cleanProgress.backdropUrl,
                     positionMs = duration,
@@ -657,7 +670,7 @@ class QuernRepository(
     suspend fun removeFromContinueWatching(progress: WatchProgress) {
         val pid = currentProfileId()
         val now = System.currentTimeMillis()
-        if (progress.type == MediaType.MOVIE) {
+        if (!progress.isEpisodic) {
             val titleId = SeriesPlaybackPolicy.continueWatchingTitleId(progress)
             val ids = listOfNotNull(
                 progress.contentId.trim().takeIf { it.isNotEmpty() },
@@ -688,7 +701,8 @@ class QuernRepository(
                     episodeId = it.episodeId,
                     episodeLabel = it.episodeLabel,
                     lastStreamUrl = it.lastStreamUrl.cleanServerUrl(it.contentId, origins),
-                    updatedAt = it.updatedAt
+                    updatedAt = it.updatedAt,
+                    rawType = MediaType.customRawTypeOrNull(it.mediaType)
                 )
             }
             .toList()
@@ -703,6 +717,56 @@ class QuernRepository(
     }
 
     companion object {
+        internal suspend fun loadPlaybackSources(
+            detail: MediaDetail,
+            episodeId: String?,
+            serverStreams: suspend (String, String) -> List<StreamSource>,
+            addonStreams: suspend (MediaType, String, String?) -> List<StreamSource>,
+            addonSubtitles: suspend (MediaType, String, String?) -> List<SubtitleTrack>
+        ): Pair<List<StreamSource>, List<SubtitleTrack>> = coroutineScope {
+            val item = detail.item
+
+            val serverStreamsTask = async {
+                if (!item.sourceId.isNullOrBlank() && item.origin in setOf(
+                        SourceOrigin.JELLYFIN, SourceOrigin.EMBY, SourceOrigin.PLEX, SourceOrigin.WEBDAV
+                    )
+                ) {
+                    serverStreams(item.sourceId, episodeId ?: item.id)
+                } else {
+                    emptyList()
+                }
+            }
+
+            val addonLookupId = when {
+                episodeId != null && !episodeId.startsWith("srv:") -> episodeId
+                !item.imdbId.isNullOrBlank() -> item.imdbId
+                !item.id.startsWith("srv:") && !item.id.startsWith("dav:") -> item.id
+                else -> null
+            }
+
+            val addonStreamsTask = async {
+                if (addonLookupId != null) {
+                    addonStreams(item.type, addonLookupId, item.rawType)
+                } else {
+                    emptyList()
+                }
+            }
+
+            val subtitlesTask = async {
+                if (addonLookupId != null) {
+                    addonSubtitles(item.type, addonLookupId, item.rawType)
+                } else {
+                    emptyList()
+                }
+            }
+
+            val allStreams = serverStreamsTask.await() + addonStreamsTask.await()
+            val embeddedSubs = allStreams.flatMap { it.subtitles }
+            val allSubtitles = (subtitlesTask.await() + embeddedSubs).distinctBy { it.url }
+
+            allStreams to allSubtitles
+        }
+
         internal fun matchingSeriesProgressContentIds(
             allProfileRows: List<WatchProgress>,
             target: WatchProgress
@@ -711,7 +775,7 @@ class QuernRepository(
             val ids = LinkedHashSet<String>()
             target.contentId.trim().takeIf { it.isNotEmpty() }?.let(ids::add)
             for (row in allProfileRows) {
-                if (row.type == MediaType.SERIES &&
+                if (row.isEpisodic &&
                     SeriesPlaybackPolicy.continueWatchingTitleId(row) == targetTitleId
                 ) {
                     row.contentId.trim().takeIf { it.isNotEmpty() }?.let(ids::add)
@@ -740,7 +804,8 @@ class QuernRepository(
                 episodeId = it.episodeId,
                 episodeLabel = it.episodeLabel,
                 lastStreamUrl = it.lastStreamUrl.cleanServerUrl(it.contentId, origins),
-                updatedAt = it.updatedAt
+                updatedAt = it.updatedAt,
+                rawType = MediaType.customRawTypeOrNull(it.mediaType)
             )
         }
 
@@ -786,34 +851,29 @@ class QuernRepository(
         data class Addon(override val key: String, val spec: HomeCatalogSpec) : HomeRowTask
     }
 
-    private suspend fun fetchHomeRowBatch(
-        tasks: List<HomeRowTask>
-    ): List<CatalogRow> = coroutineScope {
-        if (tasks.isEmpty()) return@coroutineScope emptyList()
-        tasks.map { task ->
-            async {
-                when (task) {
-                    is HomeRowTask.Collection -> listOf(
-                        CatalogRow(
-                            id = task.key, title = task.collection.name, origin = SourceOrigin.DIRECT,
-                            items = task.collection.folders.map { folder ->
-                                MediaItem(id = "folder_${folder.id}", title = folder.title,
-                                    type = folder.mediaType, posterUrl = folder.image, origin = SourceOrigin.DIRECT)
-                            }
+    private suspend fun fetchSingleHomeRowTask(task: HomeRowTask): List<CatalogRow> =
+        when (task) {
+            is HomeRowTask.Collection -> listOf(
+                CatalogRow(
+                    id = task.key, title = task.collection.name, origin = SourceOrigin.DIRECT,
+                    items = task.collection.folders.map { folder ->
+                        MediaItem(
+                            id = "folder_${folder.id}", title = folder.title,
+                            type = folder.mediaType, posterUrl = folder.image, origin = SourceOrigin.DIRECT
                         )
-                    )
-                    is HomeRowTask.Server -> serverManager.getCatalogRowsForServer(task.config)
-                    is HomeRowTask.Tmdb -> listOfNotNull(tmdbClient.fetchHomeCatalogRow(task.spec))
-                    is HomeRowTask.Addon -> listOfNotNull(addonRepository.fetchCatalogSpecRow(task.spec))
-                }
-            }
-        }.awaitAll().flatten()
-    }
+                    }
+                )
+            )
+            is HomeRowTask.Server -> serverManager.getCatalogRowsForServer(task.config)
+            is HomeRowTask.Tmdb -> listOfNotNull(tmdbClient.fetchHomeCatalogRow(task.spec))
+            is HomeRowTask.Addon -> listOfNotNull(addonRepository.fetchCatalogSpecRow(task.spec))
+        }
 
     /**
-     * Fetches the first 8 rows in effective order (custom [homeRowOrder] first, then default
-     * servers -> TMDB -> addon priority -> manifest order) so Home appears quickly, then streams
-     * remaining rows in background batches of 6 appending below without moving focus or scroll.
+     * Streams the first 8 rows in effective order (custom [homeRowOrder] first, then default
+     * servers -> TMDB -> addon priority -> manifest order) as each catalog answers so a slow or
+     * failed catalog delays only its own row, then streams remaining rows in background batches
+     * of 6 (skipped in Safe Mode) while keeping the saved row order.
      */
     suspend fun loadHomeCatalogsProgressive(
         hiddenCatalogKeys: Set<String> = emptySet(),
@@ -838,30 +898,26 @@ class QuernRepository(
             homeRowOrder = homeRowOrder
         ) { it.key }
 
-        val firstTasks = orderedTasks.take(AddonRepository.INITIAL_HOME_BATCH_SIZE)
-        val remainingChunks = if (skipBackgroundBatches) {
-            emptyList()
-        } else {
-            orderedTasks.drop(AddonRepository.INITIAL_HOME_BATCH_SIZE)
-                .chunked(AddonRepository.BACKGROUND_HOME_BATCH_SIZE)
-        }
-
-        coroutineScope {
-            val allRows = fetchHomeRowBatch(firstTasks).toMutableList()
-            Log.i("QuernCatalogs", "First Home batch in ${SystemClock.elapsedRealtime() - started} ms (n=${allRows.size})")
-            onRowsUpdated(PosterArtworkResolver.enrichCatalogRows(allRows), remainingChunks.isEmpty())
-
-            remainingChunks.forEachIndexed { index, chunk ->
-                val batch = fetchHomeRowBatch(chunk)
-                val isComplete = index == remainingChunks.lastIndex
-                if (batch.isNotEmpty() || isComplete) {
-                    allRows.addAll(batch)
-                    onRowsUpdated(PosterArtworkResolver.enrichCatalogRows(allRows), isComplete)
+        var loggedFirstBatch = false
+        streamHomeTasksProgressive(
+            orderedTasks = orderedTasks,
+            initialBatchSize = AddonRepository.INITIAL_HOME_BATCH_SIZE,
+            backgroundBatchSize = AddonRepository.BACKGROUND_HOME_BATCH_SIZE,
+            skipBackgroundBatches = skipBackgroundBatches,
+            fetchTask = { task ->
+                runSuspendCatching { fetchSingleHomeRowTask(task) }.getOrDefault(emptyList())
+            },
+            onRowsUpdated = { rows, isComplete ->
+                if (!loggedFirstBatch && rows.isNotEmpty()) {
+                    loggedFirstBatch = true
+                    Log.i("QuernCatalogs", "First Home row in ${SystemClock.elapsedRealtime() - started} ms (n=${rows.size})")
                 }
+                if (isComplete) {
+                    Log.i("QuernCatalogs", "All Home rows in ${SystemClock.elapsedRealtime() - started} ms (n=${rows.size})")
+                }
+                onRowsUpdated(PosterArtworkResolver.enrichCatalogRows(rows), isComplete)
             }
-
-            Log.i("QuernCatalogs", "All Home rows in ${SystemClock.elapsedRealtime() - started} ms (n=${allRows.size})")
-        }
+        )
     }
 
     suspend fun searchAddonTitles(query: String): List<MediaItem> =
@@ -899,7 +955,9 @@ class QuernRepository(
         // 1. Stremio meta resource (gives `logo`, `runtime`, `genres`, `description`, `background`)
         if (item.origin == SourceOrigin.ADDON || !item.imdbId.isNullOrBlank()) {
             val lookupId = item.imdbId ?: item.id
-            val detail = runSuspendCatching { addonRepository.fetchMeta(item.type, lookupId) }.getOrNull()
+            val detail = runSuspendCatching {
+                addonRepository.fetchMeta(item.type, lookupId, rawType = item.rawType)
+            }.getOrNull()
             if (detail != null) {
                 val m = detail.item
                 enriched = enriched.copy(
@@ -940,8 +998,8 @@ class QuernRepository(
         val isPersonalServer = !item.sourceId.isNullOrBlank() && item.origin in setOf(
             SourceOrigin.JELLYFIN, SourceOrigin.EMBY, SourceOrigin.PLEX, SourceOrigin.WEBDAV
         )
-        val cacheKey = "${MediaType.SERIES.stremioValue}_${item.id}"
-        val imdbCacheKey = item.imdbId?.takeIf { it.isNotBlank() }?.let { "${MediaType.SERIES.stremioValue}_$it" }
+        val cacheKey = "${item.effectiveStremioType}_${item.id}"
+        val imdbCacheKey = item.imdbId?.takeIf { it.isNotBlank() }?.let { "${item.effectiveStremioType}_$it" }
         if (!isPersonalServer) {
             val cached = detailMemoryCache[cacheKey] ?: imdbCacheKey?.let { detailMemoryCache[it] }
             if (cached != null && cached.episodes.isNotEmpty()) {
@@ -954,7 +1012,7 @@ class QuernRepository(
         }
         val lookupId = item.imdbId?.takeIf { it.isNotBlank() } ?: item.id
         val addonEpisodes = runSuspendCatching {
-            addonRepository.fetchMeta(MediaType.SERIES, lookupId)?.episodes
+            addonRepository.fetchMeta(item.type, lookupId, rawType = item.rawType)?.episodes
         }.getOrNull().orEmpty()
         if (addonEpisodes.isNotEmpty()) return addonEpisodes
 
@@ -978,14 +1036,14 @@ class QuernRepository(
             .asSequence()
             .filter {
                 it.profileId == pid &&
-                    MediaType.fromStremio(it.mediaType) == MediaType.SERIES &&
+                    (MediaType.fromStremio(it.mediaType) == MediaType.SERIES || !it.episodeId.isNullOrBlank()) &&
                     it.updatedAt >= cutoff
             }
             .map {
                 WatchProgress(
                     contentId = it.contentId,
                     title = it.title,
-                    type = MediaType.SERIES,
+                    type = MediaType.fromStremio(it.mediaType),
                     posterUrl = it.posterUrl.cleanServerUrl(it.contentId, origins),
                     backdropUrl = it.backdropUrl.cleanServerUrl(it.contentId, origins),
                     positionMs = it.positionMs,
@@ -993,7 +1051,8 @@ class QuernRepository(
                     episodeId = it.episodeId,
                     episodeLabel = it.episodeLabel,
                     lastStreamUrl = it.lastStreamUrl.cleanServerUrl(it.contentId, origins),
-                    updatedAt = it.updatedAt
+                    updatedAt = it.updatedAt,
+                    rawType = MediaType.customRawTypeOrNull(it.mediaType)
                 )
             }
             .toList()
@@ -1012,8 +1071,8 @@ class QuernRepository(
         val isPersonalServer = !item.sourceId.isNullOrBlank() && item.origin in setOf(
             SourceOrigin.JELLYFIN, SourceOrigin.EMBY, SourceOrigin.PLEX, SourceOrigin.WEBDAV
         )
-        val cacheKey = "${item.type.stremioValue}_${item.id}"
-        val imdbCacheKey = item.imdbId?.takeIf { it.isNotBlank() }?.let { "${item.type.stremioValue}_$it" }
+        val cacheKey = "${item.effectiveStremioType}_${item.id}"
+        val imdbCacheKey = item.imdbId?.takeIf { it.isNotBlank() }?.let { "${item.effectiveStremioType}_$it" }
 
         if (!isPersonalServer && !forceRefresh) {
             val cached = detailMemoryCache[cacheKey] ?: imdbCacheKey?.let { detailMemoryCache[it] }
@@ -1030,7 +1089,7 @@ class QuernRepository(
             detailMemoryCache[cacheKey] = detail
             imdbCacheKey?.let { detailMemoryCache[it] = detail }
             detail.item.imdbId?.takeIf { it.isNotBlank() }?.let {
-                detailMemoryCache["${detail.item.type.stremioValue}_$it"] = detail
+                detailMemoryCache["${detail.item.effectiveStremioType}_$it"] = detail
             }
         }
 
@@ -1058,7 +1117,7 @@ class QuernRepository(
                 }
                 // TMDB series returned 0 episodes -> try Addon meta fallback
                 val fallbackLookupId = tmdbDetail.item.imdbId ?: item.imdbId ?: item.id
-                val addonFallback = addonRepository.fetchMeta(item.type, fallbackLookupId)
+                val addonFallback = addonRepository.fetchMeta(item.type, fallbackLookupId, rawType = item.rawType)
                 if (addonFallback != null && addonFallback.episodes.isNotEmpty()) {
                     val merged = tmdbDetail.copy(
                         episodes = addonFallback.episodes,
@@ -1073,7 +1132,7 @@ class QuernRepository(
         }
 
         // 3. Stremio Addon Protocol meta (parallel with per-addon timeout, preferring results with episodes)
-        val addonDetail = addonRepository.fetchMeta(item.type, item.id)
+        val addonDetail = addonRepository.fetchMeta(item.type, item.id, rawType = item.rawType)
         if (addonDetail != null) {
             if (item.type != MediaType.SERIES || addonDetail.episodes.isNotEmpty()) {
                 storeInCache(addonDetail)
@@ -1151,50 +1210,10 @@ class QuernRepository(
     suspend fun loadStreamsAndSubtitles(
         detail: MediaDetail,
         episodeId: String? = null
-    ): Pair<List<StreamSource>, List<SubtitleTrack>> = coroutineScope {
-        val item = detail.item
-        val targetId = episodeId ?: item.imdbId ?: item.id
-
-        val serverStreamsTask = async {
-            if (!item.sourceId.isNullOrBlank() && item.origin in setOf(
-                    SourceOrigin.JELLYFIN, SourceOrigin.EMBY, SourceOrigin.PLEX, SourceOrigin.WEBDAV
-                )
-            ) {
-                serverManager.getStreams(item.sourceId, episodeId ?: item.id)
-            } else {
-                emptyList()
-            }
-        }
-
-        val addonLookupId = when {
-            episodeId != null && !episodeId.startsWith("srv:") -> episodeId
-            !item.imdbId.isNullOrBlank() -> item.imdbId
-            !item.id.startsWith("srv:") && !item.id.startsWith("dav:") -> item.id
-            else -> null
-        }
-
-        val addonStreamsTask = async {
-            if (addonLookupId != null) {
-                addonRepository.fetchAggregatedStreams(item.type, addonLookupId)
-            } else {
-                emptyList()
-            }
-        }
-
-        val subtitlesTask = async {
-            if (addonLookupId != null) {
-                addonRepository.fetchAggregatedSubtitles(item.type, addonLookupId)
-            } else {
-                emptyList()
-            }
-        }
-
-        val allStreams = serverStreamsTask.await() + addonStreamsTask.await()
-        val embeddedSubs = allStreams.flatMap { it.subtitles }
-        val allSubtitles = (subtitlesTask.await() + embeddedSubs).distinctBy { it.url }
-
-        allStreams to allSubtitles
-    }
+    ): Pair<List<StreamSource>, List<SubtitleTrack>> = loadPlaybackSources(
+        detail, episodeId, serverManager::getStreams,
+        addonRepository::fetchAggregatedStreams, addonRepository::fetchAggregatedSubtitles
+    )
 
     /**
      * Loads streams progressively as each server/addon responds without blocking on subtitles
@@ -1246,7 +1265,7 @@ class QuernRepository(
 
         val addonJob = launch {
             if (addonLookupId != null) {
-                addonRepository.fetchStreamsProgressive(item.type, addonLookupId) { latest ->
+                addonRepository.fetchStreamsProgressive(item.type, addonLookupId, rawType = item.rawType) { latest ->
                     mutex.withLock { addonStreams = latest }
                     emitMergedStreams()
                 }
@@ -1255,8 +1274,9 @@ class QuernRepository(
 
         val subsJob = launch {
             if (addonLookupId != null) {
-                val subs = runSuspendCatching { addonRepository.fetchAggregatedSubtitles(item.type, addonLookupId) }
-                    .getOrDefault(emptyList())
+                val subs = runSuspendCatching {
+                    addonRepository.fetchAggregatedSubtitles(item.type, addonLookupId, rawType = item.rawType)
+                }.getOrDefault(emptyList())
                 if (subs.isNotEmpty()) {
                     val mergedSubs = mutex.withLock {
                         externalSubs = subs
@@ -1272,6 +1292,22 @@ class QuernRepository(
         // Wait briefly for subtitles only if already finishing; streams are already shown
         subsJob.join()
     }
+
+    suspend fun fetchDiscoverCatalogPage(
+        entry: DiscoverCatalogEntry,
+        selection: DiscoverSelection,
+        skip: Int?
+    ): com.quern.app.data.addons.CatalogFetchResult = if (entry.addon == null) {
+        tmdbClient.fetchDiscoverPage(selection, entry.rawType, skip ?: 1)
+    } else addonRepository.fetchDiscoverCatalogPage(
+        addon = entry.addon,
+        rawType = entry.rawType,
+        catalogId = entry.catalog.id,
+        genre = DiscoverPolicy.resolveGenreParamForCatalog(entry, selection),
+        skip = skip,
+        extraParams = DiscoverPolicy.buildExtraParamsForCatalog(entry, selection),
+        useKnownIds = selection.selectedLanguage != null
+    )
 }
 
 private data class RankedStreamCandidate(
@@ -1354,3 +1390,71 @@ internal fun hashSourceMemoryId(value: String): String =
     MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+/**
+ * Pure streaming scheduler for Home catalog rows.
+ * - Launches the first [initialBatchSize] tasks concurrently and emits an ordered snapshot as soon
+ *   as each task returns non-empty rows, so a slow or failed catalog delays only its own row.
+ * - Keeps the exact order of [orderedTasks] (saved row order first, then default order).
+ * - Streams remaining tasks in chunks of [backgroundBatchSize] (skipped when [skipBackgroundBatches]
+ *   is true, e.g. Safe Mode).
+ */
+internal suspend fun <T> streamHomeTasksProgressive(
+    orderedTasks: List<T>,
+    initialBatchSize: Int,
+    backgroundBatchSize: Int,
+    skipBackgroundBatches: Boolean,
+    fetchTask: suspend (T) -> List<CatalogRow>,
+    onRowsUpdated: (rows: List<CatalogRow>, isComplete: Boolean) -> Unit
+) = coroutineScope {
+    if (orderedTasks.isEmpty()) {
+        onRowsUpdated(emptyList(), true)
+        return@coroutineScope
+    }
+    val lock = Any()
+    val slots = arrayOfNulls<List<CatalogRow>>(orderedTasks.size)
+
+    fun buildOrderedSnapshot(): List<CatalogRow> {
+        val out = ArrayList<CatalogRow>()
+        for (slot in slots) {
+            if (slot != null) out.addAll(slot)
+        }
+        return out
+    }
+
+    suspend fun runStreamingBatch(indices: List<Int>, isFinalBatch: Boolean) {
+        var emittedAnything = false
+        coroutineScope {
+            for (idx in indices) {
+                launch {
+                    val rows = fetchTask(orderedTasks[idx])
+                    if (rows.isNotEmpty()) {
+                        val snapshot = synchronized(lock) {
+                            slots[idx] = rows
+                            emittedAnything = true
+                            buildOrderedSnapshot()
+                        }
+                        onRowsUpdated(snapshot, false)
+                    }
+                }
+            }
+        }
+        if (isFinalBatch || !emittedAnything) {
+            val snapshot = synchronized(lock) { buildOrderedSnapshot() }
+            onRowsUpdated(snapshot, isFinalBatch)
+        }
+    }
+
+    val firstCount = minOf(initialBatchSize.coerceAtLeast(1), orderedTasks.size)
+    val firstIndices = (0 until firstCount).toList()
+    val remainingChunks = if (skipBackgroundBatches || firstCount >= orderedTasks.size) {
+        emptyList()
+    } else {
+        (firstCount until orderedTasks.size).chunked(backgroundBatchSize.coerceAtLeast(1))
+    }
+
+    runStreamingBatch(firstIndices, isFinalBatch = remainingChunks.isEmpty())
+    remainingChunks.forEachIndexed { chunkIdx, chunk ->
+        runStreamingBatch(chunk, isFinalBatch = chunkIdx == remainingChunks.lastIndex)
+    }
+}

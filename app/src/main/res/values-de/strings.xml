@@ -296,7 +296,8 @@
     <string name="search_placeholder">Filme &amp; Serien in deinen Addons suchen…</string>
     <string name="search_button">Suchen</string>
     <string name="search_no_results">Keine Ergebnisse für \"%1$s\".</string>
-    <string name="search_prompt">Titel eingeben und Suchen drücken.</string>
+    <string name="search_connection_error">Suche fehlgeschlagen. Prüfe deine Verbindung.</string>
+    <string name="search_prompt">Titel zum Suchen eingeben.</string>
 
     <!-- Library Screen -->
     <string name="library_title">Mediathek &amp; Cloud</string>
@@ -404,6 +405,21 @@
     <string name="detail_filter_cached">⚡ Im Cache</string>
     <string name="detail_active_sources_count">Aktive Quellen • %1$d Streams</string>
     <string name="detail_filtered_sources_count">%1$s • %2$d Streams</string>
+    <string name="episode_short_tag">S%1$dE%2$d</string>
+    <string name="season_short_tag">S%1$d</string>
+    <string name="episode_only_tag">E%1$d</string>
+    <plurals name="detail_streams_count">
+        <item quantity="one">%1$d Quelle</item>
+        <item quantity="other">%1$d Quellen</item>
+    </plurals>
+    <plurals name="detail_active_sources_count">
+        <item quantity="one">Aktive Quellen • %1$d Quelle</item>
+        <item quantity="other">Aktive Quellen • %1$d Quellen</item>
+    </plurals>
+    <plurals name="detail_filtered_sources_count">
+        <item quantity="one">%1$s • %2$d Quelle</item>
+        <item quantity="other">%1$s • %2$d Quellen</item>
+    </plurals>
     <string name="detail_subtitles_ready">%1$d Untertitel bereit</string>
     <string name="detail_fetching_streams">Suche Streams in Addons, Debrid &amp; Servern…</string>
     <string name="detail_no_matching_streams">Keine passenden Streams für diesen Filter.</string>
@@ -865,4 +881,27 @@
     <string name="backup_wrong_password">Falsches Passwort oder beschädigte Datei. Nichts wurde geändert.</string>
     <string name="backup_aborted">Ersetzen abgebrochen. Nichts wurde geändert. Prüfe diesen Bereich</string>
     <string name="backup_interrupted">Wiederherstellung unterbrochen. Uploads pausiert bis zum erneuten Ersetzen. Fehlgeschlagener Bereich</string>
+    <!-- Discover -->
+    <string name="discover_title">Entdecken</string>
+    <string name="discover_type_movies">Filme</string>
+    <string name="discover_type_series">Serien</string>
+    <string name="discover_type_anime">Anime</string>
+    <string name="discover_filter_addons">Addons</string>
+    <string name="discover_filter_genre">Genre</string>
+    <string name="discover_filter_language">Sprache</string>
+    <string name="discover_filter_all">Alle</string>
+    <string name="discover_no_catalogs_title">Keine Kataloge verfügbar</string>
+    <string name="discover_no_catalogs_body">Entdecken nutzt die Kataloge deiner installierten Addons. Füge in den Einstellungen eins hinzu.</string>
+    <string name="discover_open_addons">Addons &amp; Kataloge</string>
+    <string name="discover_load_failed_title">Katalog konnte nicht geladen werden</string>
+    <string name="discover_load_failed_body">Prüfe deine Verbindung und versuche es erneut.</string>
+    <string name="discover_next_page_failed">Weitere Titel konnten nicht geladen werden.</string>
+    <string name="discover_retry">Erneut versuchen</string>
+    <string name="discover_no_results_title">Keine Titel gefunden</string>
+    <string name="discover_no_results_body">Dieser Katalog hat keine Titel geliefert.</string>
+    <string name="discover_no_results_genre_hint">Wähle ein anderes Genre.</string>
+    <string name="discover_change_genre">Genre ändern</string>
+    <string name="discover_choose_language_title">Sprache wählen</string>
+    <string name="discover_choose_language_body">Deine Addons haben keine Kataloge für diesen Bereich. Wähle eine Sprache, um Titel anzuzeigen.</string>
+    <string name="discover_choose_language_action">Sprache wählen</string>
 </resources>

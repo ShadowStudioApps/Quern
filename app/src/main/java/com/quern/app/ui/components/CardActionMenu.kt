@@ -49,6 +49,9 @@ import com.quern.app.player.SeriesPlaybackPolicy
 import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LumaGreen
 import com.quern.app.ui.theme.LumaRose
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import com.quern.app.ui.theme.formatEpisodeTagForDisplay
 import com.quern.app.ui.theme.qString
 
 sealed class CardActionTarget {
@@ -100,7 +103,7 @@ object CardActionMenuPolicy {
     fun dialogTitle(target: CardActionTarget): String = when (target) {
         is CardActionTarget.Poster -> target.item.title
         is CardActionTarget.ContinueWatching -> {
-            val tag = if (target.progress.type == MediaType.SERIES) target.progress.homeEpisodeTag() else null
+            val tag = if (target.progress.isEpisodic) target.progress.homeEpisodeTag() else null
             if (!tag.isNullOrBlank()) "${target.progress.title} · $tag" else target.progress.title
         }
     }
@@ -152,12 +155,13 @@ fun CardActionMenuDialog(
         runCatching { firstFocus.requestFocus() }
     }
 
+    val isArabicUi = LocalLayoutDirection.current == LayoutDirection.Rtl
     QuernAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = palette.surfaceElevated,
         title = {
             Text(
-                text = title,
+                text = formatEpisodeTagForDisplay(title, isArabicUi),
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
                 maxLines = 2,

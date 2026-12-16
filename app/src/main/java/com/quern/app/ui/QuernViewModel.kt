@@ -38,6 +38,13 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import com.quern.app.data.DiscoveryAndLanguageHelper
+import com.quern.app.data.DiscoverCatalogEntry
+import com.quern.app.data.DiscoverPageState
+import com.quern.app.data.DiscoverPagingController
+import com.quern.app.data.DiscoverPolicy
+import com.quern.app.data.DiscoverSelection
+import com.quern.app.data.SavedDiscoverChoice
+import com.quern.app.data.local.DiscoverChoiceStore
 import com.quern.app.data.QuernRepository
 import com.quern.app.data.SourceSelectionReason
 import com.quern.app.data.SourceStreamGuard
@@ -349,6 +356,7 @@ class QuernViewModel(
                     resumeMetaJob?.cancel()
                     resumeMetaJob = null
                     searchCoordinator.onProfileChanged(profileId)
+                    onDiscoverProfileChanged()
                     refreshHome()
                 }
         }
@@ -613,6 +621,179 @@ class QuernViewModel(
     ) { list, resetPending -> if (resetPending) emptyList() else list }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    // ---- Discover (Step 1: enabled addons only, lazy — never fetches until opened) ----
+    private val discoverChoiceStore: DiscoverChoiceStore? by lazy {
+        appContext?.let {
+            DiscoverChoiceStore(
+                context = it,
+                json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+            )
+        }
+    }
+
+    private val discoverPagingController = DiscoverPagingController(
+        scope = viewModelScope,
+        fetcher = { entry, selection, skip ->
+            repository.fetchDiscoverCatalogPage(entry, selection, skip)
+        }
+    )
+
+    private val _tmdbConfig = MutableStateFlow(
+        if (syncEngine.hasPendingAccountReset()) TmdbConfig() else repository.tmdbClient.getConfig()
+    )
+    val tmdbConfig: StateFlow<TmdbConfig> = _tmdbConfig.asStateFlow()
+
+    val discoverCatalogsByType: StateFlow<Map<String, List<DiscoverCatalogEntry>>> =
+        combine(addons, tmdbConfig) { installed, config ->
+            DiscoverPolicy.buildCatalogsByType(installed, config.isConfigured)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    private val _discoverSelection = MutableStateFlow<DiscoverSelection?>(null)
+    val discoverSelection: StateFlow<DiscoverSelection?> = _discoverSelection.asStateFlow()
+
+    val discoverPageState: StateFlow<DiscoverPageState> = discoverPagingController.state
+
+    private var discoverHasFetched: Boolean = false
+    private var discoverLastHideUnreleased: Boolean = false
+    private var discoverLastLoadedSelection: DiscoverSelection? = null
+    private var discoverLastLoadedSignature: String? = null
+
+    private fun onDiscoverProfileChanged() {
+        discoverPagingController.cancelAndClear()
+        _discoverSelection.value = null
+        discoverHasFetched = false
+        discoverLastLoadedSelection = null
+        discoverLastLoadedSignature = null
+    }
+
+    fun onDiscoverOpened() {
+        viewModelScope.launch {
+            val currentAddons = addons.value.ifEmpty {
+                runSuspendCatching { repository.addonRepository.getEnabledAddons() }.getOrDefault(emptyList())
+            }
+            val catalogsByType = DiscoverPolicy.buildCatalogsByType(currentAddons, tmdbConfig.value.isConfigured)
+            if (catalogsByType.isEmpty()) {
+                _discoverSelection.value = null
+                discoverPagingController.cancelAndClear()
+                discoverHasFetched = false
+                discoverLastLoadedSelection = null
+                discoverLastLoadedSignature = null
+                return@launch
+            }
+            val profileId = settingsStore.settings.value.activeProfile.id
+            val hideUnreleased = appSettings.value.hideUnreleasedContent
+            val existingSel = _discoverSelection.value
+
+            val resolved = if (existingSel != null && existingSel.typeKey in catalogsByType) {
+                DiscoverPolicy.sanitizeSelection(
+                    catalogsByType = catalogsByType,
+                    typeKey = existingSel.typeKey,
+                    desiredAddonKey = existingSel.selectedAddonKey,
+                    desiredGenre = existingSel.selectedGenre,
+                    desiredLanguage = existingSel.selectedLanguage
+                )
+            } else {
+                DiscoverPolicy.resolveInitialSelection(
+                    catalogsByType = catalogsByType,
+                    saved = discoverChoiceStore?.load(profileId)
+                )
+            } ?: return@launch
+
+            val activeEntries = DiscoverPolicy.activeCatalogsForSelection(catalogsByType, resolved)
+            val signature = DiscoverPolicy.activeCatalogsSignature(activeEntries)
+
+            val needLoad = !discoverHasFetched ||
+                discoverLastLoadedSelection != resolved ||
+                discoverLastHideUnreleased != hideUnreleased ||
+                discoverLastLoadedSignature != signature
+
+            _discoverSelection.value = resolved
+            if (needLoad) {
+                startDiscoverLoad(catalogsByType, resolved, hideUnreleased, persistChoice = false)
+            }
+        }
+    }
+
+    fun selectDiscoverType(typeKey: String) {
+        val catalogsByType = discoverCatalogsByType.value
+        val cur = _discoverSelection.value ?: return
+        if (cur.typeKey == typeKey) return
+        val next = DiscoverPolicy.onTypeChanged(catalogsByType, cur, typeKey)
+        applyDiscoverSelection(catalogsByType, next)
+    }
+
+    fun selectDiscoverAddon(addonKey: String?) {
+        val catalogsByType = discoverCatalogsByType.value
+        val cur = _discoverSelection.value ?: return
+        if (cur.selectedAddonKey == addonKey) return
+        val next = DiscoverPolicy.onAddonChanged(catalogsByType, cur, addonKey)
+        applyDiscoverSelection(catalogsByType, next)
+    }
+
+    fun selectDiscoverGenre(genre: String?) {
+        val catalogsByType = discoverCatalogsByType.value
+        val cur = _discoverSelection.value ?: return
+        if (cur.selectedGenre == genre) return
+        val next = cur.copy(selectedGenre = genre)
+        applyDiscoverSelection(catalogsByType, next)
+    }
+
+    fun selectDiscoverLanguage(language: String?) {
+        val catalogsByType = discoverCatalogsByType.value
+        val cur = _discoverSelection.value ?: return
+        if (cur.selectedLanguage == language) return
+        val next = DiscoverPolicy.onLanguageChanged(catalogsByType, cur, language)
+        applyDiscoverSelection(catalogsByType, next)
+    }
+
+    fun loadMoreDiscover() {
+        discoverPagingController.loadNextPage()
+    }
+
+    fun retryDiscover() {
+        discoverPagingController.retry()
+    }
+
+    private fun applyDiscoverSelection(
+        catalogsByType: Map<String, List<DiscoverCatalogEntry>>,
+        next: DiscoverSelection
+    ) {
+        _discoverSelection.value = next
+        startDiscoverLoad(
+            catalogsByType = catalogsByType,
+            selection = next,
+            hideUnreleased = appSettings.value.hideUnreleasedContent,
+            persistChoice = true
+        )
+    }
+
+    private fun startDiscoverLoad(
+        catalogsByType: Map<String, List<DiscoverCatalogEntry>>,
+        selection: DiscoverSelection,
+        hideUnreleased: Boolean,
+        persistChoice: Boolean
+    ) {
+        val activeEntries = DiscoverPolicy.activeCatalogsForSelection(catalogsByType, selection)
+        if (persistChoice) {
+            val profileId = settingsStore.settings.value.activeProfile.id
+            discoverChoiceStore?.save(
+                profileId = profileId,
+                choice = SavedDiscoverChoice(
+                    typeKey = selection.typeKey,
+                    addonKey = selection.selectedAddonKey,
+                    genre = selection.selectedGenre,
+                    language = selection.selectedLanguage
+                )
+            )
+        }
+        discoverHasFetched = true
+        discoverLastLoadedSelection = selection
+        discoverLastHideUnreleased = hideUnreleased
+        discoverLastLoadedSignature = DiscoverPolicy.activeCatalogsSignature(activeEntries)
+        discoverPagingController.loadChoice(activeEntries, selection, hideUnreleased)
+    }
+
     val continueWatching: StateFlow<List<WatchProgress>> = combine(
         repository.continueWatching,
         syncEngine.accountResetPending
@@ -734,6 +915,22 @@ class QuernViewModel(
     val searchQuery: StateFlow<String> = searchCoordinator.searchQuery
     val searchResults: StateFlow<List<MediaItem>> = searchCoordinator.searchResults
     val isSearching: StateFlow<Boolean> = searchCoordinator.isSearching
+    val completedSearchQuery: StateFlow<String?> = searchCoordinator.completedQuery
+    val searchError: StateFlow<Boolean> = searchCoordinator.searchError
+
+    init {
+        viewModelScope.launch {
+            combine(
+                addons.map { list -> list.map { "${it.manifestUrl}:${it.enabled}:${it.priority}:${it.manifest.version}" } }.distinctUntilChanged(),
+                mediaServers.map { list -> list.map { "${it.id}:${it.enabled}" } }.distinctUntilChanged(),
+                accountState.map { it.userId }.distinctUntilChanged()
+            ) { _, _, _ -> Unit }
+                .drop(1)
+                .collect {
+                    searchCoordinator.clearCache()
+                }
+        }
+    }
 
     private val _detailState = MutableStateFlow(DetailUiState())
     val detailState: StateFlow<DetailUiState> = _detailState.asStateFlow()
@@ -766,10 +963,6 @@ class QuernViewModel(
     private val _webDavEntries = MutableStateFlow<List<WebDavEntry>>(emptyList())
     val webDavEntries: StateFlow<List<WebDavEntry>> = _webDavEntries.asStateFlow()
 
-    private val _tmdbConfig = MutableStateFlow(
-        if (syncEngine.hasPendingAccountReset()) TmdbConfig() else repository.tmdbClient.getConfig()
-    )
-    val tmdbConfig: StateFlow<TmdbConfig> = _tmdbConfig.asStateFlow()
 
     private val _traktState = MutableStateFlow(
         if (syncEngine.hasPendingAccountReset()) TraktAuthState() else repository.traktClient.getState()
@@ -1009,7 +1202,7 @@ class QuernViewModel(
         val state = _detailState.value
         val detail = state.detail ?: return
         val currentEp = state.selectedEpisode ?: return
-        if (detail.item.type != MediaType.SERIES) return
+        if (!detail.isEpisodic) return
         val nextEp = findNextEpisode(detail, currentEp) ?: return
         if (preparedNextEpisode?.forEpisodeId == currentEp.id || nextEpisodePreloadJob?.isActive == true) {
             return
@@ -1390,16 +1583,51 @@ class QuernViewModel(
         )
     }
 
+    fun setSearchGridFocused(focused: Boolean) {
+        searchCoordinator.setGridHasFocus(focused)
+    }
+
     fun updateSearchQuery(query: String) {
         searchCoordinator.updateQuery(query)
+        if (query.isNotBlank()) {
+            triggerStreamingSearch(query = query, immediate = false, forceRefresh = false)
+        }
     }
 
     fun performSearch() {
-        searchCoordinator.performRegularSearch(
+        val current = searchCoordinator.searchQuery.value
+        if (current.isBlank()) {
+            searchCoordinator.updateQuery("")
+            return
+        }
+        triggerStreamingSearch(query = current, immediate = true, forceRefresh = false)
+    }
+
+    fun retrySearch() {
+        val current = searchCoordinator.searchQuery.value
+        if (current.isBlank()) return
+        triggerStreamingSearch(query = current, immediate = true, forceRefresh = true)
+    }
+
+    private fun triggerStreamingSearch(
+        query: String,
+        immediate: Boolean,
+        forceRefresh: Boolean
+    ) {
+        val hasServersOrTmdb = mediaServers.value.any { it.enabled } || repository.tmdbClient.getConfig().isConfigured
+        searchCoordinator.performStreamingSearch(
             scope = viewModelScope,
+            query = query,
             isResetPending = syncEngine.hasPendingAccountReset(),
-            fetchRemote = { q ->
-                repository.searchEverywhere(q)
+            immediate = immediate,
+            forceRefresh = forceRefresh,
+            hasServersOrTmdb = hasServersOrTmdb,
+            fetchServersStreaming = { q, onPartial ->
+                repository.serverManager.searchAllStreaming(q, onServerItems = onPartial)
+            },
+            fetchTmdb = { q -> repository.tmdbClient.searchResult(q) },
+            fetchAddonsStreaming = { q, onPartial ->
+                repository.addonRepository.searchCatalogsStreaming(q, onCatalogItems = onPartial)
             },
             fetchLocalArabicMatches = { q ->
                 (favorites.value + _homeRows.value.flatMap { it.items })
@@ -1498,7 +1726,8 @@ class QuernViewModel(
                     val explicitEpisode = preferredEpisodeId?.let { epId ->
                         detail.episodes.firstOrNull { it.id == epId }
                     }
-                    val resumedEpisode = explicitEpisode ?: if (detail.item.type == MediaType.SERIES) {
+                    val hasEpisodes = detail.item.type == MediaType.SERIES || detail.episodes.isNotEmpty()
+                    val resumedEpisode = explicitEpisode ?: if (hasEpisodes) {
                         val seriesPrefix = detail.item.imdbId ?: detail.item.id
                         val matchingHistory = historyList.firstOrNull { hp ->
                             hp.episodeId != null && (
@@ -1527,7 +1756,7 @@ class QuernViewModel(
                         ?: preferredSeason.takeIf { it in detail.seasons }
                         ?: detail.seasons.firstOrNull()
                         ?: 1
-                    val selectedEpisode = resumedEpisode ?: if (detail.item.type == MediaType.SERIES) {
+                    val selectedEpisode = resumedEpisode ?: if (hasEpisodes) {
                         detail.episodesForSeason(selectedSeason).firstOrNull()
                     } else {
                         null
@@ -1887,15 +2116,16 @@ class QuernViewModel(
         val expectedRuntimeMinutes = ep?.runtimeMinutes?.takeIf { it > 0 }
             ?: SourceStreamGuard.parseRuntimeMinutes(detail.runtime)
             ?: SourceStreamGuard.parseRuntimeMinutes(detail.item.runtime)
+        val effectiveMediaType = if (detail.isEpisodic || ep != null) MediaType.SERIES else detail.item.type
         val savedIntroTimings = ep?.id?.let { seriesSkipStore?.getEpisodeIntro(it) }
         val savedSeriesIntroTimings = seriesSkipKeyFor(
-            mediaType = detail.item.type,
+            mediaType = effectiveMediaType,
             imdbId = detail.item.imdbId,
             titleId = detail.item.id,
             contentId = contentKey
         )?.let { seriesSkipStore?.get(it) }
         val savedSeriesPref = seriesPreferenceFor(
-            mediaType = detail.item.type,
+            mediaType = effectiveMediaType,
             imdbId = detail.item.imdbId,
             titleId = detail.item.id,
             contentId = contentKey
@@ -1904,7 +2134,8 @@ class QuernViewModel(
             contentId = contentKey,
             title = detail.item.title,
             subtitle = epLabel ?: detail.item.year,
-            mediaType = detail.item.type,
+            mediaType = effectiveMediaType,
+            rawType = detail.item.rawType,
             imdbId = com.quern.app.data.metadata.IntroDbClient.extractImdbId(
                 detail.item.imdbId,
                 detail.item.id,
@@ -2338,14 +2569,15 @@ class QuernViewModel(
             progress = WatchProgress(
                 contentId = req.contentId,
                 title = req.title,
-                type = req.mediaType,
+                type = req.rawType?.let { MediaType.fromStremio(it) } ?: req.mediaType,
                 posterUrl = req.posterUrl,
                 backdropUrl = req.backdropUrl,
                 positionMs = positionMs,
                 durationMs = durationMs,
                 episodeId = req.episodeId,
                 episodeLabel = req.subtitle,
-                lastStreamUrl = req.stream.url
+                lastStreamUrl = req.stream.url,
+                rawType = req.rawType
             ),
             extraProfileIds = extraProfiles
         )
@@ -2398,7 +2630,7 @@ class QuernViewModel(
 
     fun resumeWatchProgress(progress: WatchProgress): Boolean {
         // For a finished series episode, fall back to Details so it selects the next episode at 0.
-        if (progress.type == MediaType.SERIES &&
+        if (progress.isEpisodic &&
             SourceStreamGuard.isFinishedProgress(progress.positionMs, progress.durationMs)
         ) {
             return false
@@ -2414,16 +2646,17 @@ class QuernViewModel(
         } else {
             emptyMap()
         }
+        val effectiveMediaType = progress.playbackType
         val resumeImdbId = progress.contentId.substringBefore(":").takeIf { it.startsWith("tt") }
         val savedIntroTimings = progress.episodeId?.let { seriesSkipStore?.getEpisodeIntro(it) }
         val savedSeriesIntroTimings = seriesSkipKeyFor(
-            mediaType = progress.type,
+            mediaType = effectiveMediaType,
             imdbId = resumeImdbId,
             titleId = null,
             contentId = progress.contentId
         )?.let { seriesSkipStore?.get(it) }
         val savedSeriesPref = seriesPreferenceFor(
-            mediaType = progress.type,
+            mediaType = effectiveMediaType,
             imdbId = resumeImdbId,
             titleId = null,
             contentId = progress.contentId
@@ -2449,7 +2682,8 @@ class QuernViewModel(
             contentId = progress.contentId,
             title = progress.title,
             subtitle = progress.episodeLabel,
-            mediaType = progress.type,
+            mediaType = effectiveMediaType,
+            rawType = progress.rawType,
             imdbId = resumeImdbId,
             posterUrl = progress.posterUrl,
             backdropUrl = progress.backdropUrl,
@@ -2475,7 +2709,7 @@ class QuernViewModel(
         // without delaying playback start.
         resumeMetaJob?.cancel()
         val targetSessionId = request.sessionId
-        if (progress.type == MediaType.SERIES) {
+        if (progress.isEpisodic) {
             resumeMetaJob = viewModelScope.launch {
                 val detail = runSuspendCatching {
                     val id = progress.contentId
@@ -2508,16 +2742,17 @@ class QuernViewModel(
                     ?: SourceStreamGuard.parseRuntimeMinutes(detail.item.runtime)
                 val hydratedEpIntro = active.episodeIntroTimings
                     ?: resolvedEpId?.let { seriesSkipStore?.getEpisodeIntro(it) }
+                val hydratedMediaType = if (detail.isEpisodic) MediaType.SERIES else detail.item.type
                 val hydratedSeriesIntro = active.seriesIntroTimings
                     ?: seriesSkipKeyFor(
-                        mediaType = detail.item.type,
+                        mediaType = hydratedMediaType,
                         imdbId = resolvedImdb,
                         titleId = detail.item.id,
                         contentId = active.contentId
                     )?.let { seriesSkipStore?.get(it) }
                 val hydratedSeriesPref = active.seriesPreference
                     ?: seriesPreferenceFor(
-                        mediaType = detail.item.type,
+                        mediaType = hydratedMediaType,
                         imdbId = resolvedImdb,
                         titleId = detail.item.id,
                         contentId = active.contentId
@@ -2583,7 +2818,7 @@ class QuernViewModel(
         onCompleted: (stayedInContinueWatching: Boolean) -> Unit = {}
     ) {
         viewModelScope.launch {
-            val detailItem = if (progress.type == MediaType.SERIES) {
+            val detailItem = if (progress.isEpisodic) {
                 SeriesPlaybackPolicy.continueWatchingDetailItem(progress)
             } else null
             val priorSeriesHistory = if (detailItem != null) {

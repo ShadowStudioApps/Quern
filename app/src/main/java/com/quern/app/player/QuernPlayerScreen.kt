@@ -197,6 +197,7 @@ import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LumaCyan
 import com.quern.app.ui.theme.LumaGreen
 import com.quern.app.ui.theme.LumaRed
+import com.quern.app.ui.theme.formatEpisodeTagForDisplay
 import com.quern.app.ui.theme.qString
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -211,6 +212,7 @@ data class PlaybackRequest(
     val title: String,
     val subtitle: String? = null,
     val mediaType: MediaType = MediaType.MOVIE,
+    val rawType: String? = null,
     val imdbId: String? = null,
     val posterUrl: String? = null,
     val backdropUrl: String? = null,
@@ -2513,8 +2515,10 @@ fun QuernPlayerScreen(
                 )
 
                 // Top-Start Title Block (Title + Stream Meta + ExoPlayer pill), capped at 60% width
-                val headlineTitle = if (!compactEpisodeCode.isNullOrBlank()) {
-                    "${bidiIsolate(request.title)} · $compactEpisodeCode"
+                val isRtlPlayer = LocalLayoutDirection.current == LayoutDirection.Rtl
+                val displayEpisodeCode = compactEpisodeCode?.let { formatEpisodeTagForDisplay(it, isRtlPlayer) }
+                val headlineTitle = if (!displayEpisodeCode.isNullOrBlank()) {
+                    "${bidiIsolate(request.title)} · $displayEpisodeCode"
                 } else {
                     bidiIsolate(request.title)
                 }

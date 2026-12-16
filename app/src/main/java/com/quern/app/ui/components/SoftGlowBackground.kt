@@ -393,7 +393,7 @@ fun upgradeTmdbBackdropUrl(url: String, minWidthPx: Int): String {
 class DetailScrimTransformation(
     private val isRtl: Boolean
 ) : Transformation {
-    override val cacheKey: String = "DetailScrim1_$isRtl"
+    override val cacheKey: String = "DetailScrim2_$isRtl"
 
     override suspend fun transform(input: Bitmap, size: coil.size.Size): Bitmap {
         val w = input.width.coerceAtLeast(1)
@@ -409,12 +409,12 @@ class DetailScrimTransformation(
         p.shader = LinearGradient(
             s0, 0f, s1, 0f,
             intArrayOf(
+                android.graphics.Color.argb(236, 4, 6, 10),
                 android.graphics.Color.argb(214, 4, 6, 10),
-                android.graphics.Color.argb(176, 4, 6, 10),
-                android.graphics.Color.argb(72, 4, 6, 10),
-                android.graphics.Color.TRANSPARENT
+                android.graphics.Color.argb(136, 4, 6, 10),
+                android.graphics.Color.argb(32, 4, 6, 10)
             ),
-            floatArrayOf(0f, 0.34f, 0.58f, 0.80f),
+            floatArrayOf(0f, 0.42f, 0.64f, 0.86f),
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
@@ -424,10 +424,10 @@ class DetailScrimTransformation(
             0f, 0f, 0f, h.toFloat(),
             intArrayOf(
                 android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.argb(126, 4, 6, 10),
-                android.graphics.Color.argb(226, 4, 6, 10)
+                android.graphics.Color.argb(172, 4, 6, 10),
+                android.graphics.Color.argb(242, 4, 6, 10)
             ),
-            floatArrayOf(0.52f, 0.78f, 1f),
+            floatArrayOf(0.42f, 0.70f, 1f),
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)

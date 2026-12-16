@@ -136,6 +136,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
@@ -230,6 +231,11 @@ import com.quern.app.ui.components.isTvHardware
 import com.quern.app.ui.components.parseAvailableUpdateNotes
 import com.quern.app.ui.components.parseReleaseEntries
 import com.quern.app.ui.components.quernSwitchColors
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
+import com.quern.app.ui.components.TvTextFieldPolicy
+import com.quern.app.ui.components.TvTextFieldState
 import com.quern.app.ui.components.SafeFocusRequester
 import com.quern.app.ui.components.safeFocusRequester
 import com.quern.app.ui.components.tvClickable
@@ -1271,7 +1277,7 @@ fun SettingsScreen(
                 val compactNavBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 LazyColumn(
                     state = screenMemory?.settingsRailListState ?: rememberLazyListState(),
-                    contentPadding = PaddingValues(top = 12.dp, bottom = compactNavBarBottom + 108.dp),
+                    contentPadding = PaddingValues(top = 12.dp, bottom = compactNavBarBottom + 132.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(SettingsGroup.entries, key = { it.name }) { group ->
@@ -1326,6 +1332,7 @@ private fun SettingsSectionHeaderBar(
 ) {
     val palette = LocalQuernPalette.current
     val isTvLayout = LocalQuernLayout.current == QuernLayoutClass.TV
+    val isCompact = LocalQuernLayout.current == QuernLayoutClass.COMPACT
     var resetFocused by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
     val resetBtnFocus = remember { FocusRequester() }
@@ -1337,30 +1344,34 @@ private fun SettingsSectionHeaderBar(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = title,
-                    color = LumaTextPrimary,
-                    fontSize = 23.sp,
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.Bold
-                )
-                if (isModified) {
-                    Surface(
-                        color = palette.accent.copy(alpha = 0.22f),
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, palette.focusRing.copy(alpha = 0.7f))
-                    ) {
+            if (!isCompact || isModified) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (!isCompact) {
                         Text(
-                            text = qString(R.string.settings_changed_badge),
-                            color = palette.focusRing,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            text = title,
+                            color = LumaTextPrimary,
+                            fontSize = 23.sp,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold
                         )
+                    }
+                    if (isModified) {
+                        Surface(
+                            color = palette.accent.copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, palette.focusRing.copy(alpha = 0.7f))
+                        ) {
+                            Text(
+                                text = qString(R.string.settings_changed_badge),
+                                color = palette.focusRing,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1492,7 +1503,7 @@ private fun AppearanceSectionPane(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = if (isCompact) navBarBottom + 104.dp else 96.dp),
+        contentPadding = PaddingValues(bottom = if (isCompact) navBarBottom + 136.dp else 96.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         rememberedSettingsItem(screenMemory, group, "header", 0) {
@@ -2061,7 +2072,7 @@ private fun PlaybackSectionPane(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = if (isCompact) navBarBottom + 104.dp else 96.dp),
+        contentPadding = PaddingValues(bottom = if (isCompact) navBarBottom + 136.dp else 96.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         rememberedSettingsItem(screenMemory, SettingsGroup.PLAYBACK, "header", 0) {
@@ -2542,7 +2553,7 @@ private fun SystemSectionPane(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = if (isCompact) navBarBottom + 104.dp else 96.dp),
+        contentPadding = PaddingValues(bottom = if (isCompact) navBarBottom + 136.dp else 96.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         rememberedSettingsItem(screenMemory, group, "header", 0) {
@@ -3623,7 +3634,7 @@ private fun SettingsSubPageContent(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = if (isCompact) navBarBottom + 110.dp else 110.dp),
+        contentPadding = PaddingValues(bottom = if (isCompact) navBarBottom + 136.dp else 110.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         if (!embedded) {
@@ -5537,9 +5548,7 @@ internal fun CreateProfileDialog(
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val isTvDevice = isTvHardware(LocalContext.current)
-    val density = LocalDensity.current
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
     val nameFieldRequester = remember { FocusRequester() }
     val firstColorRequester = remember { FocusRequester() }
     val pinFieldRequester = remember { FocusRequester() }
@@ -5547,8 +5556,8 @@ internal fun CreateProfileDialog(
     val cancelButtonRequester = remember { FocusRequester() }
     var name by remember { mutableStateOf("") }
     var pin by remember { mutableStateOf("") }
-    var editingName by remember { mutableStateOf(false) }
-    var editingPin by remember { mutableStateOf(false) }
+    var nameFieldState by remember { mutableStateOf(TvTextFieldState()) }
+    var pinFieldState by remember { mutableStateOf(TvTextFieldState()) }
     var nameFieldFocused by remember { mutableStateOf(false) }
     var pinFieldFocused by remember { mutableStateOf(false) }
     var avatarKey by remember { mutableStateOf<String?>(null) }
@@ -5569,20 +5578,18 @@ internal fun CreateProfileDialog(
             runCatching { nameFieldRequester.requestFocus() }
         }
     }
-    LaunchedEffect(isImeVisible) {
-        if (isTvDevice && !isImeVisible) {
-            editingName = false
-            editingPin = false
-        }
-    }
-    LaunchedEffect(editingName) {
-        if (isTvDevice && editingName) {
+    LaunchedEffect(nameFieldState.showKeyboardNonce) {
+        if (isTvDevice && nameFieldState.showKeyboardNonce > 0) {
+            withFrameNanos { }
+            runCatching { nameFieldRequester.requestFocus() }
             withFrameNanos { }
             keyboard?.show()
         }
     }
-    LaunchedEffect(editingPin) {
-        if (isTvDevice && editingPin) {
+    LaunchedEffect(pinFieldState.showKeyboardNonce) {
+        if (isTvDevice && pinFieldState.showKeyboardNonce > 0) {
+            withFrameNanos { }
+            runCatching { pinFieldRequester.requestFocus() }
             withFrameNanos { }
             keyboard?.show()
         }
@@ -5590,11 +5597,11 @@ internal fun CreateProfileDialog(
 
     AlertDialog(
         onDismissRequest = {
-            if (isTvDevice && (editingName || editingPin || isImeVisible)) {
-                val returnToPin = editingPin || pinFieldFocused
-                val returnToName = editingName || nameFieldFocused
-                editingName = false
-                editingPin = false
+            if (isTvDevice && (nameFieldState.isEditing || pinFieldState.isEditing)) {
+                val returnToPin = pinFieldState.isEditing || pinFieldFocused
+                val returnToName = nameFieldState.isEditing || nameFieldFocused
+                nameFieldState = TvTextFieldPolicy.onBack(nameFieldState).first
+                pinFieldState = TvTextFieldPolicy.onBack(pinFieldState).first
                 keyboard?.hide()
                 when {
                     returnToPin -> runCatching { pinFieldRequester.requestFocus() }
@@ -5627,14 +5634,14 @@ internal fun CreateProfileDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    readOnly = isTvDevice && !editingName,
+                    readOnly = TvTextFieldPolicy.isReadOnly(isTvDevice, nameFieldState),
                     label = { Text(qString(R.string.profile_name_label)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     keyboardActions = KeyboardActions(
                         onNext = {
                             if (isTvDevice) {
-                                editingName = false
+                                nameFieldState = TvTextFieldPolicy.onSubmit(nameFieldState)
                                 keyboard?.hide()
                             }
                             runCatching { firstColorRequester.requestFocus() }
@@ -5649,9 +5656,22 @@ internal fun CreateProfileDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(nameFieldRequester)
+                        .pointerInput(isTvDevice) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (isTvDevice && ev.changes.any { it.changedToDownIgnoreConsumed() }) {
+                                        if (!nameFieldState.isEditing) {
+                                            ev.changes.forEach { it.consume() }
+                                        }
+                                        nameFieldState = TvTextFieldPolicy.onPointerActivate(nameFieldState)
+                                    }
+                                }
+                            }
+                        }
                         .onFocusChanged { state ->
                             nameFieldFocused = state.isFocused
-                            if (!state.isFocused) editingName = false
+                            if (!state.isFocused) nameFieldState = TvTextFieldPolicy.onFocusLost(nameFieldState)
                         }
                         .focusProperties {
                             up = FocusRequester.Cancel
@@ -5659,24 +5679,50 @@ internal fun CreateProfileDialog(
                             right = FocusRequester.Cancel
                             down = firstColorRequester
                         }
-                        .onPreviewKeyEvent { event ->
-                            when {
-                                isTvDevice && !editingName &&
-                                    (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
-                                    if (event.type == KeyEventType.KeyUp) editingName = true
-                                    true
-                                }
-                                isTvDevice && (editingName || isImeVisible) &&
-                                    (event.key == Key.Back || event.key == Key.Escape) -> {
+                        .onPreInterceptKeyBeforeSoftKeyboard { event ->
+                            if (isTvDevice && (event.key == Key.Back || event.key == Key.Escape)) {
+                                val (next, consumed) = TvTextFieldPolicy.onBackKeyEvent(
+                                    state = nameFieldState,
+                                    isKeyDown = event.type == KeyEventType.KeyDown,
+                                    isKeyUp = event.type == KeyEventType.KeyUp
+                                )
+                                if (consumed) {
+                                    nameFieldState = next
                                     if (event.type == KeyEventType.KeyDown) {
-                                        editingName = false
                                         keyboard?.hide()
                                         runCatching { nameFieldRequester.requestFocus() }
                                     }
+                                    return@onPreInterceptKeyBeforeSoftKeyboard true
+                                }
+                            }
+                            false
+                        }
+                        .onPreviewKeyEvent { event ->
+                            when {
+                                isTvDevice &&
+                                    (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
+                                    if (event.type == KeyEventType.KeyUp) {
+                                        nameFieldState = TvTextFieldPolicy.onRemoteActivate(nameFieldState)
+                                    }
                                     true
                                 }
+                                isTvDevice && (event.key == Key.Back || event.key == Key.Escape) -> {
+                                    val (next, consumed) = TvTextFieldPolicy.onBackKeyEvent(
+                                        state = nameFieldState,
+                                        isKeyDown = event.type == KeyEventType.KeyDown,
+                                        isKeyUp = event.type == KeyEventType.KeyUp
+                                    )
+                                    if (consumed) {
+                                        nameFieldState = next
+                                        if (event.type == KeyEventType.KeyDown) {
+                                            keyboard?.hide()
+                                            runCatching { nameFieldRequester.requestFocus() }
+                                        }
+                                        true
+                                    } else false
+                                }
                                 event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown -> {
-                                    editingName = false
+                                    nameFieldState = TvTextFieldPolicy.onFocusLost(nameFieldState)
                                     keyboard?.hide()
                                     runCatching { firstColorRequester.requestFocus() }
                                     true
@@ -5772,7 +5818,7 @@ internal fun CreateProfileDialog(
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { input -> pin = input.filter { it.isDigit() }.take(4) },
-                    readOnly = isTvDevice && !editingPin,
+                    readOnly = TvTextFieldPolicy.isReadOnly(isTvDevice, pinFieldState),
                     label = { Text(qString(R.string.profile_pin_optional)) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
@@ -5783,7 +5829,7 @@ internal fun CreateProfileDialog(
                     keyboardActions = KeyboardActions(
                         onDone = {
                             if (isTvDevice) {
-                                editingPin = false
+                                pinFieldState = TvTextFieldPolicy.onSubmit(pinFieldState)
                                 keyboard?.hide()
                                 runCatching { pinFieldRequester.requestFocus() }
                             } else {
@@ -5801,46 +5847,85 @@ internal fun CreateProfileDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(pinFieldRequester)
+                        .pointerInput(isTvDevice) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (isTvDevice && ev.changes.any { it.changedToDownIgnoreConsumed() }) {
+                                        if (!pinFieldState.isEditing) {
+                                            ev.changes.forEach { it.consume() }
+                                        }
+                                        pinFieldState = TvTextFieldPolicy.onPointerActivate(pinFieldState)
+                                    }
+                                }
+                            }
+                        }
                         .onFocusChanged { state ->
                             pinFieldFocused = state.isFocused
-                            if (!state.isFocused) editingPin = false
+                            if (!state.isFocused) pinFieldState = TvTextFieldPolicy.onFocusLost(pinFieldState)
                         }
                         .focusProperties {
                             down = createButtonRequester
                             left = FocusRequester.Cancel
                             right = FocusRequester.Cancel
                         }
-                        .onPreviewKeyEvent { event ->
-                            when {
-                                isTvDevice && !editingPin &&
-                                    (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
-                                    if (event.type == KeyEventType.KeyUp) editingPin = true
-                                    true
-                                }
-                                isTvDevice && (editingPin || isImeVisible) &&
-                                    (event.key == Key.Back || event.key == Key.Escape) -> {
+                        .onPreInterceptKeyBeforeSoftKeyboard { event ->
+                            if (isTvDevice && (event.key == Key.Back || event.key == Key.Escape)) {
+                                val (next, consumed) = TvTextFieldPolicy.onBackKeyEvent(
+                                    state = pinFieldState,
+                                    isKeyDown = event.type == KeyEventType.KeyDown,
+                                    isKeyUp = event.type == KeyEventType.KeyUp
+                                )
+                                if (consumed) {
+                                    pinFieldState = next
                                     if (event.type == KeyEventType.KeyDown) {
-                                        editingPin = false
                                         keyboard?.hide()
                                         runCatching { pinFieldRequester.requestFocus() }
                                     }
+                                    return@onPreInterceptKeyBeforeSoftKeyboard true
+                                }
+                            }
+                            false
+                        }
+                        .onPreviewKeyEvent { event ->
+                            when {
+                                isTvDevice &&
+                                    (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
+                                    if (event.type == KeyEventType.KeyUp) {
+                                        pinFieldState = TvTextFieldPolicy.onRemoteActivate(pinFieldState)
+                                    }
                                     true
                                 }
+                                isTvDevice && (event.key == Key.Back || event.key == Key.Escape) -> {
+                                    val (next, consumed) = TvTextFieldPolicy.onBackKeyEvent(
+                                        state = pinFieldState,
+                                        isKeyDown = event.type == KeyEventType.KeyDown,
+                                        isKeyUp = event.type == KeyEventType.KeyUp
+                                    )
+                                    if (consumed) {
+                                        pinFieldState = next
+                                        if (event.type == KeyEventType.KeyDown) {
+                                            keyboard?.hide()
+                                            runCatching { pinFieldRequester.requestFocus() }
+                                        }
+                                        true
+                                    } else false
+                                }
                                 event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown -> {
-                                    editingPin = false
+                                    pinFieldState = TvTextFieldPolicy.onFocusLost(pinFieldState)
                                     keyboard?.hide()
                                     runCatching { createButtonRequester.requestFocus() }
                                     true
                                 }
                                 event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp -> {
-                                    editingPin = false
+                                    pinFieldState = TvTextFieldPolicy.onFocusLost(pinFieldState)
                                     keyboard?.hide()
                                     focusManager.moveFocus(FocusDirection.Up)
                                     true
                                 }
                                 event.type == KeyEventType.KeyDown &&
                                     (event.key == Key.DirectionLeft || event.key == Key.DirectionRight) ->
-                                    (!editingPin && isTvDevice) || pin.isEmpty()
+                                    (!pinFieldState.isEditing && isTvDevice) || pin.isEmpty()
                                 else -> false
                             }
                         }

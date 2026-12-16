@@ -296,7 +296,8 @@
     <string name="search_placeholder">Rechercher des films &amp; séries dans vos addons…</string>
     <string name="search_button">Rechercher</string>
     <string name="search_no_results">Aucun résultat trouvé pour \"%1$s\".</string>
-    <string name="search_prompt">Saisissez un titre puis appuyez sur Rechercher.</string>
+    <string name="search_connection_error">Recherche impossible. Vérifiez votre connexion.</string>
+    <string name="search_prompt">Saisissez un titre pour rechercher.</string>
 
     <!-- Library Screen -->
     <string name="library_title">Bibliothèque &amp; cloud</string>
@@ -404,6 +405,21 @@
     <string name="detail_filter_cached">⚡ En cache</string>
     <string name="detail_active_sources_count">Sources actives • %1$d flux</string>
     <string name="detail_filtered_sources_count">%1$s • %2$d flux</string>
+    <string name="episode_short_tag">S%1$dE%2$d</string>
+    <string name="season_short_tag">S%1$d</string>
+    <string name="episode_only_tag">E%1$d</string>
+    <plurals name="detail_streams_count">
+        <item quantity="one">%1$d source</item>
+        <item quantity="other">%1$d sources</item>
+    </plurals>
+    <plurals name="detail_active_sources_count">
+        <item quantity="one">Sources actives • %1$d source</item>
+        <item quantity="other">Sources actives • %1$d sources</item>
+    </plurals>
+    <plurals name="detail_filtered_sources_count">
+        <item quantity="one">%1$s • %2$d source</item>
+        <item quantity="other">%1$s • %2$d sources</item>
+    </plurals>
     <string name="detail_subtitles_ready">%1$d sous-titres prêts</string>
     <string name="detail_fetching_streams">Recherche de flux via addons, Debrid &amp; serveurs…</string>
     <string name="detail_no_matching_streams">Aucun flux correspondant à ce filtre.</string>
@@ -865,4 +881,27 @@
     <string name="backup_wrong_password">Mot de passe incorrect ou fichier endommagé. Rien n\'a été modifié.</string>
     <string name="backup_aborted">Remplacement annulé. Rien n\'a été modifié. Vérifiez cette section</string>
     <string name="backup_interrupted">Restauration interrompue. Envois en pause jusqu\'à une nouvelle tentative de Remplacer. Section en échec</string>
+    <!-- Discover -->
+    <string name="discover_title">Découvrir</string>
+    <string name="discover_type_movies">Films</string>
+    <string name="discover_type_series">Séries</string>
+    <string name="discover_type_anime">Anime</string>
+    <string name="discover_filter_addons">Extensions</string>
+    <string name="discover_filter_genre">Genre</string>
+    <string name="discover_filter_language">Langue</string>
+    <string name="discover_filter_all">Tous</string>
+    <string name="discover_no_catalogs_title">Aucun catalogue disponible</string>
+    <string name="discover_no_catalogs_body">Découvrir parcourt les catalogues de vos extensions installées. Ajoutez-en ou activez-en dans Paramètres.</string>
+    <string name="discover_open_addons">Extensions et catalogues</string>
+    <string name="discover_load_failed_title">Impossible de charger ce catalogue</string>
+    <string name="discover_load_failed_body">Vérifiez votre connexion et réessayez.</string>
+    <string name="discover_next_page_failed">Impossible de charger plus de titres.</string>
+    <string name="discover_retry">Réessayer</string>
+    <string name="discover_no_results_title">Aucun titre trouvé</string>
+    <string name="discover_no_results_body">Ce catalogue n\'a renvoyé aucun titre.</string>
+    <string name="discover_no_results_genre_hint">Essayez un autre genre.</string>
+    <string name="discover_change_genre">Changer de genre</string>
+    <string name="discover_choose_language_title">Choisir une langue</string>
+    <string name="discover_choose_language_body">Vos extensions n\'ont aucun catalogue pour cette section. Choisissez une langue pour parcourir les titres.</string>
+    <string name="discover_choose_language_action">Choisir la langue</string>
 </resources>

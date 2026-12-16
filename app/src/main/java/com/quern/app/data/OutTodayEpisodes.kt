@@ -125,7 +125,7 @@ object OutTodayPolicy {
         val byKey = LinkedHashMap<String, Acc>()
 
         fun merge(item: MediaItem, activityMs: Long) {
-            if (item.type != MediaType.SERIES) return
+            if (item.type != MediaType.SERIES && item.rawType.isNullOrBlank()) return
             val key = canonicalSeriesKey(item)
             if (key.isBlank()) return
             val existing = byKey[key]
@@ -137,7 +137,8 @@ object OutTodayPolicy {
                     backdropUrl = existing.item.backdropUrl ?: item.backdropUrl,
                     imdbId = existing.item.imdbId ?: item.imdbId,
                     tmdbId = existing.item.tmdbId ?: item.tmdbId,
-                    sourceId = existing.item.sourceId ?: item.sourceId
+                    sourceId = existing.item.sourceId ?: item.sourceId,
+                    rawType = existing.item.rawType ?: item.rawType
                 )
                 byKey[key] = Acc(
                     item = mergedItem,
@@ -147,13 +148,13 @@ object OutTodayPolicy {
         }
 
         continueWatching.forEach { wp ->
-            if (wp.type == MediaType.SERIES) {
+            if (wp.isEpisodic) {
                 merge(SeriesPlaybackPolicy.continueWatchingDetailItem(wp), wp.updatedAt.coerceAtLeast(1L))
             }
         }
 
         recentHistory.forEach { wp ->
-            if (wp.type == MediaType.SERIES && wp.updatedAt >= cutoffMs) {
+            if (wp.isEpisodic && wp.updatedAt >= cutoffMs) {
                 merge(SeriesPlaybackPolicy.continueWatchingDetailItem(wp), wp.updatedAt.coerceAtLeast(1L))
             }
         }
@@ -215,7 +216,7 @@ object OutTodayPolicy {
         val episodesById = if (episodes.isNotEmpty()) episodes.associateBy { it.id } else emptyMap()
 
         fun considerProgress(wp: WatchProgress) {
-            if (wp.type != MediaType.SERIES) return
+            if (!wp.isEpisodic) return
             if (canonicalSeriesKey(wp) != seriesKey) return
             val fromEp = wp.episodeId?.let { episodesById[it] } ?: episodesById[wp.contentId]
             if (fromEp != null) {
@@ -419,7 +420,7 @@ object OutTodayPolicy {
         val cutoffMs = nowMs - RECENT_WATCH_WINDOW_MS
         val recentSeriesKeys = recentSeriesHistory
             .asSequence()
-            .filter { it.type == MediaType.SERIES && it.updatedAt >= cutoffMs }
+            .filter { it.isEpisodic && it.updatedAt >= cutoffMs }
             .map { canonicalSeriesKey(it) }
             .toSet()
 
@@ -455,7 +456,7 @@ object OutTodayPolicy {
                     val promoted = WatchProgress(
                         contentId = ep.id,
                         title = existingCw.title.ifBlank { entry.seriesItem.title },
-                        type = MediaType.SERIES,
+                        type = existingCw.type,
                         posterUrl = existingCw.posterUrl ?: entry.seriesItem.posterUrl,
                         backdropUrl = existingCw.backdropUrl ?: entry.seriesItem.backdropUrl,
                         positionMs = 0L,
@@ -463,7 +464,8 @@ object OutTodayPolicy {
                         episodeId = ep.id,
                         episodeLabel = label,
                         lastStreamUrl = null,
-                        updatedAt = promotedUpdatedAt
+                        updatedAt = promotedUpdatedAt,
+                        rawType = existingCw.rawType ?: entry.seriesItem.rawType
                     )
                     overlayRows += promoted
                     badges[SeriesPlaybackPolicy.continueWatchingCardKey(promoted)] = entry.episodeCode
@@ -473,14 +475,15 @@ object OutTodayPolicy {
                 val promoted = WatchProgress(
                     contentId = ep.id,
                     title = entry.seriesItem.title,
-                    type = MediaType.SERIES,
+                    type = entry.seriesItem.type,
                     posterUrl = entry.seriesItem.posterUrl,
                     backdropUrl = entry.seriesItem.backdropUrl,
                     positionMs = 0L,
                     durationMs = 0L,
                     episodeId = ep.id,
                     episodeLabel = label,
-                    updatedAt = promotedUpdatedAt
+                    updatedAt = promotedUpdatedAt,
+                    rawType = entry.seriesItem.rawType
                 )
                 overlayRows += promoted
                 badges[SeriesPlaybackPolicy.continueWatchingCardKey(promoted)] = entry.episodeCode
