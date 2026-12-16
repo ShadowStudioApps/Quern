@@ -52,6 +52,14 @@ export function downloadOptions(items) {
   return stable;
 }
 
+export function releaseAction(release, options) {
+  const asset = apk(release);
+  const build = asset && [options, options.beta].find(item => item?.url === asset.url);
+  if (build) return {url:build.url, version:build.version};
+  if (release.html_url?.startsWith(repo + "/releases/tag/")) return {url:release.html_url};
+  return null;
+}
+
 export function inlineParts(text) {
   return text.split(/(\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^)\n]+\))/g).map(part => {
     if (part.startsWith("**") && part.endsWith("**")) return {tag:"strong", text:part.slice(2,-2)};

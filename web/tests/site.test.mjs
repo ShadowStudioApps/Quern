@@ -5,7 +5,7 @@ import { WEBSITE_URL } from "../js/config.js";
 import { pbkdf2Sync } from "node:crypto";
 import { verifyPin, profileGate, readPins } from "../js/pins.js";
 import { encryptPayload } from "../js/crypto.js";
-import { latest, repo, downloadOptions, inlineParts } from "../js/releases.js";
+import { latest, repo, downloadOptions, releaseAction, inlineParts } from "../js/releases.js";
 import { STRINGS_EN } from "../js/strings-en.js";
 import { STRINGS_AR } from "../js/strings-ar.js";
 
@@ -68,7 +68,29 @@ test("release text only creates safe links and bold spans",()=>{
   assert.equal(parts.find(x=>x.href).rel,"noopener noreferrer");
   assert.ok(parts[0].text.includes("<img>"));
 });
-test("locales expose the same strings",()=>assert.deepEqual(Object.keys(STRINGS_EN).sort(),Object.keys(STRINGS_AR).sort()));
+test("locales share keys and include the new controls",()=>{
+  assert.deepEqual(Object.keys(STRINGS_EN).sort(),Object.keys(STRINGS_AR).sort());
+  for (const dict of [STRINGS_EN,STRINGS_AR])
+    for (const key of ["downloadBuild","viewOnGithub","showPassword","hidePassword","previewDetails","previewStory"])
+      assert.ok(dict[key]?.trim(),key);
+});
+
+test("News matches current downloads by validated asset URL even with a repeated version",()=>{
+  const name = "Quern-v1.15.0-release.apk";
+  const row = (tag,day,prerelease) => ({
+    tag_name:"v1.15.0", published_at:"2026-01-0"+day, prerelease,
+    html_url:repo+"/releases/tag/"+tag,
+    assets:[{name,browser_download_url:repo+"/releases/download/"+tag+"/"+name}]
+  });
+  const stable=row("stable",2,false), beta=row("beta",3,true), old=row("old",1,true);
+  const bad={...stable,assets:[{...stable.assets[0],name:"invalid.apk"}]};
+  const options=downloadOptions([old,beta,stable,bad]);
+  for(const item of [stable,beta])
+    assert.deepEqual(releaseAction(item,options),{url:item.assets[0].browser_download_url,version:"v1.15.0"});
+  for(const item of [old,bad])
+    assert.deepEqual(releaseAction(item,options),{url:item.html_url});
+  assert.equal(releaseAction({...old,html_url:"https://example.com/"},options),null);
+});
 
 test("home and news reuse the three-minute cache and recover with the releases link on failure",async t=>{
   const network = globalThis.fetch;

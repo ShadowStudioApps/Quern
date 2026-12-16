@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice">
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#202247"/><stop offset=".48" stop-color="#ec6a50"/><stop offset=".69" stop-color="#ffca7d"/></linearGradient>
+<path fill="url(#sky)" d="M0 0h400v300H0z"/>
+<g fill="#fff" opacity=".7"></g>
+<circle cx="294" cy="117" r="66" fill="#ffdd93"/>
+<path fill="#ae4a53" d="M0 126L54 94 116 146 154 127 220 161 327 144 400 94V220H0"/>
+<path fill="#503154" d="M0 120L96 170 168 144 223 176 309 151 400 135V212H0"/>
+<path fill="#36294b" d="M0 181H400V300H0z"/><path fill="#ff9d64" d="M228 183h112l-63 5 50 3-64 4 50 3-21 2 24 3-55 3 35 4-44 2 30 3-9 3 43 2-57 2z"/>
+<path fill="#171c36" d="M400 158L367 160 342 152 314 157 302 169 270 176 249 191 322 200 400 196M328 158l6-77h14l7 77M325 76h32v7h-32M326 62l15-14 15 14zM329 63h24v14h-24zM308 144l12-10 16 10v17h-28z"/>
+<path fill="#fff3c9" d="M332 65h17v10h-17zM314 148h5v7h-5z"/>
+<linearGradient id="beam" x1="100%" x2="0%">
+  <stop stop-color="#ffebba" stop-opacity=".24"/>
+  <stop offset=".45" stop-color="#ffebba" stop-opacity=".17"/>
+  <stop offset=".93" stop-color="#ffebba" stop-opacity="0"/>
+</linearGradient>
+<path fill="url(#beam)" d="M332 65L52 29v83l280-37z"/>
+<path fill="#0c1328" d="M0 189l96 32 83 37 41 42H0M400 196l-84 38-22 32-103 34h209"/>
+<path stroke="#221b36" stroke-width="2" fill="none" d="M215 91q8-3 13 4 2-8 12-9M240 74q6-3 10 3 1-6 9-8"/>
+</svg>
