@@ -315,7 +315,7 @@ function switchLanguage() {
 function renderTopbar() {
   const link = (path,key,route) => el("a",{href:path,text:t(key),
     "aria-current":appState.route===route ? "page" : null});
-  const account = appState.session || appState.route==="account";
+  const account = appState.session;
   return el("header",{class:"mast"},[
     el("div",{class:"bound"},[
       el("a",{class:"brand",href:"/",dir:"ltr"},[
@@ -508,11 +508,26 @@ function renderAuthPages() {
       })
     : null;
 
+  const hidePasswords = [];
+  function passwordControl(input) {
+    const toggle = el("button", {type:"button", class:"password-toggle", "aria-controls":input.id});
+    function reveal(visible) {
+      input.type = visible ? "text" : "password";
+      toggle.setAttribute("aria-pressed", String(visible));
+      toggle.textContent = t(visible ? "hidePassword" : "showPassword");
+    }
+    toggle.onclick = () => reveal(input.type === "password");
+    hidePasswords.push(() => reveal(false));
+    reveal(false);
+    return el("div", {class:"password-control"}, [input, toggle]);
+  }
+
   const form = el(
     "form",
     {
       onSubmit: async (e) => {
         e.preventDefault();
+        hidePasswords.forEach(hide => hide());
         const email = normalizeEmail(emailInput.value);
         const pw = pwInput.value;
         if (!EMAIL_REGEX.test(email)) {
@@ -571,12 +586,12 @@ function renderAuthPages() {
       ]),
       el("div", { class: "field" }, [
         el("label", { for: "auth-password", text: t("passwordLabel") }),
-        pwInput,
+        passwordControl(pwInput),
       ]),
       confirmInput
         ? el("div", { class: "field" }, [
             el("label", { for: "auth-confirm", text: t("confirmPasswordLabel") }),
-            confirmInput,
+            passwordControl(confirmInput),
           ])
         : null,
       el("button", {
@@ -1666,7 +1681,7 @@ function render() {
     ]));
   }
   if (route === "home") {
-    main.append(landing(el,Boolean(appState.session)));
+    main.append(landing(el));
   } else if (route === "news") {
     main.append(newsPage(el));
   } else if (route === "privacy") {

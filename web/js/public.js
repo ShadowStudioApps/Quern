@@ -1,5 +1,5 @@
 import { t, getLang } from "./i18n.js";
-import { repo, latest, releases, downloadOptions, notes } from "./releases.js";
+import { repo, latest, releases, downloadOptions, releaseAction, notes } from "./releases.js";
 
 const paths = {
   skip:"M4 5l11 7-11 7zM19 5v14",
@@ -15,6 +15,7 @@ const paths = {
   home:"M3 10l9-8 9 8v11h-6v-8H9v8H3z",
   search:"M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6",
   library:"M4 4h4v16H4zM12 4v16M16 4l4 16",
+  settings:"M4 6h6m4 0h6M4 12h10m4 0h2M4 18h3m4 0h9M10 4v4h4V4zM14 10v4h4v-4zM7 16v4h4v-4z",
   download:"M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"
 };
 
@@ -30,20 +31,39 @@ function icon(key) {
 }
 
 function product(el) {
-  const screen = name => el("div",{class:name},[
-    el("div",{class:"rail"},[el("img",{src:"/favicon.png",alt:""}), ...["home","search","library","profiles"].map(icon)]),
+  const films = [
+    ["harbour","Harbour Nine"], ["ferry","Night Ferry"], ["paper","Paper Rivers"],
+    ["copper","Copper Moon"], ["velvet","Velvet Hours"], ["north","North of Anywhere"]
+  ];
+  const title = i => el("bdi",{dir:"ltr",text:films[i][1]});
+  const art = i => el("img",{src:"/assets/scene-"+films[i][0]+".svg",alt:"",loading:"lazy"});
+  const menu = phone => el("div",{class:"rail"},[
+    ...["home","search","library","settings"].map((key,i) =>
+      el("span",{},[icon(key),phone && i ? null : t(["home","previewSearch","libraryGroup","previewSettings"][i])]))
+  ]);
+  const shelf = (heading,ids,resume=false) => el("div",{class:resume?"shelf resume":"shelf"},[
+    el("strong",{text:t(heading)}),
+    el("div",{},ids.map(i => el("div",{class:"poster"},[art(i),title(i)])))
+  ]);
+  const screen = phone => el("div",{class:phone?"phone":"tv"},[
+    menu(phone),
     el("div",{class:"display"},[
-      el("div",{class:"film-band"},[el("i"),el("i"),el("i"),icon("skip")]),
-      ...[0,1].map(() => el("div",{class:"shelf"},Array.from({length:7},()=>el("i"))))
+      el("div",{class:"film-band"},[
+        art(0), title(0), el("bdi",{dir:"ltr",text:"2026   ★ 8.7"}),
+        phone ? null : el("span",{text:t("previewStory")}),
+        el("strong",{text:t("previewDetails")})
+      ]),
+      phone ? null : shelf("continueHead",[1,2,4,5],true),
+      shelf("previewShelf",phone?[3,5,2]:[3,5,2,4,1])
     ])
   ]);
-  return el("div",{class:"product","aria-hidden":"true"},[screen("tv"),screen("phone")]);
+  return el("div",{class:"product","aria-hidden":"true"},[screen(false),screen(true)]);
 }
 
 const date = iso => new Date(iso).toLocaleDateString(getLang(),{year:"numeric",month:"long",day:"numeric",timeZone:"UTC"});
 
 let swept = false;
-export function landing(el, signedIn) {
+export function landing(el) {
   const crystal = el("div",{class:swept ? "crystal" : "crystal sweep"},[
     el("picture",{},[
       el("source",{type:"image/webp",srcset:"/assets/hero-640.webp 640w, /assets/hero-1024.webp 1024w",
@@ -61,7 +81,7 @@ export function landing(el, signedIn) {
     crystal.onpointerleave = () => crystal.style.transform = "";
   }
   document.querySelector('meta[name="description"]').content = t("heroBody");
-  const download = el("a",{class:"cta"},[icon("download"),t("download")]);
+  const download = el("a",{class:"cta",href:latest},[icon("download"),t("download")]);
   const info = el("div",{class:"build-info"});
   const actions = el("div",{class:"hero-actions"},[el("div",{},[download,info])]);
   releases().then(items => {
@@ -70,14 +90,12 @@ export function landing(el, signedIn) {
     if (result.version) info.append(el("bdi",{text:result.version}),el("time",{datetime:result.date,text:date(result.date)}));
     if (result.beta) actions.append(el("div",{},[
       el("a",{class:"secondary",href:result.beta.url},[icon("download"),t("downloadBeta")]),
-      el("div",{class:"build-info"},[el("bdi",{text:result.beta.version})]),
+      el("div",{class:"build-info"},[el("bdi",{text:result.beta.version}),el("time",{datetime:result.beta.date,text:date(result.beta.date)})]),
       el("div",{class:"beta-note",text:t("betaNote")})
     ]));
   });
   const links = el("div",{class:"release-info"},[
-    el("a",{href:repo+"/releases",text:t("allReleases")}),
-    el("a",{href:"/news",text:t("news")}),
-    el("a",{href:"/account",text:t(signedIn?"account":"signInButton")})
+    el("a",{href:repo+"/releases",text:t("allReleases")})
   ]);
   const title = key => el("h2",{text:t(key)});
   return el("div",{class:"landing"},[
@@ -90,7 +108,7 @@ export function landing(el, signedIn) {
     ]),
     product(el),
     el("aside",{class:"install"},[el("strong",{text:t("alsoPhone")}),el("span",{text:t("installTv")}),el("span",{text:t("installPhone")})]),
-    el("section",{class:"benefits grid"},[title("features"),
+    el("section",{class:"benefits"},[title("features"),
       el("ul",{},["skip","seek","continue","profiles","link","servers","plugins","backup","vision","languages"].map(key =>
         el("li",{},[icon(key),el("div",{},[el("h3",{text:t(key+"Head")}),el("p",{text:t(key+"Copy")})])])))
     ]),
@@ -106,11 +124,16 @@ export function newsPage(el) {
   releases().then(items=>{
     feed.replaceChildren();
     if (!items.length) feed.append(el("p",{text:t("newsEmpty")}),el("a",{href:latest,text:t("releases")}));
+    const options = downloadOptions(items);
     for (const r of items) {
+      const action = releaseAction(r, options);
+      const link = !action ? null : action.version
+        ? el("a",{class:"cta",href:action.url},[icon("download"),t("downloadBuild")+" ",el("bdi",{text:action.version})])
+        : el("a",{class:"tag-link",href:action.url,text:t("viewOnGithub")});
       feed.append(el("article",{},[
-        el("div",{},[el("h2",{dir:"ltr",text:r.tag_name}),el("time",{datetime:r.published_at,text:date(r.published_at)}),
+        el("div",{class:"release-meta"},[el("h2",{dir:"ltr",text:r.tag_name}),el("time",{datetime:r.published_at,text:date(r.published_at)}),
           r.prerelease ? el("span",{class:"pill",text:t("beta")}) : null]),
-        notes(el,String(r.body || ""))
+        el("div",{class:"release-body"},[notes(el,String(r.body || "")),link])
       ]));
     }
   });
