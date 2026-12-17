@@ -296,7 +296,8 @@
     <string name="search_placeholder">Поиск фильмов и сериалов по аддонам…</string>
     <string name="search_button">Найти</string>
     <string name="search_no_results">По запросу \"%1$s\" ничего не найдено.</string>
-    <string name="search_prompt">Введите название и нажмите «Найти».</string>
+    <string name="search_connection_error">Не удалось выполнить поиск. Проверьте подключение.</string>
+    <string name="search_prompt">Введите название для поиска.</string>
 
     <!-- Library Screen -->
     <string name="library_title">Библиотека и облако</string>

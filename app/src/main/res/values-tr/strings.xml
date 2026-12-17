@@ -296,7 +296,8 @@
     <string name="search_placeholder">Eklentilerinizde film ve dizi arayın…</string>
     <string name="search_button">Ara</string>
     <string name="search_no_results">\"%1$s\" için sonuç bulunamadı.</string>
-    <string name="search_prompt">Bir başlık yazın ve Ara\'ya basın.</string>
+    <string name="search_connection_error">Arama yapılamadı. Bağlantınızı kontrol edin.</string>
+    <string name="search_prompt">Aramak için bir başlık yazın.</string>
 
     <!-- Library Screen -->
     <string name="library_title">Kitaplık ve Bulut</string>

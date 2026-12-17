@@ -1,6 +1,7 @@
 package com.quern.app.data.addons
 
 import com.quern.app.data.PosterArtworkResolver
+import com.quern.app.data.awaitBodyString
 import com.quern.app.data.runSuspendCatching
 import com.quern.app.domain.model.AddonManifest
 import com.quern.app.domain.model.Episode
@@ -22,6 +23,11 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+
+sealed class CatalogFetchResult {
+    data class Success(val items: List<MediaItem>, val rawCount: Int) : CatalogFetchResult()
+    data class Failure(val reason: String) : CatalogFetchResult()
+}
 
 /**
  * Implements the open Stremio Addon Protocol v3 (manifest, catalog, meta, stream, subtitles).
@@ -75,7 +81,30 @@ class StremioAddonClient(
         genre: String? = null,
         skip: Int? = null,
         extraParams: Map<String, String> = emptyMap()
-    ): List<MediaItem> = withContext(Dispatchers.IO) {
+    ): List<MediaItem> = when (
+        val res = fetchCatalogResult(
+            addon = addon,
+            type = type,
+            catalogId = catalogId,
+            search = search,
+            genre = genre,
+            skip = skip,
+            extraParams = extraParams
+        )
+    ) {
+        is CatalogFetchResult.Success -> res.items
+        is CatalogFetchResult.Failure -> emptyList()
+    }
+
+    suspend fun fetchCatalogResult(
+        addon: InstalledAddon,
+        type: String,
+        catalogId: String,
+        search: String? = null,
+        genre: String? = null,
+        skip: Int? = null,
+        extraParams: Map<String, String> = emptyMap()
+    ): CatalogFetchResult = withContext(Dispatchers.IO) {
         fun encodeSegmentPart(raw: String): String =
             URLEncoder.encode(raw, "UTF-8").replace("+", "%20")
 
@@ -94,34 +123,42 @@ class StremioAddonClient(
         val url = "${addon.baseUrl}/catalog/$type/$encodedCatalog$extraSegment.json"
 
         runSuspendCatching {
-            httpClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyList()
-                val parsed = json.decodeFromString<StremioCatalogResponse>(resp.body?.string().orEmpty())
-                parsed.metas.distinctBy { "${it.type}_${it.id}" }.map { dto ->
-                    val normalizedPoster = PosterArtworkResolver.normalizeImageUrl(dto.poster, addon.baseUrl)
-                    val normalizedBackdrop = PosterArtworkResolver.normalizeImageUrl(dto.background, addon.baseUrl)
-                    val normalizedLogo = PosterArtworkResolver.normalizeImageUrl(dto.logo, addon.baseUrl)
-                    MediaItem(
-                        id = dto.id,
-                        title = dto.name,
-                        type = MediaType.fromStremio(dto.type),
-                        posterUrl = normalizedPoster,
-                        backdropUrl = normalizedBackdrop ?: normalizedPoster,
-                        logoUrl = normalizedLogo,
-                        overview = dto.description,
-                        year = dto.releaseInfo,
-                        releaseDate = Regex("""\d{4}-\d{2}-\d{2}""").find(dto.released ?: dto.releaseInfo.orEmpty())?.value,
-                        runtime = dto.runtime?.takeIf { it.isNotBlank() },
-                        rating = dto.imdbRating,
-                        ageRating = (dto.certification ?: dto.ageRating ?: dto.contentRating)?.trim()?.takeIf { it.isNotEmpty() },
-                        imdbId = dto.id.takeIf { it.startsWith("tt") },
-                        origin = SourceOrigin.ADDON,
-                        sourceId = addon.baseUrl,
-                        genres = dto.genres
-                    )
+            val call = httpClient.newCall(Request.Builder().url(url).build())
+            val body = if (!search.isNullOrBlank()) {
+                call.awaitBodyString()
+            } else {
+                call.execute().use { resp ->
+                    if (!resp.isSuccessful) return@withContext CatalogFetchResult.Failure("HTTP ${resp.code}")
+                    resp.body?.string()
                 }
             }
-        }.getOrDefault(emptyList())
+            if (body == null) return@withContext CatalogFetchResult.Failure("catalog")
+            val parsed = json.decodeFromString<StremioCatalogResponse>(body)
+            val items = parsed.metas.distinctBy { "${it.type}_${it.id}" }.map { dto ->
+                val normalizedPoster = PosterArtworkResolver.normalizeImageUrl(dto.poster, addon.baseUrl)
+                val normalizedBackdrop = PosterArtworkResolver.normalizeImageUrl(dto.background, addon.baseUrl)
+                val normalizedLogo = PosterArtworkResolver.normalizeImageUrl(dto.logo, addon.baseUrl)
+                MediaItem(
+                    id = dto.id,
+                    title = dto.name,
+                    type = MediaType.fromStremio(dto.type),
+                    posterUrl = normalizedPoster,
+                    backdropUrl = normalizedBackdrop ?: normalizedPoster,
+                    logoUrl = normalizedLogo,
+                    overview = dto.description,
+                    year = dto.releaseInfo,
+                    releaseDate = Regex("""\d{4}-\d{2}-\d{2}""").find(dto.released ?: dto.releaseInfo.orEmpty())?.value,
+                    runtime = dto.runtime?.takeIf { it.isNotBlank() },
+                    rating = dto.imdbRating,
+                    ageRating = (dto.certification ?: dto.ageRating ?: dto.contentRating)?.trim()?.takeIf { it.isNotEmpty() },
+                    imdbId = dto.id.takeIf { it.startsWith("tt") },
+                    origin = SourceOrigin.ADDON,
+                    sourceId = addon.baseUrl,
+                    genres = dto.genres
+                )
+            }
+            CatalogFetchResult.Success(items = items, rawCount = parsed.metas.size)
+        }.getOrElse { CatalogFetchResult.Failure("error") }
     }
 
     suspend fun fetchMeta(addon: InstalledAddon, type: MediaType, id: String): MediaDetail? =

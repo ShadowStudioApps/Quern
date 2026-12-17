@@ -296,7 +296,8 @@
     <string name="search_placeholder">Buscar películas y series en tus addons…</string>
     <string name="search_button">Buscar</string>
     <string name="search_no_results">Sin resultados para \"%1$s\".</string>
-    <string name="search_prompt">Escribe un título y pulsa Buscar.</string>
+    <string name="search_connection_error">No se pudo buscar. Comprueba tu conexión.</string>
+    <string name="search_prompt">Escribe un título para buscar.</string>
 
     <!-- Library Screen -->
     <string name="library_title">Biblioteca y nube</string>

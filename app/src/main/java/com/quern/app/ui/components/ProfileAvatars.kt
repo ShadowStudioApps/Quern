@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+
 package com.quern.app.ui.components
 
 import android.net.Uri
@@ -72,8 +74,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -985,14 +991,12 @@ internal fun CustomHttpsImageUrlCard(
             } else {
                 val isTvDevice = isTvHardware(LocalContext.current)
                 val inlineKeyboard = LocalSoftwareKeyboardController.current
-                val inlineImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
                 val inlineFieldRequester = remember { FocusRequester() }
-                var editingInlineUrl by remember { mutableStateOf(false) }
-                LaunchedEffect(inlineImeVisible) {
-                    if (isTvDevice && !inlineImeVisible) editingInlineUrl = false
-                }
-                LaunchedEffect(editingInlineUrl) {
-                    if (isTvDevice && editingInlineUrl) {
+                var inlineFieldState by remember { mutableStateOf(TvTextFieldState()) }
+                LaunchedEffect(inlineFieldState.showKeyboardNonce) {
+                    if (isTvDevice && inlineFieldState.showKeyboardNonce > 0) {
+                        withFrameNanos { }
+                        runCatching { inlineFieldRequester.requestFocus() }
                         withFrameNanos { }
                         inlineKeyboard?.show()
                     }
@@ -1003,7 +1007,7 @@ internal fun CustomHttpsImageUrlCard(
                         draft = it
                         showError = false
                     },
-                    readOnly = isTvDevice && !editingInlineUrl,
+                    readOnly = TvTextFieldPolicy.isReadOnly(isTvDevice, inlineFieldState),
                     placeholder = {
                         Text(
                             text = qString(placeholderRes),
@@ -1020,7 +1024,7 @@ internal fun CustomHttpsImageUrlCard(
                     keyboardActions = KeyboardActions(
                         onDone = {
                             if (isTvDevice) {
-                                editingInlineUrl = false
+                                inlineFieldState = TvTextFieldPolicy.onSubmit(inlineFieldState)
                                 inlineKeyboard?.hide()
                             }
                             val normalized = normalizeCustomAvatarUrl(draft)
@@ -1044,22 +1048,66 @@ internal fun CustomHttpsImageUrlCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(inlineFieldRequester)
-                        .onFocusChanged { if (!it.isFocused) editingInlineUrl = false }
-                        .onPreviewKeyEvent { event ->
-                            when {
-                                isTvDevice && !editingInlineUrl &&
-                                    (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
-                                    if (event.type == KeyEventType.KeyUp) editingInlineUrl = true
-                                    true
+                        .pointerInput(isTvDevice) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (isTvDevice && ev.changes.any { it.changedToDownIgnoreConsumed() }) {
+                                        if (!inlineFieldState.isEditing) {
+                                            ev.changes.forEach { it.consume() }
+                                        }
+                                        inlineFieldState = TvTextFieldPolicy.onPointerActivate(inlineFieldState)
+                                    }
                                 }
-                                isTvDevice && (editingInlineUrl || inlineImeVisible) &&
-                                    (event.key == Key.Back || event.key == Key.Escape) -> {
+                            }
+                        }
+                        .onFocusChanged { if (!it.isFocused) inlineFieldState = TvTextFieldPolicy.onFocusLost(inlineFieldState) }
+                        .onPreInterceptKeyBeforeSoftKeyboard { event ->
+                            if (isTvDevice && (event.key == Key.Back || event.key == Key.Escape)) {
+                                val (next, consumed) = TvTextFieldPolicy.onBackKeyEvent(
+                                    state = inlineFieldState,
+                                    isKeyDown = event.type == KeyEventType.KeyDown,
+                                    isKeyUp = event.type == KeyEventType.KeyUp
+                                )
+                                if (consumed) {
+                                    inlineFieldState = next
                                     if (event.type == KeyEventType.KeyDown) {
-                                        editingInlineUrl = false
                                         inlineKeyboard?.hide()
                                         runCatching { inlineFieldRequester.requestFocus() }
                                     }
-                                    true
+                                    return@onPreInterceptKeyBeforeSoftKeyboard true
+                                }
+                            }
+                            false
+                        }
+                        .onPreviewKeyEvent { event ->
+                            when {
+                                isTvDevice &&
+                                    (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
+                                    val (next, consumed) = TvTextFieldPolicy.onActivateKeyEvent(
+                                        state = inlineFieldState,
+                                        isDirectionCenter = event.key == Key.DirectionCenter,
+                                        isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter,
+                                        isKeyDown = event.type == KeyEventType.KeyDown,
+                                        isKeyUp = event.type == KeyEventType.KeyUp
+                                    )
+                                    inlineFieldState = next
+                                    consumed
+                                }
+                                isTvDevice && (event.key == Key.Back || event.key == Key.Escape) -> {
+                                    val (next, consumed) = TvTextFieldPolicy.onBackKeyEvent(
+                                        state = inlineFieldState,
+                                        isKeyDown = event.type == KeyEventType.KeyDown,
+                                        isKeyUp = event.type == KeyEventType.KeyUp
+                                    )
+                                    if (consumed) {
+                                        inlineFieldState = next
+                                        if (event.type == KeyEventType.KeyDown) {
+                                            inlineKeyboard?.hide()
+                                            runCatching { inlineFieldRequester.requestFocus() }
+                                        }
+                                        true
+                                    } else false
                                 }
                                 else -> false
                             }
@@ -1108,22 +1156,20 @@ internal fun CustomHttpsImageUrlCard(
         val focusManager = LocalFocusManager.current
         val keyboard = LocalSoftwareKeyboardController.current
         val isTvDevice = isTvHardware(LocalContext.current)
-        val dialogImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         val dialogUrlRequester = remember { FocusRequester() }
-        var editingDialogUrl by remember { mutableStateOf(false) }
-        LaunchedEffect(dialogImeVisible) {
-            if (isTvDevice && !dialogImeVisible) editingDialogUrl = false
-        }
-        LaunchedEffect(editingDialogUrl) {
-            if (isTvDevice && editingDialogUrl) {
+        var dialogFieldState by remember { mutableStateOf(TvTextFieldState()) }
+        LaunchedEffect(dialogFieldState.showKeyboardNonce) {
+            if (isTvDevice && dialogFieldState.showKeyboardNonce > 0) {
+                withFrameNanos { }
+                runCatching { dialogUrlRequester.requestFocus() }
                 withFrameNanos { }
                 keyboard?.show()
             }
         }
         QuernAlertDialog(
             onDismissRequest = {
-                if (isTvDevice && (editingDialogUrl || dialogImeVisible)) {
-                    editingDialogUrl = false
+                if (isTvDevice && dialogFieldState.isEditing) {
+                    dialogFieldState = TvTextFieldPolicy.onBack(dialogFieldState).first
                     keyboard?.hide()
                     runCatching { dialogUrlRequester.requestFocus() }
                 } else {
@@ -1146,7 +1192,7 @@ internal fun CustomHttpsImageUrlCard(
                             draft = it
                             showError = false
                         },
-                        readOnly = isTvDevice && !editingDialogUrl,
+                        readOnly = TvTextFieldPolicy.isReadOnly(isTvDevice, dialogFieldState),
                         placeholder = {
                             Text(
                                 text = qString(placeholderRes),
@@ -1161,7 +1207,7 @@ internal fun CustomHttpsImageUrlCard(
                             imeAction = ImeAction.Done
                         ),
                         keyboardActions = KeyboardActions(onDone = {
-                            editingDialogUrl = false
+                            dialogFieldState = TvTextFieldPolicy.onSubmit(dialogFieldState)
                             keyboard?.hide()
                             if (isTvDevice) {
                                 runCatching { dialogUrlRequester.requestFocus() }
@@ -1178,22 +1224,66 @@ internal fun CustomHttpsImageUrlCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(dialogUrlRequester)
-                            .onFocusChanged { if (!it.isFocused) editingDialogUrl = false }
-                            .onPreviewKeyEvent { event ->
-                                when {
-                                    isTvDevice && !editingDialogUrl &&
-                                        (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
-                                        if (event.type == KeyEventType.KeyUp) editingDialogUrl = true
-                                        true
+                            .pointerInput(isTvDevice) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                        if (isTvDevice && ev.changes.any { it.changedToDownIgnoreConsumed() }) {
+                                            if (!dialogFieldState.isEditing) {
+                                                ev.changes.forEach { it.consume() }
+                                            }
+                                            dialogFieldState = TvTextFieldPolicy.onPointerActivate(dialogFieldState)
+                                        }
                                     }
-                                    isTvDevice && (editingDialogUrl || dialogImeVisible) &&
-                                        (event.key == Key.Back || event.key == Key.Escape) -> {
+                                }
+                            }
+                            .onFocusChanged { if (!it.isFocused) dialogFieldState = TvTextFieldPolicy.onFocusLost(dialogFieldState) }
+                            .onPreInterceptKeyBeforeSoftKeyboard { event ->
+                                if (isTvDevice && (event.key == Key.Back || event.key == Key.Escape)) {
+                                    val (next, consumed) = TvTextFieldPolicy.onBackKeyEvent(
+                                        state = dialogFieldState,
+                                        isKeyDown = event.type == KeyEventType.KeyDown,
+                                        isKeyUp = event.type == KeyEventType.KeyUp
+                                    )
+                                    if (consumed) {
+                                        dialogFieldState = next
                                         if (event.type == KeyEventType.KeyDown) {
-                                            editingDialogUrl = false
                                             keyboard?.hide()
                                             runCatching { dialogUrlRequester.requestFocus() }
                                         }
-                                        true
+                                        return@onPreInterceptKeyBeforeSoftKeyboard true
+                                    }
+                                }
+                                false
+                            }
+                            .onPreviewKeyEvent { event ->
+                                when {
+                                    isTvDevice &&
+                                        (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
+                                        val (next, consumed) = TvTextFieldPolicy.onActivateKeyEvent(
+                                            state = dialogFieldState,
+                                            isDirectionCenter = event.key == Key.DirectionCenter,
+                                            isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter,
+                                            isKeyDown = event.type == KeyEventType.KeyDown,
+                                            isKeyUp = event.type == KeyEventType.KeyUp
+                                        )
+                                        dialogFieldState = next
+                                        consumed
+                                    }
+                                    isTvDevice && (event.key == Key.Back || event.key == Key.Escape) -> {
+                                        val (next, consumed) = TvTextFieldPolicy.onBackKeyEvent(
+                                            state = dialogFieldState,
+                                            isKeyDown = event.type == KeyEventType.KeyDown,
+                                            isKeyUp = event.type == KeyEventType.KeyUp
+                                        )
+                                        if (consumed) {
+                                            dialogFieldState = next
+                                            if (event.type == KeyEventType.KeyDown) {
+                                                keyboard?.hide()
+                                                runCatching { dialogUrlRequester.requestFocus() }
+                                            }
+                                            true
+                                        } else false
                                     }
                                     else -> false
                                 }

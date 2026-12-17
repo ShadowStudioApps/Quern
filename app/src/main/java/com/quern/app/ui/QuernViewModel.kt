@@ -717,6 +717,22 @@ class QuernViewModel(
     val searchQuery: StateFlow<String> = searchCoordinator.searchQuery
     val searchResults: StateFlow<List<MediaItem>> = searchCoordinator.searchResults
     val isSearching: StateFlow<Boolean> = searchCoordinator.isSearching
+    val completedSearchQuery: StateFlow<String?> = searchCoordinator.completedQuery
+    val searchError: StateFlow<Boolean> = searchCoordinator.searchError
+
+    init {
+        viewModelScope.launch {
+            combine(
+                addons.map { list -> list.map { "${it.manifestUrl}:${it.enabled}:${it.priority}:${it.manifest.version}" } }.distinctUntilChanged(),
+                mediaServers.map { list -> list.map { "${it.id}:${it.enabled}" } }.distinctUntilChanged(),
+                accountState.map { it.userId }.distinctUntilChanged()
+            ) { _, _, _ -> Unit }
+                .drop(1)
+                .collect {
+                    searchCoordinator.clearCache()
+                }
+        }
+    }
 
     private val _detailState = MutableStateFlow(DetailUiState())
     val detailState: StateFlow<DetailUiState> = _detailState.asStateFlow()
@@ -1366,16 +1382,51 @@ class QuernViewModel(
         )
     }
 
+    fun setSearchGridFocused(focused: Boolean) {
+        searchCoordinator.setGridHasFocus(focused)
+    }
+
     fun updateSearchQuery(query: String) {
         searchCoordinator.updateQuery(query)
+        if (query.isNotBlank()) {
+            triggerStreamingSearch(query = query, immediate = false, forceRefresh = false)
+        }
     }
 
     fun performSearch() {
-        searchCoordinator.performRegularSearch(
+        val current = searchCoordinator.searchQuery.value
+        if (current.isBlank()) {
+            searchCoordinator.updateQuery("")
+            return
+        }
+        triggerStreamingSearch(query = current, immediate = true, forceRefresh = false)
+    }
+
+    fun retrySearch() {
+        val current = searchCoordinator.searchQuery.value
+        if (current.isBlank()) return
+        triggerStreamingSearch(query = current, immediate = true, forceRefresh = true)
+    }
+
+    private fun triggerStreamingSearch(
+        query: String,
+        immediate: Boolean,
+        forceRefresh: Boolean
+    ) {
+        val hasServersOrTmdb = mediaServers.value.any { it.enabled } || repository.tmdbClient.getConfig().isConfigured
+        searchCoordinator.performStreamingSearch(
             scope = viewModelScope,
+            query = query,
             isResetPending = syncEngine.hasPendingAccountReset(),
-            fetchRemote = { q ->
-                repository.searchEverywhere(q)
+            immediate = immediate,
+            forceRefresh = forceRefresh,
+            hasServersOrTmdb = hasServersOrTmdb,
+            fetchServersStreaming = { q, onPartial ->
+                repository.serverManager.searchAllStreaming(q, onServerItems = onPartial)
+            },
+            fetchTmdb = { q -> repository.tmdbClient.searchResult(q) },
+            fetchAddonsStreaming = { q, onPartial ->
+                repository.addonRepository.searchCatalogsStreaming(q, onCatalogItems = onPartial)
             },
             fetchLocalArabicMatches = { q ->
                 (favorites.value + _homeRows.value.flatMap { it.items })

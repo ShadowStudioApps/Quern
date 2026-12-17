@@ -1,5 +1,6 @@
 package com.quern.app.data.servers
 
+import com.quern.app.data.awaitBodyString
 import com.quern.app.data.runSuspendCatching
 import com.quern.app.domain.model.CatalogRow
 import com.quern.app.domain.model.Episode
@@ -130,26 +131,42 @@ class JellyfinEmbyClient(
         rows
     }
 
-    override suspend fun search(config: MediaServerConfig, query: String): List<MediaItem> = withContext(Dispatchers.IO) {
-        val base = ServerUrlSanitizer.strip(config.baseUrl).trimEnd('/')
-        val token = config.apiKeyOrToken
-        val userId = config.userId.ifBlank { fetchFirstUserId(base, token).orEmpty() }
-        if (base.isBlank() || token.isBlank() || userId.isBlank() || query.isBlank()) return@withContext emptyList()
+    override suspend fun search(config: MediaServerConfig, query: String): List<MediaItem> =
+        searchResult(config, query).orEmpty()
 
-        val origin = if (config.type == MediaServerType.EMBY) SourceOrigin.EMBY else SourceOrigin.JELLYFIN
-        val encoded = URLEncoder.encode(query, "UTF-8")
+    override suspend fun searchResult(config: MediaServerConfig, query: String): List<MediaItem>? =
+        withContext(Dispatchers.IO) {
+            if (query.isBlank()) return@withContext emptyList()
+            val base = ServerUrlSanitizer.strip(config.baseUrl).trimEnd('/')
+            val token = config.apiKeyOrToken
+            if (base.isBlank() || token.isBlank()) return@withContext null
+            val userId = config.userId.ifBlank { fetchFirstUserIdCancellable(base, token).orEmpty() }
+            if (userId.isBlank()) return@withContext null
+
+            val origin = if (config.type == MediaServerType.EMBY) SourceOrigin.EMBY else SourceOrigin.JELLYFIN
+            val encoded = URLEncoder.encode(query, "UTF-8")
+            runSuspendCatching {
+                val req = Request.Builder()
+                    .url("$base/Users/$userId/Items?SearchTerm=$encoded&IncludeItemTypes=Movie,Series&Recursive=true&Limit=20&Fields=Overview,ProviderIds")
+                    .header("X-Emby-Token", token)
+                    .build()
+                val body = httpClient.newCall(req).awaitBodyString() ?: return@withContext null
+                val root = json.parseToJsonElement(body) as? JsonObject ?: return@withContext null
+                val itemsArr = root["Items"] as? JsonArray ?: return@withContext null
+                parseItems(itemsArr, base, origin, config.id)
+            }.getOrNull()
+        }
+
+    private suspend fun fetchFirstUserIdCancellable(base: String, token: String): String? =
         runSuspendCatching {
             val req = Request.Builder()
-                .url("$base/Users/$userId/Items?SearchTerm=$encoded&IncludeItemTypes=Movie,Series&Recursive=true&Limit=20&Fields=Overview,ProviderIds")
+                .url("$base/Users")
                 .header("X-Emby-Token", token)
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyList()
-                val root = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
-                parseItems(root["Items"] as? JsonArray, base, origin, config.id)
-            }
-        }.getOrDefault(emptyList())
-    }
+            val body = httpClient.newCall(req).awaitBodyString() ?: return@runSuspendCatching null
+            val arr = json.parseToJsonElement(body) as? JsonArray ?: return@runSuspendCatching null
+            arr.firstOrNull()?.jsonObject?.get("Id")?.jsonPrimitive?.contentOrNull
+        }.getOrNull()
 
     override suspend fun getDetail(config: MediaServerConfig, itemId: String): MediaDetail? = withContext(Dispatchers.IO) {
         val base = ServerUrlSanitizer.strip(config.baseUrl).trimEnd('/')

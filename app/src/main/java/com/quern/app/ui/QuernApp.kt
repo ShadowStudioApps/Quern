@@ -246,6 +246,8 @@ fun QuernApp(
             restore = { key -> ScreenMemory().apply { settingsSelectedGroup = SettingsGroup.fromStoredKey(key) } }
         )) { ScreenMemory() }
         var railFocusSyncSignal by remember { mutableIntStateOf(0) }
+        var searchFieldEntryNonce by remember { mutableIntStateOf(0) }
+        var handledSearchFieldEntryNonce by remember { mutableIntStateOf(0) }
         var settingsInitialGroup by remember { mutableStateOf(SettingsGroup.ADDONS) }
         var settingsInitialSubPage by remember { mutableStateOf(SettingsSubPage.NONE) }
         var settingsNavNonce by remember { mutableIntStateOf(0) }
@@ -979,6 +981,8 @@ fun QuernApp(
                             val searchQuery by viewModel.searchQuery.collectAsState()
                             val searchResults by viewModel.searchResults.collectAsState()
                             val isSearching by viewModel.isSearching.collectAsState()
+                            val completedSearchQuery by viewModel.completedSearchQuery.collectAsState()
+                            val searchError by viewModel.searchError.collectAsState()
                             val personTitle by viewModel.personSearchTitle.collectAsState()
                             val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
                             SearchScreen(
@@ -986,6 +990,8 @@ fun QuernApp(
                                 query = searchQuery,
                                 results = searchResults,
                                 isSearching = isSearching,
+                                completedQuery = completedSearchQuery,
+                                searchError = searchError,
                                 isTv = isTv,
                                 cardSize = settings.cardSize,
                                 showPosterLabels = settings.showPosterLabels,
@@ -999,6 +1005,13 @@ fun QuernApp(
                                     pendingCastReturn = null
                                     viewModel.performSearch()
                                 },
+                                onRetrySearch = {
+                                    pendingCastReturn = null
+                                    viewModel.retrySearch()
+                                },
+                                onGridFocusChanged = { viewModel.setSearchGridFocused(it) },
+                                focusFieldEntryNonce = if (searchFieldEntryNonce != handledSearchFieldEntryNonce) searchFieldEntryNonce else 0,
+                                onFocusFieldEntryHandled = { handledSearchFieldEntryNonce = it },
                                 onItemClick = openItemDetail,
                                 onItemLongClick = { item ->
                                     cardMenuRelatedSnapshot = null
@@ -1388,7 +1401,18 @@ fun QuernApp(
                                 onBackExitApp = if (currentTab == QuernTab.HOME) {
                                     { (context as? android.app.Activity)?.finish() }
                                 } else null,
-                                onSelectTab = { currentTab = it }
+                                onSelectTab = { tab ->
+                                    currentTab = tab
+                                    if (com.quern.app.ui.components.TvTextFieldPolicy.shouldFocusSearchFieldOnSidebarOk(
+                                            isTvDevice = com.quern.app.ui.components.isTvHardware(context),
+                                            isSearchTab = tab == QuernTab.SEARCH
+                                        )
+                                    ) {
+                                        // Entering content restores the remembered card first; OK on Search means the field.
+                                        contentFocusMemory.forgetRemembered()
+                                        searchFieldEntryNonce += 1
+                                    }
+                                }
                             )
                         }
                         Box(

@@ -348,6 +348,38 @@ class AddonRepository(
             timeoutMs = CATALOG_FETCH_TIMEOUT_MS
         )
 
+    /**
+     * Searches enabled addon catalogs with a single [timeoutMs] (10 s) total cap per catalog
+     * including any Arabic fallback query, distinguishing Skipped / Success / Failure.
+     */
+    suspend fun searchCatalogsResult(
+        query: String,
+        timeoutMs: Long = com.quern.app.ui.SearchSessionCoordinator.SEARCH_SOURCE_TIMEOUT_MS
+    ): com.quern.app.ui.SearchSourceResult = searchCatalogsStreaming(query, timeoutMs) {}
+
+    /**
+     * Streams each enabled addon catalog (max 6 search catalogs per addon) as soon as it answers,
+     * with a single [timeoutMs] (10 s) total cap per catalog including any Arabic fallback query.
+     */
+    suspend fun searchCatalogsStreaming(
+        query: String,
+        timeoutMs: Long = com.quern.app.ui.SearchSessionCoordinator.SEARCH_SOURCE_TIMEOUT_MS,
+        onCatalogItems: (List<MediaItem>) -> Unit
+    ): com.quern.app.ui.SearchSourceResult = searchAddonCatalogsStreaming(
+        enabledAddons = getEnabledAddons(),
+        query = query,
+        timeoutMs = timeoutMs,
+        fetchCatalog = { addon, catalog, search ->
+            client.fetchCatalogResult(
+                addon = addon,
+                type = catalog.type,
+                catalogId = catalog.id,
+                search = search
+            )
+        },
+        onCatalogItems = onCatalogItems
+    )
+
     suspend fun fetchMeta(
         type: MediaType,
         id: String,
@@ -499,5 +531,79 @@ class AddonRepository(
             }.awaitAll()
             pickBestMeta(type, orderedResults)
         }
+    }
+}
+
+/**
+ * Pure streaming multi-catalog search helper (max 6 search catalogs per addon, single [timeoutMs]
+ * total cap per catalog including any Arabic fallback query).
+ * Emits each catalog's primary results immediately without waiting for slower catalogs or fallback.
+ */
+internal suspend fun searchAddonCatalogsStreaming(
+    enabledAddons: List<InstalledAddon>,
+    query: String,
+    timeoutMs: Long = com.quern.app.ui.SearchSessionCoordinator.SEARCH_SOURCE_TIMEOUT_MS,
+    fetchCatalog: suspend (addon: InstalledAddon, catalog: com.quern.app.domain.model.CatalogDefinition, search: String) -> CatalogFetchResult,
+    onCatalogItems: (List<MediaItem>) -> Unit
+): com.quern.app.ui.SearchSourceResult = coroutineScope {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty()) return@coroutineScope com.quern.app.ui.SearchSourceResult.Skipped
+    val targets = enabledAddons.flatMap { addon ->
+        addon.manifest.catalogs
+            .filter { it.supportsSearch }
+            .take(6)
+            .map { addon to it }
+    }
+    if (targets.isEmpty()) return@coroutineScope com.quern.app.ui.SearchSourceResult.Skipped
+
+    val fallbackQuery = DiscoveryAndLanguageHelper.normalizedArabicFallbackQuery(trimmed)
+    val outcomes = targets.map { (addon, catalog) ->
+        async {
+            var catalogSucceeded = false
+            var catalogHadFailure = false
+            val collected = mutableListOf<MediaItem>()
+            val completed = withTimeoutOrNull(timeoutMs) {
+                val primaryRes = fetchCatalog(addon, catalog, trimmed)
+                if (primaryRes is CatalogFetchResult.Success) {
+                    catalogSucceeded = true
+                    if (primaryRes.items.isNotEmpty()) {
+                        collected.addAll(primaryRes.items)
+                        onCatalogItems(primaryRes.items)
+                    }
+                } else {
+                    catalogHadFailure = true
+                }
+
+                if (fallbackQuery != null) {
+                    val fallbackRes = fetchCatalog(addon, catalog, fallbackQuery)
+                    if (fallbackRes is CatalogFetchResult.Success) {
+                        catalogSucceeded = true
+                        if (fallbackRes.items.isNotEmpty()) {
+                            collected.addAll(fallbackRes.items)
+                            onCatalogItems(fallbackRes.items)
+                        }
+                    } else {
+                        catalogHadFailure = true
+                    }
+                }
+                true
+            }
+            if (completed == null) {
+                catalogHadFailure = true
+            }
+            Triple(catalogSucceeded, catalogHadFailure, collected)
+        }
+    }.awaitAll()
+
+    val anySucceeded = outcomes.any { it.first }
+    val anyFailed = outcomes.any { it.second }
+    if (!anySucceeded) {
+        com.quern.app.ui.SearchSourceResult.Failure
+    } else {
+        val allItems = outcomes.flatMap { it.third }.distinctBy { "${it.type}_${it.id}" }
+        com.quern.app.ui.SearchSourceResult.Success(
+            items = allItems,
+            hadFailure = anyFailed
+        )
     }
 }

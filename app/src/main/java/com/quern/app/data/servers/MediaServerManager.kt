@@ -134,13 +134,34 @@ class MediaServerManager(
         }.awaitAll().flatten()
     }
 
-    suspend fun searchAll(query: String): List<MediaItem> = coroutineScope {
-        getAllServers().filter { it.enabled }.map { srv ->
-            async {
-                runSuspendCatching { clientFor(srv.type).search(srv, query) }.getOrDefault(emptyList())
-            }
-        }.awaitAll().flatten()
-    }
+    suspend fun searchAll(query: String): List<MediaItem> =
+        when (val res = searchAllResult(query)) {
+            is com.quern.app.ui.SearchSourceResult.Success -> res.items
+            else -> emptyList()
+        }
+
+    suspend fun searchAllResult(
+        query: String,
+        timeoutMs: Long = com.quern.app.ui.SearchSessionCoordinator.SEARCH_SOURCE_TIMEOUT_MS
+    ): com.quern.app.ui.SearchSourceResult = searchAllStreaming(query, timeoutMs) {}
+
+    /**
+     * Streams each enabled media server's search results as soon as it answers, with a [timeoutMs]
+     * cap per server. Reports `hadFailure = true` if any enabled server failed or timed out.
+     */
+    suspend fun searchAllStreaming(
+        query: String,
+        timeoutMs: Long = com.quern.app.ui.SearchSessionCoordinator.SEARCH_SOURCE_TIMEOUT_MS,
+        onServerItems: (List<MediaItem>) -> Unit
+    ): com.quern.app.ui.SearchSourceResult = searchMediaServersStreaming(
+        enabledServers = getAllServers().filter { it.enabled },
+        query = query,
+        timeoutMs = timeoutMs,
+        searchServer = { srv, q ->
+            runSuspendCatching { clientFor(srv.type).searchResult(srv, q) }.getOrNull()
+        },
+        onServerItems = onServerItems
+    )
 
     suspend fun getDetail(serverId: String, itemId: String): MediaDetail? {
         val srv = getServerById(serverId) ?: return null
@@ -175,4 +196,37 @@ class MediaServerManager(
 
     private fun tokenKey(id: String) = "srv_token_$id"
     private fun passKey(id: String) = "srv_pass_$id"
+}
+
+internal suspend fun searchMediaServersStreaming(
+    enabledServers: List<MediaServerConfig>,
+    query: String,
+    timeoutMs: Long = com.quern.app.ui.SearchSessionCoordinator.SEARCH_SOURCE_TIMEOUT_MS,
+    searchServer: suspend (MediaServerConfig, String) -> List<MediaItem>?,
+    onServerItems: (List<MediaItem>) -> Unit
+): com.quern.app.ui.SearchSourceResult = coroutineScope {
+    if (enabledServers.isEmpty() || query.isBlank()) {
+        return@coroutineScope com.quern.app.ui.SearchSourceResult.Skipped
+    }
+    val outcomes = enabledServers.map { srv ->
+        async {
+            val res = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+                runSuspendCatching { searchServer(srv, query) }.getOrNull()
+            }
+            if (res != null && res.isNotEmpty()) {
+                onServerItems(res)
+            }
+            res
+        }
+    }.awaitAll()
+    val succeeded = outcomes.filterNotNull()
+    val anyFailed = outcomes.any { it == null }
+    if (succeeded.isEmpty()) {
+        com.quern.app.ui.SearchSourceResult.Failure
+    } else {
+        com.quern.app.ui.SearchSourceResult.Success(
+            items = succeeded.flatten(),
+            hadFailure = anyFailed
+        )
+    }
 }
