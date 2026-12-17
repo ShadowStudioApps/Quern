@@ -3,6 +3,8 @@ package com.quern.app.data.local
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Base64
+import com.quern.app.data.sync.StoredThemeConversion
+import com.quern.app.data.sync.ThemeConversionSync
 import com.quern.app.domain.model.AccentColorChoice
 import com.quern.app.domain.model.AppFontChoice
 import com.quern.app.domain.model.AppIconOption
@@ -124,6 +126,10 @@ class SettingsStore(context: Context) {
     private val pendingSnapshot = java.util.concurrent.atomic.AtomicReference<AppSettings?>(null)
 
     private val isTvDevice = isTvHardware(context)
+
+    /** Set by load() when it converted retired theme data. Keep above _settings. */
+    internal var themeConversion: StoredThemeConversion? = null
+        private set
     private val _settings = MutableStateFlow(load())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
@@ -235,6 +241,12 @@ class SettingsStore(context: Context) {
         runCatching { latch.await(5, java.util.concurrent.TimeUnit.SECONDS) }
     }
 
+    /** Writes the converted theme data, so the next start finds nothing to convert. */
+    internal fun persistThemeConversion() {
+        themeConversion = null
+        synchronized(stateLock) { enqueuePersist(_settings.value) }
+    }
+
     fun update(transform: (AppSettings) -> AppSettings) {
         val next = synchronized(stateLock) {
             val updated = transform(_settings.value)
@@ -281,8 +293,8 @@ class SettingsStore(context: Context) {
      * belong to one device (navigation, card size, buffer, player app) and hidden catalogs, which
      * travel with the `addons` section.
      */
-    fun syncSettingsValues(): JsonObject {
-        val all = syncJson.encodeToJsonElement(buildSnapshot()).jsonObject
+    fun syncSettingsValues(source: AppSettings = _settings.value): JsonObject {
+        val all = syncJson.encodeToJsonElement(buildSnapshot(source)).jsonObject
         return JsonObject(all.filterKeys { it !in SYNC_EXCLUDED_KEYS })
     }
 
@@ -473,8 +485,7 @@ class SettingsStore(context: Context) {
         return "QUERN-CFG-1:$encoded"
     }
 
-    private fun buildSnapshot(): NonSecretSettingsSnapshot {
-        val s = _settings.value
+    private fun buildSnapshot(s: AppSettings = _settings.value): NonSecretSettingsSnapshot {
         return NonSecretSettingsSnapshot(
             language = s.language.name,
             theme = s.theme.name,
@@ -606,7 +617,8 @@ class SettingsStore(context: Context) {
         val defaults = AppSettings()
         val lang = prefs.getString("lang", defaults.language.name)
             ?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() } ?: defaults.language
-        val theme = AppThemePreset.fromStored(prefs.getString("theme", null),
+        val storedTheme = prefs.getString("theme", null)
+        val theme = AppThemePreset.fromStored(storedTheme,
             prefs.getString("accent_color", null)) ?: defaults.theme
         val amoled = if (prefs.getBoolean("amoled_mode_v1", false)) {
             prefs.getBoolean("amoled_black", false)
@@ -693,16 +705,16 @@ class SettingsStore(context: Context) {
         val showWhatsNewAfter = prefs.getBoolean("show_whats_new_after_update", defaults.showWhatsNewAfterUpdate)
         val pluginsEnabled = prefs.getBoolean("plugins_enabled", defaults.pluginsEnabled)
         val profileId = prefs.getString("profile_id", defaults.activeProfileId) ?: defaults.activeProfileId
-        val profiles = (prefs.getString("profiles_json", null)
+        val storedProfiles = prefs.getString("profiles_json", null)
             ?.let { runCatching { json.decodeFromString<List<UserProfile>>(it) }.getOrNull() }
             ?.takeIf { it.isNotEmpty() }
-            ?: defaults.profiles)
-            .map { profile ->
-                val migrated = AppThemePreset.migrateBackgroundKey(profile.backgroundKey)
-                if (migrated != profile.backgroundKey) profile.copy(backgroundKey = migrated) else profile
-            }
+            ?: defaults.profiles
+        val profiles = storedProfiles.map { profile ->
+            val migrated = AppThemePreset.migrateBackgroundKey(profile.backgroundKey)
+            if (migrated != profile.backgroundKey) profile.copy(backgroundKey = migrated) else profile
+        }
 
-        return AppSettings(
+        val loaded = AppSettings(
             language = lang,
             theme = theme,
             amoledPureBlack = amoled,
@@ -760,6 +772,8 @@ class SettingsStore(context: Context) {
             activeProfileId = profileId,
             profiles = profiles
         )
+        themeConversion = ThemeConversionSync.detect(storedTheme, storedProfiles, loaded)
+        return loaded
     }
 
     private fun save(s: AppSettings) {

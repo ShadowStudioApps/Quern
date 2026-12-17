@@ -264,6 +264,8 @@ fun QuernApp(
             }
         )) { ScreenMemory() }
         var railFocusSyncSignal by remember { mutableIntStateOf(0) }
+        var searchFieldEntryNonce by remember { mutableIntStateOf(0) }
+        var handledSearchFieldEntryNonce by remember { mutableIntStateOf(0) }
         var settingsInitialGroup by rememberSaveable(
             stateSaver = Saver(save = { it.name }, restore = { SettingsGroup.fromStoredKey(it) })
         ) { mutableStateOf(SettingsGroup.ADDONS) }
@@ -1096,6 +1098,8 @@ fun QuernApp(
                                 },
                                 onRetrySearch = { viewModel.retrySearch() },
                                 onGridFocusChanged = { viewModel.setSearchGridFocused(it) },
+                                focusFieldEntryNonce = if (searchFieldEntryNonce != handledSearchFieldEntryNonce) searchFieldEntryNonce else 0,
+                                onFocusFieldEntryHandled = { handledSearchFieldEntryNonce = it },
                                 onItemClick = openItemDetail,
                                 onItemLongClick = { item ->
                                     cardMenuRelatedSnapshot = null
@@ -1541,7 +1545,18 @@ fun QuernApp(
                             onBackExitApp = if (currentTab == QuernTab.HOME) {
                                 { (context as? android.app.Activity)?.finish() }
                             } else null,
-                            onSelectTab = { currentTab = it }
+                            onSelectTab = { tab ->
+                                currentTab = tab
+                                if (com.quern.app.ui.components.TvTextFieldPolicy.shouldFocusSearchFieldOnSidebarOk(
+                                        isTvDevice = isTvHardware(context),
+                                        isSearchTab = tab == QuernTab.SEARCH
+                                    )
+                                ) {
+                                    // Entering content restores the remembered card first; OK on Search means the field.
+                                    contentFocusMemory.forgetRemembered()
+                                    searchFieldEntryNonce += 1
+                                }
+                            }
                         )
                         Box(
                             Modifier.weight(1f).fillMaxHeight().clipToBounds()

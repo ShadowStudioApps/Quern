@@ -5701,10 +5701,15 @@ internal fun CreateProfileDialog(
                             when {
                                 isTvDevice &&
                                     (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
-                                    if (event.type == KeyEventType.KeyUp) {
-                                        nameFieldState = TvTextFieldPolicy.onRemoteActivate(nameFieldState)
-                                    }
-                                    true
+                                    val (next, consumed) = TvTextFieldPolicy.onActivateKeyEvent(
+                                        state = nameFieldState,
+                                        isDirectionCenter = event.key == Key.DirectionCenter,
+                                        isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter,
+                                        isKeyDown = event.type == KeyEventType.KeyDown,
+                                        isKeyUp = event.type == KeyEventType.KeyUp
+                                    )
+                                    nameFieldState = next
+                                    consumed
                                 }
                                 isTvDevice && (event.key == Key.Back || event.key == Key.Escape) -> {
                                     val (next, consumed) = TvTextFieldPolicy.onBackKeyEvent(
@@ -5891,10 +5896,15 @@ internal fun CreateProfileDialog(
                             when {
                                 isTvDevice &&
                                     (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
-                                    if (event.type == KeyEventType.KeyUp) {
-                                        pinFieldState = TvTextFieldPolicy.onRemoteActivate(pinFieldState)
-                                    }
-                                    true
+                                    val (next, consumed) = TvTextFieldPolicy.onActivateKeyEvent(
+                                        state = pinFieldState,
+                                        isDirectionCenter = event.key == Key.DirectionCenter,
+                                        isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter,
+                                        isKeyDown = event.type == KeyEventType.KeyDown,
+                                        isKeyUp = event.type == KeyEventType.KeyUp
+                                    )
+                                    pinFieldState = next
+                                    consumed
                                 }
                                 isTvDevice && (event.key == Key.Back || event.key == Key.Escape) -> {
                                     val (next, consumed) = TvTextFieldPolicy.onBackKeyEvent(

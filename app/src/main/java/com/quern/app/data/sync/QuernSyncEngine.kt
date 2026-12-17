@@ -191,6 +191,7 @@ class QuernSyncEngine(
 
     init {
         account.ensurePendingResetCleared = { finishPendingAccountReset() }
+        adoptThemeConversion()
     }
 
     /** Call once at app start. Follows the account: syncs while signed in, idles while signed out. */
@@ -1314,6 +1315,60 @@ class QuernSyncEngine(
             }
         }
 
+    /**
+     * Loading may have converted retired themes and background keys. Unedited sections adopt the
+     * converted data as already synced, so the conversion alone never uploads. Runs before any
+     * user edit can be saved; on failure the stored data stays as it was and the next start retries.
+     */
+    private fun adoptThemeConversion() {
+        val conversion = settingsStore.themeConversion ?: return
+        runCatching {
+            val changed = HashMap<String, String>()
+            fun rebase(s: Section, before: List<JsonObject>, converted: JsonObject) {
+                ThemeConversionSync.rebasedHash(localHash(s), before.map(::hash), hash(converted))
+                    ?.let { changed[KEY_HASH + s.key] = it }
+            }
+            conversion.storedTheme?.let { theme ->
+                val values = settingsStore.syncSettingsValues(conversion.loaded)
+                rebase(
+                    Section.SETTINGS,
+                    ThemeConversionSync.settingsBefore(values, theme).map(::settingsSection),
+                    settingsSection(values)
+                )
+            }
+            conversion.storedProfiles?.let { stored ->
+                rebase(Section.PROFILES, listOf(buildProfiles(stored)), buildProfiles(conversion.loaded.profiles))
+            }
+            if (changed.isNotEmpty()) vault.commitStrings(changed)
+            Log.i(TAG, "Theme conversion adopted without upload: ${changed.size} section(s)")
+            settingsStore.persistThemeConversion()
+        }.onFailure { Log.w(TAG, "Theme conversion not adopted: ${it.javaClass.simpleName}") }
+    }
+
+    private fun settingsSection(values: JsonObject): JsonObject = buildJsonObject {
+        put("formatVersion", 1)
+        put("values", values)
+    }
+
+    private fun buildProfiles(profiles: List<UserProfile>): JsonObject = buildJsonObject {
+        put("formatVersion", 1)
+        put("profiles", buildJsonArray {
+            profiles.forEach { p ->
+                val cleanAvatarUrl = sanitizeHttpsImageUrl(p.avatarUrl)
+                val cleanBackgroundUrl = sanitizeHttpsImageUrl(p.backgroundUrl)
+                add(buildJsonObject {
+                    put("id", p.id)
+                    put("name", p.name)
+                    put("avatarColorHex", p.avatarColorHex)
+                    put("avatarKey", p.avatarKey?.let { JsonPrimitive(it) } ?: JsonNull)
+                    put("avatarUrl", cleanAvatarUrl?.let { JsonPrimitive(it) } ?: JsonNull)
+                    put("backgroundKey", p.backgroundKey?.let { JsonPrimitive(it) } ?: JsonNull)
+                    put("backgroundUrl", cleanBackgroundUrl?.let { JsonPrimitive(it) } ?: JsonNull)
+                })
+            }
+        })
+    }
+
     private suspend fun buildLocal(s: Section): JsonObject = when (s) {
         Section.ADDONS -> {
             val addons = addonDao.getAll()
@@ -1334,32 +1389,12 @@ class QuernSyncEngine(
             }
         }
         Section.PLUGINS -> pluginManager.syncPayload()
-        Section.SETTINGS -> buildJsonObject {
-            put("formatVersion", 1)
-            put("values", settingsStore.syncSettingsValues())
-        }
+        Section.SETTINGS -> settingsSection(settingsStore.syncSettingsValues())
         Section.SETTINGS_TV, Section.SETTINGS_PHONE -> buildJsonObject {
             put("formatVersion", 1)
             put("values", settingsStore.syncDeviceSettingsValues())
         }
-        Section.PROFILES -> buildJsonObject {
-            put("formatVersion", 1)
-            put("profiles", buildJsonArray {
-                settingsStore.settings.value.profiles.forEach { p ->
-                    val cleanAvatarUrl = sanitizeHttpsImageUrl(p.avatarUrl)
-                    val cleanBackgroundUrl = sanitizeHttpsImageUrl(p.backgroundUrl)
-                    add(buildJsonObject {
-                        put("id", p.id)
-                        put("name", p.name)
-                        put("avatarColorHex", p.avatarColorHex)
-                        put("avatarKey", p.avatarKey?.let { JsonPrimitive(it) } ?: JsonNull)
-                        put("avatarUrl", cleanAvatarUrl?.let { JsonPrimitive(it) } ?: JsonNull)
-                        put("backgroundKey", p.backgroundKey?.let { JsonPrimitive(it) } ?: JsonNull)
-                        put("backgroundUrl", cleanBackgroundUrl?.let { JsonPrimitive(it) } ?: JsonNull)
-                    })
-                }
-            })
-        }
+        Section.PROFILES -> buildProfiles(settingsStore.settings.value.profiles)
         Section.COLLECTIONS -> json.parseToJsonElement(collectionStore.encode(collectionStore.read())) as JsonObject
         Section.SECRETS -> buildSecrets()
         Section.FAVORITES, Section.PROGRESS -> buildItems(s)

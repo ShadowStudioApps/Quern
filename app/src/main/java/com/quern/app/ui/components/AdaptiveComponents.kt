@@ -458,6 +458,11 @@ class ContentFocusMemory {
         if (lastRequester === requester) lastRequester = null
     }
 
+    /** Drops the remembered item so the next entry uses the screen's own [fallbackEntry]. */
+    fun forgetRemembered() {
+        lastRequester = null
+    }
+
     /** Requests focus on the remembered item, or a screen-registered fallback entry (e.g. Hero CTA). */
     fun restore(): Boolean = restoreRemembered() || fallbackEntry?.invoke() == true
 

@@ -97,4 +97,122 @@ class TvTextFieldPolicyTest {
         val (_, consumedUp2) = TvTextFieldPolicy.onBackKeyEvent(afterDown2, isKeyDown = false, isKeyUp = true)
         assertFalse(consumedUp2)
     }
+
+    @Test
+    fun okWhileNotEditing_consumesDownAndActivatesOnUp() {
+        val initial = TvTextFieldState()
+        val (afterDown, downConsumed) = TvTextFieldPolicy.onActivateKeyEvent(
+            state = initial,
+            isDirectionCenter = true,
+            isEnter = false,
+            isKeyDown = true,
+            isKeyUp = false
+        )
+        assertTrue(downConsumed)
+        assertFalse(afterDown.isEditing)
+
+        val (afterUp, upConsumed) = TvTextFieldPolicy.onActivateKeyEvent(
+            state = afterDown,
+            isDirectionCenter = true,
+            isEnter = false,
+            isKeyDown = false,
+            isKeyUp = true
+        )
+        assertTrue(upConsumed)
+        assertTrue(afterUp.isEditing)
+        assertEquals(1, afterUp.showKeyboardNonce)
+    }
+
+    @Test
+    fun okWhileEditing_stillConsumesAndReTriggersKeyboardShow() {
+        val editing = TvTextFieldPolicy.onRemoteActivate(TvTextFieldState())
+        val (afterDown, downConsumed) = TvTextFieldPolicy.onActivateKeyEvent(
+            state = editing,
+            isDirectionCenter = true,
+            isEnter = false,
+            isKeyDown = true,
+            isKeyUp = false
+        )
+        assertTrue(downConsumed)
+
+        val (afterUp, upConsumed) = TvTextFieldPolicy.onActivateKeyEvent(
+            state = afterDown,
+            isDirectionCenter = true,
+            isEnter = false,
+            isKeyDown = false,
+            isKeyUp = true
+        )
+        assertTrue(upConsumed)
+        assertTrue(afterUp.isEditing)
+        assertEquals(2, afterUp.showKeyboardNonce)
+    }
+
+    @Test
+    fun enterWhileNotEditing_consumesDownAndActivatesOnMatchingUp() {
+        val initial = TvTextFieldState()
+        val (afterDown, downConsumed) = TvTextFieldPolicy.onActivateKeyEvent(
+            state = initial,
+            isDirectionCenter = false,
+            isEnter = true,
+            isKeyDown = true,
+            isKeyUp = false
+        )
+        assertTrue(downConsumed)
+        assertFalse(afterDown.isEditing)
+        assertTrue(afterDown.activateOnNextEnterUp)
+
+        val (afterUp, upConsumed) = TvTextFieldPolicy.onActivateKeyEvent(
+            state = afterDown,
+            isDirectionCenter = false,
+            isEnter = true,
+            isKeyDown = false,
+            isKeyUp = true
+        )
+        assertTrue(upConsumed)
+        assertTrue(afterUp.isEditing)
+        assertFalse(afterUp.activateOnNextEnterUp)
+        assertEquals(1, afterUp.showKeyboardNonce)
+    }
+
+    @Test
+    fun enterWhileEditing_passesThroughAndKeyUpAfterSubmitDoesNotReopenKeyboard() {
+        val editing = TvTextFieldPolicy.onRemoteActivate(TvTextFieldState())
+        assertEquals(1, editing.showKeyboardNonce)
+
+        // Enter KeyDown while editing -> NOT consumed so OutlinedTextField's keyboardAction runs
+        val (afterDown, downConsumed) = TvTextFieldPolicy.onActivateKeyEvent(
+            state = editing,
+            isDirectionCenter = false,
+            isEnter = true,
+            isKeyDown = true,
+            isKeyUp = false
+        )
+        assertFalse("Enter KeyDown while editing must pass through", downConsumed)
+        assertTrue(afterDown.isEditing)
+        assertFalse(afterDown.activateOnNextEnterUp)
+
+        // TextField's keyboardAction runs on KeyDown and exits editing via onSubmit
+        val afterSubmit = TvTextFieldPolicy.onSubmit(afterDown)
+        assertFalse(afterSubmit.isEditing)
+        assertFalse(afterSubmit.activateOnNextEnterUp)
+
+        // Matching Enter KeyUp arrives while isEditing == false -> MUST NOT reopen keyboard
+        val (afterUp, upConsumed) = TvTextFieldPolicy.onActivateKeyEvent(
+            state = afterSubmit,
+            isDirectionCenter = false,
+            isEnter = true,
+            isKeyDown = false,
+            isKeyUp = true
+        )
+        assertFalse("Enter KeyUp after submit must not be consumed", upConsumed)
+        assertFalse("Enter KeyUp after submit must not re-enter editing", afterUp.isEditing)
+        assertEquals("Nonce must not increment on KeyUp after submit", 1, afterUp.showKeyboardNonce)
+    }
+
+    @Test
+    fun sidebarOkOnSearchFocusesTheFieldOnTvOnly() {
+        assertTrue(TvTextFieldPolicy.shouldFocusSearchFieldOnSidebarOk(isTvDevice = true, isSearchTab = true))
+        assertFalse(TvTextFieldPolicy.shouldFocusSearchFieldOnSidebarOk(isTvDevice = true, isSearchTab = false))
+        assertFalse(TvTextFieldPolicy.shouldFocusSearchFieldOnSidebarOk(isTvDevice = false, isSearchTab = true))
+    }
 }

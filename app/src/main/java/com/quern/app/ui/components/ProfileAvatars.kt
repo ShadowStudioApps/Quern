@@ -1084,10 +1084,15 @@ internal fun CustomHttpsImageUrlCard(
                             when {
                                 isTvDevice &&
                                     (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
-                                    if (event.type == KeyEventType.KeyUp) {
-                                        inlineFieldState = TvTextFieldPolicy.onRemoteActivate(inlineFieldState)
-                                    }
-                                    true
+                                    val (next, consumed) = TvTextFieldPolicy.onActivateKeyEvent(
+                                        state = inlineFieldState,
+                                        isDirectionCenter = event.key == Key.DirectionCenter,
+                                        isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter,
+                                        isKeyDown = event.type == KeyEventType.KeyDown,
+                                        isKeyUp = event.type == KeyEventType.KeyUp
+                                    )
+                                    inlineFieldState = next
+                                    consumed
                                 }
                                 isTvDevice && (event.key == Key.Back || event.key == Key.Escape) -> {
                                     val (next, consumed) = TvTextFieldPolicy.onBackKeyEvent(
@@ -1255,10 +1260,15 @@ internal fun CustomHttpsImageUrlCard(
                                 when {
                                     isTvDevice &&
                                         (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
-                                        if (event.type == KeyEventType.KeyUp) {
-                                            dialogFieldState = TvTextFieldPolicy.onRemoteActivate(dialogFieldState)
-                                        }
-                                        true
+                                        val (next, consumed) = TvTextFieldPolicy.onActivateKeyEvent(
+                                            state = dialogFieldState,
+                                            isDirectionCenter = event.key == Key.DirectionCenter,
+                                            isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter,
+                                            isKeyDown = event.type == KeyEventType.KeyDown,
+                                            isKeyUp = event.type == KeyEventType.KeyUp
+                                        )
+                                        dialogFieldState = next
+                                        consumed
                                     }
                                     isTvDevice && (event.key == Key.Back || event.key == Key.Escape) -> {
                                         val (next, consumed) = TvTextFieldPolicy.onBackKeyEvent(

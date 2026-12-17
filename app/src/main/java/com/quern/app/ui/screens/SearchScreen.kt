@@ -123,6 +123,8 @@ fun SearchScreen(
     onSearchSubmit: () -> Unit,
     onRetrySearch: () -> Unit = onSearchSubmit,
     onGridFocusChanged: (Boolean) -> Unit = {},
+    focusFieldEntryNonce: Int = 0,
+    onFocusFieldEntryHandled: (Int) -> Unit = {},
     onExitToSidebar: (() -> Unit)? = null,
     personTitle: String? = null,
     folderTitle: String? = null,
@@ -185,6 +187,17 @@ fun SearchScreen(
         if (hideImeAfterEntryNonce > 0) {
             withFrameNanos { }
             keyboard?.hide()
+        }
+    }
+    LaunchedEffect(focusFieldEntryNonce) {
+        if (focusFieldEntryNonce > 0 && folderTitle == null && isTvDevice) {
+            fieldState = TvTextFieldPolicy.onFocusLost(fieldState)
+            keyboard?.hide()
+            if (searchInputFocus.requestFocusWhenAttached(hostView)) {
+                keyboard?.hide()
+            }
+            // Marking it handled changes this effect's key and cancels it, so it must come last.
+            onFocusFieldEntryHandled(focusFieldEntryNonce)
         }
     }
     DisposableEffect(contentFocusMemory, folderTitle) {
@@ -415,10 +428,15 @@ fun SearchScreen(
                                     }
                                     isTvDevice &&
                                         (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
-                                        if (event.type == KeyEventType.KeyUp) {
-                                            fieldState = TvTextFieldPolicy.onRemoteActivate(fieldState)
-                                        }
-                                        true
+                                        val (next, consumed) = TvTextFieldPolicy.onActivateKeyEvent(
+                                            state = fieldState,
+                                            isDirectionCenter = event.key == Key.DirectionCenter,
+                                            isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter,
+                                            isKeyDown = event.type == KeyEventType.KeyDown,
+                                            isKeyUp = event.type == KeyEventType.KeyUp
+                                        )
+                                        fieldState = next
+                                        consumed
                                     }
                                     isTvDevice && (event.key == Key.Back || event.key == Key.Escape) -> {
                                         val (next, consumed) = TvTextFieldPolicy.onBackKeyEvent(
