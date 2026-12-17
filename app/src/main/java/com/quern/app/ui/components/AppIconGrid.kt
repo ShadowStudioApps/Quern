@@ -134,17 +134,18 @@ internal fun appIconArtwork(option: AppIconOption): IconArtwork = when (option) 
     AppIconOption.OCEAN_BLUE -> IconArtwork(R.mipmap.prism_icon_ocean_foreground, R.mipmap.prism_icon_ocean_background, R.drawable.prism_tv_banner_ocean)
     AppIconOption.AURORA_GRADIENT -> IconArtwork(R.mipmap.prism_icon_aurora_foreground, R.mipmap.prism_icon_aurora_background, R.drawable.prism_tv_banner_aurora)
     AppIconOption.SUNSET_GRADIENT -> IconArtwork(R.mipmap.prism_icon_sunset_foreground, R.mipmap.prism_icon_sunset_background, R.drawable.prism_tv_banner_sunset)
+    AppIconOption.EMERALD -> IconArtwork(R.mipmap.prism_icon_emerald_foreground, R.mipmap.prism_icon_emerald_background, R.drawable.prism_tv_banner_emerald)
+    AppIconOption.ROSE_GOLD -> IconArtwork(R.mipmap.prism_icon_rosegold_foreground, R.mipmap.prism_icon_rosegold_background, R.drawable.prism_tv_banner_rosegold)
 }
 
-// Brand mark per theme follows the theme's accent, not the launcher icon names:
-// neutral and blue themes use the cyan gem; the red, purple and gold gems stay on their own icons.
+// The mark inside the app follows the theme; the launcher icon stays the user's own choice.
 internal fun themeBrandMarkRes(theme: AppThemePreset): Int = when (theme) {
     AppThemePreset.RUBY -> R.mipmap.prism_icon_glossy_foreground
     AppThemePreset.AMETHYST -> R.mipmap.prism_icon_platinum_foreground
     AppThemePreset.AURORA -> R.mipmap.prism_icon_aurora_foreground
     AppThemePreset.AMBER -> R.mipmap.prism_icon_sunset_foreground
-    AppThemePreset.EMERALD -> R.mipmap.prism_icon_slate_foreground
-    AppThemePreset.ROSE_GOLD -> R.mipmap.prism_icon_sunset_foreground
+    AppThemePreset.EMERALD -> R.mipmap.prism_icon_emerald_foreground
+    AppThemePreset.ROSE_GOLD -> R.mipmap.prism_icon_rosegold_foreground
 }
 
 internal data class IconArtwork(val foreground: Int, val background: Int, val banner: Int)

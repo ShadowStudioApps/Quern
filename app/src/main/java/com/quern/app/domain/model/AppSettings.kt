@@ -193,7 +193,9 @@ enum class AppIconOption(
     AMOLED("com.quern.app.IconAmoled", "Ruby", "ياقوت أحمر"),
     OCEAN_BLUE("com.quern.app.IconOceanBlue", "Topaz", "توباز"),
     AURORA_GRADIENT("com.quern.app.IconAuroraGradient", "Aurora", "الشفق"),
-    SUNSET_GRADIENT("com.quern.app.IconSunsetGradient", "Amber", "كهرماني")
+    SUNSET_GRADIENT("com.quern.app.IconSunsetGradient", "Sunset", "الغروب"),
+    EMERALD("com.quern.app.IconEmerald", "Emerald", "زمرد"),
+    ROSE_GOLD("com.quern.app.IconRoseGold", "Rose Gold", "ذهبي وردي")
 }
 
 enum class NavigationStyle(val labelEn: String, val labelAr: String) {
