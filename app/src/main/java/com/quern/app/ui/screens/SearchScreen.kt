@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -42,8 +43,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
@@ -80,6 +83,7 @@ import com.quern.app.domain.model.CardCornerPreset
 import com.quern.app.domain.model.CardShapePreset
 import com.quern.app.domain.model.CardSizePreset
 import com.quern.app.ui.ScreenMemory
+import com.quern.app.ui.components.LocalContentFocusMemory
 import com.quern.app.ui.components.LocalQuernLayout
 import com.quern.app.ui.components.QuernHomeSpacing
 import com.quern.app.ui.components.QuernLayoutClass
@@ -104,6 +108,8 @@ fun SearchScreen(
     query: String,
     results: List<MediaItem>,
     isSearching: Boolean,
+    completedQuery: String? = null,
+    searchError: Boolean = false,
     isTv: Boolean,
     cardSize: CardSizePreset = CardSizePreset.STANDARD,
     showPosterLabels: Boolean = true,
@@ -113,6 +119,10 @@ fun SearchScreen(
     screenMemory: ScreenMemory? = null,
     onQueryChange: (String) -> Unit,
     onSearchSubmit: () -> Unit,
+    onRetrySearch: () -> Unit = onSearchSubmit,
+    onGridFocusChanged: (Boolean) -> Unit = {},
+    focusFieldEntryNonce: Int = 0,
+    onFocusFieldEntryHandled: (Int) -> Unit = {},
     onExitToSidebar: (() -> Unit)? = null,
     personTitle: String? = null,
     folderTitle: String? = null,
@@ -126,13 +136,20 @@ fun SearchScreen(
     val navBarBottom = if (isTv) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val gridState = screenMemory?.searchGridState ?: rememberLazyGridState()
     val searchInputFocus = remember { SafeFocusRequester() }
+    val firstResultFocus = remember { SafeFocusRequester() }
+    val retryButtonFocus = remember { SafeFocusRequester() }
     val hostView = LocalView.current
+    val contentFocusMemory = LocalContentFocusMemory.current
+    var pendingSidebarEntryNonce by remember { mutableIntStateOf(0) }
+    var hideImeAfterEntryNonce by remember { mutableIntStateOf(0) }
     val isTvDevice = isTvHardware(LocalContext.current)
     val keyboard = LocalSoftwareKeyboardController.current
     var fieldState by remember { mutableStateOf(TvTextFieldState()) }
     var isFieldFocused by remember { mutableStateOf(false) }
     var pendingPointerEdit by remember { mutableStateOf(false) }
+    var isGridFocused by remember { mutableStateOf(false) }
     var submitFocused by remember { mutableStateOf(false) }
+    var retryFocused by remember { mutableStateOf(false) }
     var fieldValue by remember { mutableStateOf(TextFieldValue(query, TextRange(query.length))) }
     LaunchedEffect(query) {
         if (query != fieldValue.text) fieldValue = TextFieldValue(query, TextRange(query.length))
@@ -164,6 +181,63 @@ fun SearchScreen(
             }
         }
     }
+    LaunchedEffect(hideImeAfterEntryNonce) {
+        if (hideImeAfterEntryNonce > 0) {
+            withFrameNanos { }
+            keyboard?.hide()
+        }
+    }
+    LaunchedEffect(focusFieldEntryNonce) {
+        if (focusFieldEntryNonce > 0 && folderTitle == null && isTvDevice) {
+            fieldState = TvTextFieldPolicy.onFocusLost(fieldState)
+            keyboard?.hide()
+            if (searchInputFocus.requestFocusWhenAttached(hostView)) {
+                keyboard?.hide()
+            }
+            // Marking it handled changes this effect's key and cancels it, so it must come last.
+            onFocusFieldEntryHandled(focusFieldEntryNonce)
+        }
+    }
+    DisposableEffect(contentFocusMemory, folderTitle) {
+        val memory = contentFocusMemory
+        if (memory != null) {
+            val entry: () -> Boolean = {
+                if (folderTitle == null) {
+                    fieldState = TvTextFieldPolicy.onFocusLost(fieldState)
+                    keyboard?.hide()
+                    if (searchInputFocus.isAttached) {
+                        val focused = searchInputFocus.requestFocusSafe()
+                        if (focused) hideImeAfterEntryNonce += 1
+                        focused
+                    } else {
+                        pendingSidebarEntryNonce += 1
+                        false
+                    }
+                } else if (firstResultFocus.isAttached) {
+                    firstResultFocus.requestFocusSafe()
+                } else {
+                    pendingSidebarEntryNonce += 1
+                    false
+                }
+            }
+            memory.fallbackEntry = entry
+            onDispose {
+                if (memory.fallbackEntry === entry) memory.fallbackEntry = null
+            }
+        } else {
+            onDispose {}
+        }
+    }
+    LaunchedEffect(pendingSidebarEntryNonce) {
+        if (pendingSidebarEntryNonce == 0) return@LaunchedEffect
+        if (folderTitle == null) {
+            fieldState = TvTextFieldPolicy.onFocusLost(fieldState)
+            keyboard?.hide()
+            if (searchInputFocus.requestFocusWhenAttached(hostView)) keyboard?.hide()
+        } else {
+            firstResultFocus.requestFocusWhenAttached(hostView)
+        }
+    }
     val pendingRestore = screenMemory?.searchPendingRestore
     val restoreNonce = screenMemory?.searchRestoreNonce ?: 0
     val resolvedRestoreIndex = if (pendingRestore != null && results.isNotEmpty()) {
@@ -190,6 +264,18 @@ fun SearchScreen(
                 searchInputFocus.requestFocusSafe()
             }
             screenMemory?.clearSearchRestore()
+        }
+    }
+    var hasSeenInitialResults by remember { mutableStateOf(false) }
+    LaunchedEffect(results) {
+        if (!hasSeenInitialResults) {
+            hasSeenInitialResults = true
+            return@LaunchedEffect
+        }
+        if (!isGridFocused && pendingRestore == null && folderTitle == null && results.isNotEmpty()) {
+            if (gridState.firstVisibleItemIndex != 0 || gridState.firstVisibleItemScrollOffset != 0) {
+                gridState.scrollToItem(0)
+            }
         }
     }
     Column(
@@ -310,6 +396,17 @@ fun SearchScreen(
                                         }
                                         true
                                     }
+                                    event.key == Key.DirectionDown && (results.isNotEmpty() || retryButtonFocus.isAttached) -> {
+                                        if (event.type == KeyEventType.KeyDown) {
+                                            val target = if (results.isNotEmpty()) firstResultFocus else retryButtonFocus
+                                            if (target.isAttached) {
+                                                keyboard?.hide()
+                                                fieldState = TvTextFieldPolicy.onSubmit(fieldState)
+                                                target.requestFocusSafe()
+                                                true
+                                            } else false
+                                        } else true
+                                    }
                                     isTvDevice &&
                                         (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
                                         val (next, consumed) = TvTextFieldPolicy.onActivateKeyEvent(
@@ -423,29 +520,20 @@ fun SearchScreen(
 
         Spacer(Modifier.height(18.dp))
 
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onFocusChanged {
+                    isGridFocused = it.hasFocus
+                    onGridFocusChanged(it.hasFocus)
+                }
+        ) {
+            val trimmedQuery = query.trim()
+            val finishedForCurrentQuery = folderTitle != null ||
+                !personTitle.isNullOrBlank() ||
+                (trimmedQuery.isNotEmpty() && completedQuery == trimmedQuery)
             when {
-                isSearching -> {
-                    CircularProgressIndicator(
-                        color = palette.focusRing,
-                        modifier = Modifier.align(Alignment.Center)
-                    )
-                }
-                results.isEmpty() && (query.isNotBlank() || folderTitle != null || !personTitle.isNullOrBlank()) -> {
-                    Text(
-                        text = qString(R.string.search_no_results, folderTitle ?: personTitle ?: query),
-                        color = LumaTextSecondary,
-                        modifier = Modifier.align(Alignment.Center)
-                    )
-                }
-                results.isEmpty() -> {
-                    Text(
-                        text = qString(R.string.search_prompt),
-                        color = LumaTextSecondary,
-                        modifier = Modifier.align(Alignment.Center)
-                    )
-                }
-                else -> {
+                results.isNotEmpty() -> {
                     val baseWidth = QuernHomeSpacing.posterWidth(cardSize, layout, screenWidthDp)
                     val gridMinSize = if (cardShape == CardShapePreset.LANDSCAPE) {
                         (baseWidth * 1.45f).toInt().dp
@@ -486,12 +574,63 @@ fun SearchScreen(
                                 onFocused = {
                                     screenMemory?.recordSearchTarget(itemKey, index)
                                 },
-                                modifier = if (index == resolvedRestoreIndex) {
-                                    Modifier.focusRequester(restoreRequester)
-                                } else Modifier
+                                modifier = Modifier
+                                    .then(if (index == 0) Modifier.safeFocusRequester(firstResultFocus) else Modifier)
+                                    .then(if (index == resolvedRestoreIndex) Modifier.focusRequester(restoreRequester) else Modifier)
                             )
                         }
                     }
+                }
+                isSearching -> {
+                    CircularProgressIndicator(
+                        color = palette.focusRing,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                }
+                searchError && finishedForCurrentQuery -> {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp)
+                    ) {
+                        Text(text = qString(R.string.search_connection_error), color = LumaTextSecondary)
+                        Surface(
+                            color = if (retryFocused) palette.accent else palette.glassSurface,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(
+                                if (retryFocused) 2.5.dp else 1.dp,
+                                if (retryFocused) palette.focusRing else palette.border
+                            ),
+                            modifier = Modifier
+                                .safeFocusRequester(retryButtonFocus)
+                                .then(if (isCompact) Modifier.heightIn(min = 48.dp) else Modifier)
+                                .tvClickable(
+                                    onFocusChangedState = { retryFocused = it },
+                                    onClick = onRetrySearch
+                                )
+                        ) {
+                            Text(
+                                text = qString(R.string.detail_episodes_retry),
+                                color = if (retryFocused) palette.onAccent else LumaTextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+                }
+                finishedForCurrentQuery -> {
+                    Text(
+                        text = qString(R.string.search_no_results, folderTitle ?: personTitle ?: trimmedQuery),
+                        color = LumaTextSecondary,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                }
+                else -> {
+                    Text(
+                        text = qString(R.string.search_prompt),
+                        color = LumaTextSecondary,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
                 }
             }
         }

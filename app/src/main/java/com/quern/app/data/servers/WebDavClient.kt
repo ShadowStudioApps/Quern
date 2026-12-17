@@ -1,6 +1,7 @@
 package com.quern.app.data.servers
 
 import android.util.Base64
+import com.quern.app.data.awaitBodyString
 import com.quern.app.data.debrid.TorBoxClient
 import com.quern.app.data.runSuspendCatching
 import com.quern.app.domain.model.CatalogRow
@@ -79,10 +80,48 @@ class WebDavClient(
         )
     }
 
-    override suspend fun search(config: MediaServerConfig, query: String): List<MediaItem> {
-        val rows = getCatalogRows(config)
-        return rows.flatMap { it.items }.filter { it.title.contains(query, ignoreCase = true) }
-    }
+    override suspend fun search(config: MediaServerConfig, query: String): List<MediaItem> =
+        searchResult(config, query).orEmpty()
+
+    override suspend fun searchResult(config: MediaServerConfig, query: String): List<MediaItem>? =
+        withContext(Dispatchers.IO) {
+            if (query.isBlank()) return@withContext emptyList()
+            val dirUrl = config.baseUrl.trim()
+            if (dirUrl.isBlank()) return@withContext null
+            val normalizedUrl = if (dirUrl.endsWith("/")) dirUrl else "$dirUrl/"
+            val propfindXml = """
+                <?xml version="1.0" encoding="utf-8" ?>
+                <D:propfind xmlns:D="DAV:">
+                    <D:prop>
+                        <D:displayname/>
+                        <D:resourcetype/>
+                    </D:prop>
+                </D:propfind>
+            """.trimIndent().toRequestBody("application/xml; charset=utf-8".toMediaType())
+            runSuspendCatching {
+                val req = Request.Builder()
+                    .url(normalizedUrl)
+                    .method("PROPFIND", propfindXml)
+                    .header("Depth", "1")
+                    .applyAuth(config)
+                    .build()
+                val xml = httpClient.newCall(req).awaitBodyString() ?: return@withContext null
+                val entries = parsePropfindXml(xml, normalizedUrl)
+                entries
+                    .filter { !it.isDirectory && TorBoxClient.isVideoName(it.name) }
+                    .map { entry ->
+                        MediaItem(
+                            id = "dav:${config.id}:${encodeUrl(entry.fullUrl)}",
+                            title = cleanMediaTitle(entry.name),
+                            type = MediaType.MOVIE,
+                            overview = entry.fullUrl,
+                            origin = SourceOrigin.WEBDAV,
+                            sourceId = config.id
+                        )
+                    }
+                    .filter { it.title.contains(query, ignoreCase = true) }
+            }.getOrNull()
+        }
 
     override suspend fun getDetail(config: MediaServerConfig, itemId: String): MediaDetail? {
         val url = decodeUrl(itemId.substringAfterLast(":"))

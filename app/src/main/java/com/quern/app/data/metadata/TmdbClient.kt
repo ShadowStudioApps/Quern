@@ -9,6 +9,7 @@ import com.quern.app.data.doubleOrNull
 import com.quern.app.data.intOrNull
 import com.quern.app.data.local.SecureVault
 import com.quern.app.data.objOrNull
+import com.quern.app.data.awaitBodyString
 import com.quern.app.data.runSuspendCatching
 import com.quern.app.data.strOrNull
 import com.quern.app.domain.model.CollectionFolder
@@ -198,28 +199,41 @@ class TmdbClient(
         }
     }
 
-    suspend fun search(query: String): List<MediaItem> = withContext(Dispatchers.IO) {
+    suspend fun search(query: String): List<MediaItem> =
+        when (val res = searchResult(query)) {
+            is com.quern.app.ui.SearchSourceResult.Success -> res.items
+            else -> emptyList()
+        }
+
+    suspend fun searchResult(
+        query: String,
+        timeoutMs: Long = com.quern.app.ui.SearchSessionCoordinator.SEARCH_SOURCE_TIMEOUT_MS
+    ): com.quern.app.ui.SearchSourceResult = withContext(Dispatchers.IO) {
         val cfg = getConfig()
-        if (!cfg.isConfigured || query.isBlank()) return@withContext emptyList()
+        if (!cfg.isConfigured || query.isBlank()) {
+            return@withContext com.quern.app.ui.SearchSourceResult.Skipped
+        }
         val encoded = URLEncoder.encode(query, "UTF-8")
-        runSuspendCatching {
-            val req = buildRequest("/search/multi?query=$encoded&include_adult=false", cfg.apiKey, cfg.language)
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyList()
-                val results = json.parseToJsonElement(resp.body?.string().orEmpty())
-                    .asJsonObjectOrNull()?.arrOrNull("results") ?: return@withContext emptyList()
-                results.mapNotNull { elem ->
-                    val obj = elem as? JsonObject ?: return@mapNotNull null
-                    val mediaTypeRaw = obj.strOrNull("media_type")
-                    val type = when (mediaTypeRaw) {
-                        "movie" -> MediaType.MOVIE
-                        "tv" -> MediaType.SERIES
-                        else -> return@mapNotNull null
-                    }
-                    parseTmdbItem(obj, type)
-                }
+        val body = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+            runSuspendCatching {
+                val req = buildRequest("/search/multi?query=$encoded&include_adult=false", cfg.apiKey, cfg.language)
+                httpClient.newCall(req).awaitBodyString()
+            }.getOrNull()
+        } ?: return@withContext com.quern.app.ui.SearchSourceResult.Failure
+        val results = runCatching {
+            json.parseToJsonElement(body).asJsonObjectOrNull()?.arrOrNull("results")
+        }.getOrNull() ?: return@withContext com.quern.app.ui.SearchSourceResult.Failure
+        val items = results.mapNotNull { elem ->
+            val obj = elem as? JsonObject ?: return@mapNotNull null
+            val mediaTypeRaw = obj.strOrNull("media_type")
+            val type = when (mediaTypeRaw) {
+                "movie" -> MediaType.MOVIE
+                "tv" -> MediaType.SERIES
+                else -> return@mapNotNull null
             }
-        }.getOrDefault(emptyList())
+            parseTmdbItem(obj, type)
+        }
+        com.quern.app.ui.SearchSourceResult.Success(items)
     }
 
     suspend fun personTitles(name: String, personId: Int?): Pair<String, List<MediaItem>>? =

@@ -118,4 +118,16 @@ object TvTextFieldPolicy {
 
     fun isReadOnly(isTvDevice: Boolean, state: TvTextFieldState): Boolean =
         isTvDevice && !state.isEditing
+
+    /**
+     * Sidebar OK entry rule for the Search tab:
+     * - On TV hardware (`isTvDevice == true`), pressing OK on Search in the sidebar always moves
+     *   focus straight to the search field with the keyboard closed — both on first entry and when
+     *   Search is already the active tab (even if earlier results are on screen).
+     * - Other tabs and non-TV hardware keep their existing behaviour.
+     */
+    fun shouldFocusSearchFieldOnSidebarOk(
+        isTvDevice: Boolean,
+        isSearchTab: Boolean
+    ): Boolean = isTvDevice && isSearchTab
 }

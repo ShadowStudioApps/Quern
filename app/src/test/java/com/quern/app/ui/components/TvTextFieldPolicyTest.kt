@@ -208,4 +208,11 @@ class TvTextFieldPolicyTest {
         assertFalse("Enter KeyUp after submit must not re-enter editing", afterUp.isEditing)
         assertEquals("Nonce must not increment on KeyUp after submit", 1, afterUp.showKeyboardNonce)
     }
+
+    @Test
+    fun sidebarOkOnSearchFocusesTheFieldOnTvOnly() {
+        assertTrue(TvTextFieldPolicy.shouldFocusSearchFieldOnSidebarOk(isTvDevice = true, isSearchTab = true))
+        assertFalse(TvTextFieldPolicy.shouldFocusSearchFieldOnSidebarOk(isTvDevice = true, isSearchTab = false))
+        assertFalse(TvTextFieldPolicy.shouldFocusSearchFieldOnSidebarOk(isTvDevice = false, isSearchTab = true))
+    }
 }

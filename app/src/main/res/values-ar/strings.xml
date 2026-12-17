@@ -296,7 +296,8 @@
     <string name="search_placeholder">ابحث عن الأفلام والمسلسلات في إضافاتك…</string>
     <string name="search_button">بحث</string>
     <string name="search_no_results">لا توجد نتائج لـ «%1$s».</string>
-    <string name="search_prompt">اكتب عنواناً واضغط بحث.</string>
+    <string name="search_connection_error">تعذر البحث. تحقق من اتصالك بالإنترنت.</string>
+    <string name="search_prompt">اكتب عنواناً للبحث.</string>
 
     <!-- شاشة المكتبة -->
     <string name="library_title">المكتبة والسحابة</string>
