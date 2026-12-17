@@ -1,5 +1,7 @@
 package com.quern.app.ui.screens
 
+import com.quern.app.ui.components.GemIcon
+import com.quern.app.ui.components.vector
 import com.quern.app.ui.components.compactTouchTarget
 import android.Manifest
 import android.content.pm.PackageManager
@@ -59,20 +61,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Subtitles
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.foundation.rememberScrollState
@@ -80,9 +76,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -253,16 +246,16 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 
-enum class SettingsGroup(val icon: ImageVector) {
-    ACCOUNT(Icons.Default.Person),
-    PROFILE(Icons.Default.Group),
-    ADDONS(Icons.Default.Extension),
-    APPEARANCE(Icons.Default.Palette),
-    LAYOUT(Icons.Default.GridView),
-    PLAYBACK(Icons.Default.PlayArrow),
-    INTEGRATIONS(Icons.Default.Link),
-    ADVANCED(Icons.Default.Build),
-    ABOUT(Icons.Outlined.Info);
+enum class SettingsGroup(val icon: GemIcon) {
+    ACCOUNT(GemIcon.ACCOUNT),
+    PROFILE(GemIcon.PROFILE),
+    ADDONS(GemIcon.ADDONS),
+    APPEARANCE(GemIcon.APPEARANCE),
+    LAYOUT(GemIcon.LAYOUT),
+    PLAYBACK(GemIcon.PLAYBACK),
+    INTEGRATIONS(GemIcon.INTEGRATIONS),
+    ADVANCED(GemIcon.ADVANCED),
+    ABOUT(GemIcon.ABOUT);
 
     companion object {
         fun fromStoredKey(key: String): SettingsGroup = when (key) {
@@ -3432,9 +3425,9 @@ private fun SettingsGlobalSearchDialog(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
-                                    entry.group.icon,
+                                    entry.group.icon.vector(active = false),
                                     contentDescription = null,
-                                    tint = if (itemFocused) palette.onAccent else palette.focusRing,
+                                    tint = Color.Unspecified,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
@@ -3461,7 +3454,7 @@ private fun SettingsGlobalSearchDialog(
 @Composable
 private fun SettingsCategoryRailItem(
     label: String,
-    icon: ImageVector,
+    icon: GemIcon,
     selected: Boolean,
     isModified: Boolean = false,
     selectOnFocus: Boolean = true,
@@ -3541,14 +3534,15 @@ private fun SettingsCategoryRailItem(
                 .clip(RoundedCornerShape(9.dp))
                 .background(
                     when {
-                        focused -> Color.Black.copy(alpha = 0.14f)
+                        // Dark tile: the icon's white rim would vanish on the white focused row.
+                        focused -> fg
                         selected -> palette.accent.copy(alpha = 0.24f)
                         else -> Color.Transparent
                     }
                 ),
             contentAlignment = Alignment.Center
         ) {
-            Icon(imageVector = icon, contentDescription = label, tint = fg, modifier = Modifier.size(18.dp))
+            Icon(imageVector = icon.vector(selected), contentDescription = label, tint = Color.Unspecified, modifier = Modifier.size(18.dp))
         }
         Spacer(Modifier.width(10.dp))
         Text(

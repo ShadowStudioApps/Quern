@@ -90,8 +90,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.vectorResource
-import androidx.annotation.DrawableRes
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -112,6 +110,8 @@ import coil.imageLoader
 import com.quern.app.data.OutTodayPolicy
 import com.quern.app.data.WatchedPolicy
 import com.quern.app.data.update.UpdateDownloadState
+import com.quern.app.ui.components.GemIcon
+import com.quern.app.ui.components.vector
 import com.quern.app.ui.components.UpdateFlowDialog
 import com.quern.app.ui.screens.SettingsNavigationPolicy
 import com.quern.app.data.metadata.IntroDbClient
@@ -187,18 +187,13 @@ import okhttp3.OkHttpClient
 /**
  * Clean 5-tab primary navigation (Addons & Plugins live neatly inside Settings -> Addons & Catalogs).
  */
-enum class QuernTab(@DrawableRes val iconRes: Int, @DrawableRes val activeIconRes: Int) {
-    HOME(R.drawable.ic_nav_home, R.drawable.ic_nav_home_active),
-    DISCOVER(R.drawable.ic_nav_discover, R.drawable.ic_nav_discover_active),
-    SEARCH(R.drawable.ic_nav_search, R.drawable.ic_nav_search_active),
-    LIBRARY(R.drawable.ic_nav_library, R.drawable.ic_nav_library_active),
-    SETTINGS(R.drawable.ic_nav_settings, R.drawable.ic_nav_settings_active)
+enum class QuernTab(val icon: GemIcon) {
+    HOME(GemIcon.HOME),
+    DISCOVER(GemIcon.DISCOVER),
+    SEARCH(GemIcon.SEARCH),
+    LIBRARY(GemIcon.LIBRARY),
+    SETTINGS(GemIcon.SETTINGS)
 }
-
-/** Custom nav icon; the active variant adds a soft glow and is used when the tab is selected or focused. */
-@Composable
-fun QuernTab.navIcon(active: Boolean): ImageVector =
-    ImageVector.vectorResource(if (active) activeIconRes else iconRes)
 
 @OptIn(ExperimentalCoilApi::class)
 @Composable
@@ -1927,7 +1922,7 @@ fun QuernTvTopNavBar(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box {
-                            Icon(tab.navIcon(selected || focused), contentDescription = label, tint = Color.Unspecified, modifier = Modifier.size(18.dp))
+                            Icon(tab.icon.vector(selected), contentDescription = label, tint = Color.Unspecified, modifier = Modifier.size(18.dp))
                             if (tab == QuernTab.SETTINGS && hasSettingsUpdateDot) {
                                 Box(
                                     modifier = Modifier
@@ -2004,7 +1999,7 @@ fun QuernFloatingPhoneDock(
                     ) {
                         Box {
                             Icon(
-                                imageVector = tab.navIcon(selected),
+                                imageVector = tab.icon.vector(selected),
                                 contentDescription = label,
                                 tint = Color.Unspecified,
                                 modifier = Modifier.size(20.dp)
@@ -2291,7 +2286,7 @@ fun QuernTvNavigationRail(
                 ) {
                     Box {
                         Icon(
-                            imageVector = tab.navIcon(selected || focused),
+                            imageVector = tab.icon.vector(selected),
                             contentDescription = if (expanded) null else label,
                             tint = Color.Unspecified,
                             modifier = Modifier.size(22.dp)
