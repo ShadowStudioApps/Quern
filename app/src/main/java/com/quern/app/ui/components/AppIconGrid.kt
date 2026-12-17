@@ -139,12 +139,12 @@ internal fun appIconArtwork(option: AppIconOption): IconArtwork = when (option) 
 // Brand mark per theme follows the theme's accent, not the launcher icon names:
 // neutral and blue themes use the cyan gem; the red, purple and gold gems stay on their own icons.
 internal fun themeBrandMarkRes(theme: AppThemePreset): Int = when (theme) {
-    AppThemePreset.ONYX -> R.mipmap.prism_icon_slate_foreground
-    AppThemePreset.SLATE -> R.mipmap.prism_icon_slate_foreground
-    AppThemePreset.SILVER -> R.mipmap.prism_icon_slate_foreground
-    AppThemePreset.SAPPHIRE -> R.mipmap.prism_icon_slate_foreground
+    AppThemePreset.RUBY -> R.mipmap.prism_icon_glossy_foreground
+    AppThemePreset.AMETHYST -> R.mipmap.prism_icon_platinum_foreground
     AppThemePreset.AURORA -> R.mipmap.prism_icon_aurora_foreground
     AppThemePreset.AMBER -> R.mipmap.prism_icon_sunset_foreground
+    AppThemePreset.EMERALD -> R.mipmap.prism_icon_slate_foreground
+    AppThemePreset.ROSE_GOLD -> R.mipmap.prism_icon_sunset_foreground
 }
 
 internal data class IconArtwork(val foreground: Int, val background: Int, val banner: Int)

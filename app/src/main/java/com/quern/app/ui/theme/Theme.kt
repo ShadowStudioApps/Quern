@@ -71,8 +71,10 @@ data class QuernPalette(
     val isGlossy: Boolean = false,
     val isMonochrome: Boolean = false,
     val amoled: Boolean = false,
-    val themePreset: AppThemePreset = AppThemePreset.ONYX,
-    val crystalBackgroundKey: String = AppThemePreset.ONYX.backgroundKey
+    val themePreset: AppThemePreset = AppThemePreset.RUBY,
+    val crystalBackgroundKey: String = AppThemePreset.RUBY.backgroundKey,
+    val gemHi: Color = AppThemePreset.RUBY.gemHiColor,
+    val gemLo: Color = AppThemePreset.RUBY.gemLoColor
 ) {
     /** Frosted translucent card surface that lets the blurred theme backdrop breathe through. */
     val glassSurface: Color
@@ -265,7 +267,7 @@ private val QuernTypography = Typography(
 
 @Composable
 fun QuernTheme(
-    themePreset: AppThemePreset = AppThemePreset.ONYX,
+    themePreset: AppThemePreset = AppThemePreset.RUBY,
     amoledPureBlack: Boolean = false,
     language: AppLanguage = AppLanguage.SYSTEM,
     fontScaleMultiplier: Float = 1.0f,
@@ -287,8 +289,8 @@ fun QuernTheme(
         baseContext.createConfigurationContext(cfg).resources
     }
 
-    val isGlossy = themePreset == AppThemePreset.ONYX && !amoledPureBlack
-    val isMonochrome = themePreset == AppThemePreset.ONYX || themePreset == AppThemePreset.SILVER
+    val isGlossy = themePreset == AppThemePreset.RUBY && !amoledPureBlack
+    val isMonochrome = false
     val bg = if (amoledPureBlack) Color.Black else themePreset.backgroundColor
     val surf = if (amoledPureBlack) Color(0xFF050505) else themePreset.surfaceTint
     val elev = if (amoledPureBlack) Color(0xFF101010) else themePreset.surfaceElevatedTint
@@ -307,7 +309,9 @@ fun QuernTheme(
         isMonochrome = isMonochrome,
         amoled = amoledPureBlack,
         themePreset = themePreset,
-        crystalBackgroundKey = themePreset.backgroundKey
+        crystalBackgroundKey = themePreset.backgroundKey,
+        gemHi = themePreset.gemHiColor,
+        gemLo = themePreset.gemLoColor
     )
 
     val scaledTypography = remember(fontScaleMultiplier, fontFamilyChoice) {

@@ -59,7 +59,7 @@ import kotlinx.serialization.json.put
 internal data class NonSecretSettingsSnapshot(
     val version: Int = 1,
     val language: String = AppLanguage.SYSTEM.name,
-    val theme: String = AppThemePreset.ONYX.name,
+    val theme: String = AppThemePreset.RUBY.name,
     val amoledPureBlack: Boolean = false,
     val accentColor: String = AccentColorChoice.THEME_DEFAULT.name,
     val fontChoice: String = AppFontChoice.DEFAULT.name,
@@ -693,10 +693,14 @@ class SettingsStore(context: Context) {
         val showWhatsNewAfter = prefs.getBoolean("show_whats_new_after_update", defaults.showWhatsNewAfterUpdate)
         val pluginsEnabled = prefs.getBoolean("plugins_enabled", defaults.pluginsEnabled)
         val profileId = prefs.getString("profile_id", defaults.activeProfileId) ?: defaults.activeProfileId
-        val profiles = prefs.getString("profiles_json", null)
+        val profiles = (prefs.getString("profiles_json", null)
             ?.let { runCatching { json.decodeFromString<List<UserProfile>>(it) }.getOrNull() }
             ?.takeIf { it.isNotEmpty() }
-            ?: defaults.profiles
+            ?: defaults.profiles)
+            .map { profile ->
+                val migrated = AppThemePreset.migrateBackgroundKey(profile.backgroundKey)
+                if (migrated != profile.backgroundKey) profile.copy(backgroundKey = migrated) else profile
+            }
 
         return AppSettings(
             language = lang,

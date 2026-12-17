@@ -232,7 +232,7 @@ fun QuernApp(
     }
     CompositionLocalProvider(LocalDensity provides scaledRootDensity, LocalQuernLayout provides layoutClass, LocalShowRatingBadges provides settings.showRatingBadges, LocalAppIconOption provides settings.appIcon) {
         QuernTheme(
-            themePreset = if (isSafeMode) AppThemePreset.ONYX else settings.theme,
+            themePreset = if (isSafeMode) AppThemePreset.RUBY else settings.theme,
             amoledPureBlack = if (isSafeMode) false else settings.amoledPureBlack,
             language = settings.language,
             fontScaleMultiplier = settings.fontScale.multiplier,

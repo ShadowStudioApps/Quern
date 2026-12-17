@@ -245,20 +245,12 @@ private fun crystalPreset(
 
 val ProfileBackgroundSet: List<ProfileBackgroundPreset> = listOf(
     crystalPreset(
-        "crystal_onyx", R.string.profile_bg_crystal_onyx,
-        R.drawable.bg_onyx_land, R.drawable.bg_onyx_port
+        "crystal_ruby", R.string.profile_bg_crystal_ruby,
+        R.drawable.bg_ruby_land, R.drawable.bg_ruby_port
     ),
     crystalPreset(
-        "crystal_slate", R.string.profile_bg_crystal_slate,
-        R.drawable.bg_slate_land, R.drawable.bg_slate_port
-    ),
-    crystalPreset(
-        "crystal_silver", R.string.profile_bg_crystal_silver,
-        R.drawable.bg_silver_land, R.drawable.bg_silver_port, dimAlpha = 0.84f
-    ),
-    crystalPreset(
-        "crystal_sapphire", R.string.profile_bg_crystal_sapphire,
-        R.drawable.bg_sapphire_land, R.drawable.bg_sapphire_port
+        "crystal_amethyst", R.string.profile_bg_crystal_amethyst,
+        R.drawable.bg_amethyst_land, R.drawable.bg_amethyst_port
     ),
     crystalPreset(
         "crystal_aurora", R.string.profile_bg_crystal_aurora,
@@ -267,6 +259,14 @@ val ProfileBackgroundSet: List<ProfileBackgroundPreset> = listOf(
     crystalPreset(
         "crystal_amber", R.string.profile_bg_crystal_amber,
         R.drawable.bg_amber_land, R.drawable.bg_amber_port
+    ),
+    crystalPreset(
+        "crystal_emerald", R.string.profile_bg_crystal_emerald,
+        R.drawable.bg_emerald_land, R.drawable.bg_emerald_port
+    ),
+    crystalPreset(
+        "crystal_rosegold", R.string.profile_bg_crystal_rosegold,
+        R.drawable.bg_rosegold_land, R.drawable.bg_rosegold_port
     )
 ) + lightPaintingPresets
 
@@ -274,13 +274,17 @@ private val ProfileBackgroundByKey: Map<String, ProfileBackgroundPreset> =
     ProfileBackgroundSet.associateBy { it.key }
 
 fun profileBackgroundFor(key: String?): ProfileBackgroundPreset =
-    key?.let { ProfileBackgroundByKey[it] } ?: lightPaintingPresets.first()
+    com.quern.app.domain.model.AppThemePreset.migrateBackgroundKey(key)
+        ?.let { ProfileBackgroundByKey[it] }
+        ?: lightPaintingPresets.first()
 
 /** True when the profile explicitly chose a non-default background preset or a valid custom HTTPS URL. */
 fun UserProfile?.hasCustomBackground(): Boolean {
     if (this == null) return false
     if (normalizeCustomAvatarUrl(backgroundUrl) != null) return true
-    val key = backgroundKey?.takeIf { it.isNotBlank() } ?: return false
+    val key = com.quern.app.domain.model.AppThemePreset.migrateBackgroundKey(
+        backgroundKey?.takeIf { it.isNotBlank() }
+    ) ?: return false
     return key != DEFAULT_PROFILE_BACKGROUND_KEY && ProfileBackgroundByKey.containsKey(key)
 }
 

@@ -271,7 +271,11 @@
     <string name="profile_bg_crystal_slate">سليت</string>
     <string name="profile_bg_crystal_sapphire">ياقوت أزرق</string>
     <string name="profile_bg_crystal_aurora">الشفق</string>
-    <string name="profile_bg_crystal_amber">كهرماني</string>
+    <string name="profile_bg_crystal_amber">الغروب</string>
+    <string name="profile_bg_crystal_ruby">ياقوت أحمر</string>
+    <string name="profile_bg_crystal_amethyst">جمشت</string>
+    <string name="profile_bg_crystal_emerald">زمرد</string>
+    <string name="profile_bg_crystal_rosegold">ذهبي وردي</string>
     <string name="profile_bg_custom_url_title">رابط خلفية مخصّصة (HTTPS)</string>
     <string name="profile_bg_custom_url_placeholder">https://example.com/backdrop.jpg</string>
     <string name="profile_pin_optional">رمز قفل 4 أرقام (اختياري)</string>

@@ -271,7 +271,11 @@
     <string name="profile_bg_crystal_slate">Slate</string>
     <string name="profile_bg_crystal_sapphire">Sapphire</string>
     <string name="profile_bg_crystal_aurora">Aurora</string>
-    <string name="profile_bg_crystal_amber">Amber</string>
+    <string name="profile_bg_crystal_amber">Sunset</string>
+    <string name="profile_bg_crystal_ruby">Ruby</string>
+    <string name="profile_bg_crystal_amethyst">Amethyst</string>
+    <string name="profile_bg_crystal_emerald">Emerald</string>
+    <string name="profile_bg_crystal_rosegold">Rose Gold</string>
     <string name="profile_bg_custom_url_title">Свой URL фона (HTTPS)</string>
     <string name="profile_bg_custom_url_placeholder">https://example.com/backdrop.jpg</string>
     <string name="profile_pin_optional">4-значный PIN (необязательно)</string>

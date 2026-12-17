@@ -1020,7 +1020,9 @@ class QuernSyncEngine(
                     avatarColorHex = p.longOrNull("avatarColorHex") ?: 0xFF345372L,
                     avatarKey = p.strOrNull("avatarKey"),
                     avatarUrl = sanitizeHttpsImageUrl(p.strOrNull("avatarUrl")),
-                    backgroundKey = p.strOrNull("backgroundKey")?.take(32),
+                    backgroundKey = com.quern.app.domain.model.AppThemePreset.migrateBackgroundKey(
+                        p.strOrNull("backgroundKey")?.take(32)
+                    ),
                     backgroundUrl = sanitizeHttpsImageUrl(p.strOrNull("backgroundUrl"))
                 )
             }
