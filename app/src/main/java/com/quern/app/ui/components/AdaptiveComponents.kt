@@ -277,7 +277,11 @@ private fun Modifier.tvLongClickable(
                     true
                 }
                 event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter -> {
-                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount > 0) {
+                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                        // The KeyUp of the last long press went to the menu dialog, so start clean.
+                        longPressConsumed = false
+                        false
+                    } else if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount > 0) {
                         if (!longPressConsumed) {
                             longPressConsumed = true
                             onLongClick()
@@ -597,6 +601,21 @@ internal fun QuernFocusTextButton(
     )
 }
 
+/**
+ * Decides what a dialog does with OK/Enter events before the user has pressed OK inside it.
+ * Repeats and the KeyUp of a press that began before the dialog opened are swallowed; the first
+ * fresh KeyDown arms the dialog so every later key passes through untouched.
+ */
+object HeldConfirmKeyGate {
+    enum class Decision { PASS, ARM, SWALLOW }
+
+    fun decide(isConfirmKey: Boolean, isKeyDown: Boolean, repeatCount: Int): Decision = when {
+        !isConfirmKey -> Decision.PASS
+        isKeyDown && repeatCount == 0 -> Decision.ARM
+        else -> Decision.SWALLOW
+    }
+}
+
 @Composable
 fun QuernAlertDialog(
     onDismissRequest: () -> Unit,
@@ -625,6 +644,9 @@ fun QuernAlertDialog(
             val focusManager = LocalFocusManager.current
             val windowFocused = LocalWindowInfo.current.isWindowFocused
             var hasDialogFocus by remember { mutableStateOf(false) }
+            // A long-pressed OK that opened this dialog keeps sending repeats and then a KeyUp;
+            // without this gate they reach the first focused action and click it.
+            var confirmKeyArmed by remember { mutableStateOf(false) }
             LaunchedEffect(isTv, windowFocused) {
                 if (isTv && windowFocused) {
                     withFrameNanos { }
@@ -642,7 +664,16 @@ fun QuernAlertDialog(
                 color = containerColor,
                 shape = AlertDialogDefaults.shape,
                 tonalElevation = AlertDialogDefaults.TonalElevation,
-                modifier = defaultWidthMod.then(modifier).then(
+                modifier = defaultWidthMod.then(modifier).onPreviewKeyEvent { event ->
+                    if (confirmKeyArmed) return@onPreviewKeyEvent false
+                    val decision = HeldConfirmKeyGate.decide(
+                        isConfirmKey = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter,
+                        isKeyDown = event.type == KeyEventType.KeyDown,
+                        repeatCount = event.nativeKeyEvent.repeatCount
+                    )
+                    if (decision == HeldConfirmKeyGate.Decision.ARM) confirmKeyArmed = true
+                    decision == HeldConfirmKeyGate.Decision.SWALLOW
+                }.then(
                     if (isTv) Modifier.onFocusChanged { hasDialogFocus = it.hasFocus }.focusGroup()
                     else Modifier
                 )
