@@ -31,11 +31,12 @@ A native media client for **Android TV / Google TV** and **Android phones**, bui
 - Three navigation styles: left sidebar, auto-hide sidebar, or top bar.
 - Home with a hero spotlight that follows the focused title (title logo, a smart Resume / Details button and a clock), Continue Watching, custom Home row order, and configurable card size, shape, labels and corners across Home, Search and Library.
 - Details with full-screen artwork, cast photos, trailers and **More like this**. Select a cast member to see their other titles.
+- **Discover:** browse Movies, Series and Anime from your addons' catalogs, filtered by addon, genre and language.
 - After playback, focus returns to the exact button or card you started from.
 - **Collections:** build your own folders from TV networks, studios, genres, addon catalogs or TMDB lists and pin them as Home rows.
 - TV, wide-screen and compact phone layouts, with interface size adjustable from 75% to 100%.
-- Six crystal themes (Onyx, Slate, Silver, Sapphire, Aurora, Amber) with matching backgrounds and logo colour, and an independent **AMOLED black** mode.
-- Six crystal app icons with matching TV banners (Slate, Amethyst, Ruby, Topaz, Aurora, Amber), chosen in **Settings → Appearance**.
+- Six crystal themes (Ruby, Amethyst, Aurora, Sunset, Emerald, Rose Gold) with matching backgrounds, navigation icons and logo colour, and an independent **AMOLED black** mode.
+- Eight crystal app icons with matching TV banners (Slate, Amethyst, Ruby, Topaz, Aurora, Sunset, Emerald, Rose Gold), chosen in **Settings → Appearance**.
 - Settings in nine groups (Account, Profile, Addons & Catalogs, Appearance, Layout, Playback, Integrations, Advanced, About) with search that jumps straight to the option.
 
 ### Addons
