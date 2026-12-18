@@ -2,7 +2,7 @@
 
 A native media client for **Android TV / Google TV** and **Android phones**, built with Kotlin, Jetpack Compose and Media3 ExoPlayer. One APK runs on both, with a D-Pad-first TV interface and a touch interface for phones.
 
-[Download Quern v1.14.0](https://github.com/ShadowStudioApps/Quern/releases/download/v1.14.0/Quern-v1.14.0-release.apk) · [Release notes](https://github.com/ShadowStudioApps/Quern/releases/tag/v1.14.0)
+[Download Quern v1.15.2](https://github.com/ShadowStudioApps/Quern/releases/download/v1.15.2/Quern-v1.15.2-release.apk) · [Release notes](https://github.com/ShadowStudioApps/Quern/releases/tag/v1.15.2)
 
 **Website: [quernapp.com](https://quernapp.com).** Download the stable or beta APK, read the release notes, and manage your Quern account from a browser: addons, plugins, Home rows, collections and profiles. Private sections are encrypted in your browser with the same keys the app uses.
 
