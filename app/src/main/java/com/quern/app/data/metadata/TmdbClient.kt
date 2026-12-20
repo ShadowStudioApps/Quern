@@ -5,6 +5,7 @@ import com.quern.app.data.DiscoverGenres
 import com.quern.app.data.DiscoverLanguage
 import com.quern.app.data.DiscoverPolicy
 import com.quern.app.data.DiscoverSelection
+import com.quern.app.data.DiscoverYear
 import com.quern.app.data.addons.CatalogFetchResult
 import com.quern.app.data.awaitDiscoverPage
 import com.quern.app.data.OutTodayPolicy
@@ -692,6 +693,11 @@ class TmdbClient(
             append(if (movie) "/discover/movie" else "/discover/tv")
             append("?with_original_language=$language&sort_by=popularity.desc&page=$page")
             if (genres.isNotEmpty()) append("&with_genres=" + genres.joinToString(","))
+            selection.selectedYear?.let(DiscoverYear::range)?.let { (from, to) ->
+                val field = if (movie) "primary_release_date" else "first_air_date"
+                if (from != null) append("&$field.gte=$from-01-01")
+                append("&$field.lte=$to-12-31")
+            }
         }
         val cacheKey = cfg.language + ":" + path
         synchronized(discoverPages) {

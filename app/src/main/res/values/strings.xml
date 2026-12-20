@@ -895,6 +895,8 @@
     <string name="discover_filter_genre">Genre</string>
     <string name="discover_filter_language">Language</string>
     <string name="discover_filter_all">All</string>
+    <string name="discover_filter_year">Year</string>
+    <string name="discover_year_before">Before %1$d</string>
     <string name="discover_no_catalogs_title">No catalogs available</string>
     <string name="discover_no_catalogs_body">Discover browses the catalogs of your installed addons. Add or enable one in Settings.</string>
     <string name="discover_open_addons">Addons &amp; Catalogs</string>

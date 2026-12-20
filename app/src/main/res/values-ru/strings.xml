@@ -900,6 +900,8 @@
     <string name="discover_filter_genre">Жанр</string>
     <string name="discover_filter_language">Язык</string>
     <string name="discover_filter_all">Все</string>
+    <string name="discover_filter_year">Год</string>
+    <string name="discover_year_before">До %1$d</string>
     <string name="discover_no_catalogs_title">Нет доступных каталогов</string>
     <string name="discover_no_catalogs_body">Обзор использует каталоги установленных дополнений. Добавьте или включите их в Настройках.</string>
     <string name="discover_open_addons">Дополнения и каталоги</string>

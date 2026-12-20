@@ -894,6 +894,8 @@
     <string name="discover_filter_genre">Tür</string>
     <string name="discover_filter_language">Dil</string>
     <string name="discover_filter_all">Tümü</string>
+    <string name="discover_filter_year">Yıl</string>
+    <string name="discover_year_before">%1$d öncesi</string>
     <string name="discover_no_catalogs_title">Kullanılabilir katalog yok</string>
     <string name="discover_no_catalogs_body">Keşfet, kurulu eklentilerinizin kataloglarını gösterir. Ayarlar\'dan bir eklenti ekleyin veya etkinleştirin.</string>
     <string name="discover_open_addons">Eklentiler ve Kataloglar</string>

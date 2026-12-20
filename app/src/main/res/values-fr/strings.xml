@@ -894,6 +894,8 @@
     <string name="discover_filter_genre">Genre</string>
     <string name="discover_filter_language">Langue</string>
     <string name="discover_filter_all">Tous</string>
+    <string name="discover_filter_year">Année</string>
+    <string name="discover_year_before">Avant %1$d</string>
     <string name="discover_no_catalogs_title">Aucun catalogue disponible</string>
     <string name="discover_no_catalogs_body">Découvrir parcourt les catalogues de vos extensions installées. Ajoutez-en ou activez-en dans Paramètres.</string>
     <string name="discover_open_addons">Extensions et catalogues</string>

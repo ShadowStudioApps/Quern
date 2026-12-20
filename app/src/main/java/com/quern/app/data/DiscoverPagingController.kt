@@ -437,14 +437,20 @@ class DiscoverPagingController(
                             hideUnreleased = activeHideUnreleased,
                             todayYmd = todayYmd,
                             currentYear = currentYear
-                        )
+                        ).filter { DiscoverYear.matches(it, selection.selectedYear) }
 
                         if (filtered.isNotEmpty()) {
                             slot.consecutiveEmptyPages = 0
                             filtered.forEach { slot.pendingBuffer.addLast(it) }
                         } else if (!slot.ended) {
                             slot.consecutiveEmptyPages++
-                            slot.ended = slot.consecutiveEmptyPages >= DiscoverPolicy.MAX_CONSECUTIVE_EMPTY_FILTERED_PAGES
+                            // A year filter on addon catalogs skips more titles, so allow a few more empty pages.
+                            val emptyLimit = if (selection.selectedYear != null && !slot.entry.isTmdb) {
+                                DiscoverPolicy.MAX_CONSECUTIVE_EMPTY_YEAR_PAGES
+                            } else {
+                                DiscoverPolicy.MAX_CONSECUTIVE_EMPTY_FILTERED_PAGES
+                            }
+                            slot.ended = slot.consecutiveEmptyPages >= emptyLimit
                             advancePage = !slot.ended
                         }
                     }

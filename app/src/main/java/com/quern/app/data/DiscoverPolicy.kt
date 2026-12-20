@@ -36,7 +36,8 @@ data class DiscoverSelection(
     val typeKey: String,
     val selectedAddonKey: String? = null,
     val selectedGenre: String? = null,
-    val selectedLanguage: String? = null
+    val selectedLanguage: String? = null,
+    val selectedYear: String? = null
 )
 
 @Serializable
@@ -45,6 +46,7 @@ data class SavedDiscoverChoice(
     val addonKey: String? = null,
     val genre: String? = null,
     val language: String? = null,
+    val year: String? = null,
     // Legacy Step 1 field kept optional so older saved JSON deserializes cleanly without crashing.
     val catalogKey: String? = null,
     val otherExtras: Map<String, String> = emptyMap()
@@ -61,6 +63,7 @@ object DiscoverPolicy {
 
     const val MAX_ITEMS_PER_CHOICE = 600
     const val MAX_CONSECUTIVE_EMPTY_FILTERED_PAGES = 3
+    const val MAX_CONSECUTIVE_EMPTY_YEAR_PAGES = 6
     const val MAX_CONCURRENT_REQUESTS = 4
     const val BATCH_CATALOG_COUNT = 4
     const val TURN_CHUNK_SIZE = 4
@@ -403,7 +406,8 @@ object DiscoverPolicy {
             typeKey = typeKey,
             desiredAddonKey = addonKey,
             desiredGenre = saved?.genre,
-            desiredLanguage = saved?.language
+            desiredLanguage = saved?.language,
+            desiredYear = saved?.year
         )
     }
 
@@ -422,7 +426,8 @@ object DiscoverPolicy {
             typeKey = newTypeKey,
             desiredAddonKey = current.selectedAddonKey,
             desiredGenre = current.selectedGenre,
-            desiredLanguage = current.selectedLanguage
+            desiredLanguage = current.selectedLanguage,
+            desiredYear = current.selectedYear
         )
     }
 
@@ -438,7 +443,8 @@ object DiscoverPolicy {
         typeKey = current.typeKey,
         desiredAddonKey = newAddonKey,
         desiredGenre = current.selectedGenre,
-        desiredLanguage = current.selectedLanguage
+        desiredLanguage = current.selectedLanguage,
+        desiredYear = current.selectedYear
     )
 
     fun onLanguageChanged(
@@ -450,7 +456,8 @@ object DiscoverPolicy {
         typeKey = current.typeKey,
         desiredAddonKey = current.selectedAddonKey,
         desiredGenre = current.selectedGenre,
-        desiredLanguage = newLanguage
+        desiredLanguage = newLanguage,
+        desiredYear = current.selectedYear
     )
 
     fun sanitizeSelection(
@@ -458,7 +465,9 @@ object DiscoverPolicy {
         typeKey: String,
         desiredAddonKey: String?,
         desiredGenre: String?,
-        desiredLanguage: String?
+        desiredLanguage: String?,
+        desiredYear: String? = null,
+        currentYear: Int = DiscoverPagingController.defaultTodayYmdAndYear().second
     ): DiscoverSelection {
         val validAddons = availableAddonsForType(catalogsByType, typeKey)
         val resolvedAddon = desiredAddonKey?.takeIf { k -> validAddons.any { it.addonKey == k } }
@@ -489,7 +498,8 @@ object DiscoverPolicy {
             typeKey = typeKey,
             selectedAddonKey = resolvedAddon,
             selectedGenre = resolvedGenre,
-            selectedLanguage = resolvedLanguage
+            selectedLanguage = resolvedLanguage,
+            selectedYear = DiscoverYear.sanitize(desiredYear, currentYear)
         )
     }
 

@@ -81,6 +81,8 @@ import com.quern.app.R
 import com.quern.app.data.DiscoverCatalogEntry
 import com.quern.app.data.DiscoverPageState
 import com.quern.app.data.DiscoverLanguage
+import com.quern.app.data.DiscoverPagingController
+import com.quern.app.data.DiscoverYear
 import com.quern.app.ui.theme.LocalQuernResources
 import com.quern.app.data.DiscoverPolicy
 import com.quern.app.data.DiscoverSelection
@@ -136,6 +138,7 @@ fun DiscoverScreen(
     onSelectAddon: (String?) -> Unit,
     onSelectGenre: (String?) -> Unit,
     onSelectLanguage: (String?) -> Unit,
+    onSelectYear: (String?) -> Unit,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
     onBackToHome: () -> Unit = {},
@@ -203,6 +206,7 @@ fun DiscoverScreen(
         } else emptyList()
     }
     val locale = (LocalQuernResources.current?.configuration ?: LocalConfiguration.current).locales[0]
+    val currentYear = remember { DiscoverPagingController.defaultTodayYmdAndYear().second }
     val languageOptions = remember(catalogsByType, activeTypeKey, selection?.selectedAddonKey, locale) {
         if (activeTypeKey != null) {
             DiscoverPolicy.availableLanguagesForChoice(catalogsByType, activeTypeKey, selection?.selectedAddonKey, locale.language)
@@ -443,7 +447,7 @@ fun DiscoverScreen(
         }
 
         // Single simpler filter row:
-        // 1. Movies / Series / Anime pills -> 2. Addons: All -> 3. Genre: All -> 4. Language
+        // 1. Movies / Series / Anime pills -> 2. Addons: All -> 3. Genre: All -> 4. Language -> 5. Year
         // Fits on TV without scrolling for normal addon names; COMPACT scrolls horizontally.
         Row(
             modifier = Modifier
@@ -574,11 +578,41 @@ fun DiscoverScreen(
                         }
                     )
                 }
+                // 5. Year chip
+                val yearKey = "filter_year"
+                val yearReq = requesterForFilter(yearKey)
+                val yearTitle = qString(R.string.discover_filter_year)
+                val beforeLabel = qString(R.string.discover_year_before, DiscoverYear.OLDEST_DECADE)
+                val yearLabel: (String) -> String = { key -> DiscoverYear.label(key) { beforeLabel } }
+                DiscoverFilterChip(
+                    label = "$yearTitle: ${selection.selectedYear?.let(yearLabel) ?: allLabel}",
+                    isCompact = isCompact,
+                    modifier = chipWidth
+                        .safeFocusRequester(yearReq)
+                        .focusProperties { down = downTargetFromFilters() },
+                    onFocused = {
+                        focusedFilterKey = yearKey
+                        screenMemory?.discoverLastFocusedFilterKey = yearKey
+                    },
+                    onClick = {
+                        lastPickerOpener = yearReq.requester
+                        val opts = buildList {
+                            add(DiscoverPickerOption(null, allLabel))
+                            DiscoverYear.options(currentYear).forEach { add(DiscoverPickerOption(it, yearLabel(it))) }
+                        }
+                        activePicker = DiscoverPickerRequest(
+                            title = yearTitle,
+                            options = opts,
+                            selectedValue = selection.selectedYear,
+                            openerFocus = yearReq.requester,
+                            onSelect = { chosen -> onSelectYear(chosen) }
+                        )
+                    }
+                )
             }
         }
 
         Spacer(Modifier.height(14.dp))
-
         // Main content area: Loading skeleton / First-page error / No results / Combined poster grid
         when {
             pageState.isLoadingFirstPage && pageState.items.isEmpty() -> {

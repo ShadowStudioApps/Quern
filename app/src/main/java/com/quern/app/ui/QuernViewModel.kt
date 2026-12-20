@@ -691,7 +691,8 @@ class QuernViewModel(
                     typeKey = existingSel.typeKey,
                     desiredAddonKey = existingSel.selectedAddonKey,
                     desiredGenre = existingSel.selectedGenre,
-                    desiredLanguage = existingSel.selectedLanguage
+                    desiredLanguage = existingSel.selectedLanguage,
+                    desiredYear = existingSel.selectedYear
                 )
             } else {
                 DiscoverPolicy.resolveInitialSelection(
@@ -747,6 +748,13 @@ class QuernViewModel(
         applyDiscoverSelection(catalogsByType, next)
     }
 
+    fun selectDiscoverYear(year: String?) {
+        val catalogsByType = discoverCatalogsByType.value
+        val cur = _discoverSelection.value ?: return
+        if (cur.selectedYear == year) return
+        applyDiscoverSelection(catalogsByType, cur.copy(selectedYear = year))
+    }
+
     fun loadMoreDiscover() {
         discoverPagingController.loadNextPage()
     }
@@ -783,7 +791,8 @@ class QuernViewModel(
                     typeKey = selection.typeKey,
                     addonKey = selection.selectedAddonKey,
                     genre = selection.selectedGenre,
-                    language = selection.selectedLanguage
+                    language = selection.selectedLanguage,
+                    year = selection.selectedYear
                 )
             )
         }

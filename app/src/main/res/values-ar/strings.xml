@@ -906,6 +906,8 @@
     <string name="discover_filter_genre">التصنيف</string>
     <string name="discover_filter_language">اللغة</string>
     <string name="discover_filter_all">الكل</string>
+    <string name="discover_filter_year">السنة</string>
+    <string name="discover_year_before">قبل %1$d</string>
     <string name="discover_no_catalogs_title">لا توجد كتالوجات متاحة</string>
     <string name="discover_no_catalogs_body">تعرض صفحة اكتشف كتالوجات الإضافات المثبتة. أضف إضافة أو فعّلها من الإعدادات.</string>
     <string name="discover_open_addons">الإضافات والكتالوجات</string>

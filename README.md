@@ -11,8 +11,8 @@ A native media client for **Android TV / Google TV** and **Android phones**, bui
 | Home | Details |
 |---|---|
 | ![Home on Android TV](docs/screenshots/home.jpg) | ![Details page](docs/screenshots/details.jpg) |
-| **Crystal themes** | **App icons and TV banners** |
-| ![Six crystal themes](docs/screenshots/themes.jpg) | ![Six crystal app icons with matching TV banners](docs/screenshots/app-icons.jpg) |
+| **Crystal themes** | **Eight app icons and matching TV banners** |
+| ![Six crystal themes](docs/screenshots/themes.jpg) | ![App icon picker showing Aurora, Sunset, Emerald and Rose Gold with matching TV banners](docs/screenshots/app-icons.jpg) |
 | **Previously on** | **Plugins** |
 | ![Previously on recap in Details](docs/screenshots/previously-on.jpg) | ![Plugins settings](docs/screenshots/plugins.jpg) |
 

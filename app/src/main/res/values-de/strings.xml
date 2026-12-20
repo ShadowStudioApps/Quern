@@ -894,6 +894,8 @@
     <string name="discover_filter_genre">Genre</string>
     <string name="discover_filter_language">Sprache</string>
     <string name="discover_filter_all">Alle</string>
+    <string name="discover_filter_year">Jahr</string>
+    <string name="discover_year_before">Vor %1$d</string>
     <string name="discover_no_catalogs_title">Keine Kataloge verfügbar</string>
     <string name="discover_no_catalogs_body">Entdecken nutzt die Kataloge deiner installierten Addons. Füge in den Einstellungen eins hinzu.</string>
     <string name="discover_open_addons">Addons &amp; Kataloge</string>

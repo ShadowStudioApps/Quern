@@ -1040,6 +1040,7 @@ fun QuernApp(
                                 onSelectAddon = { viewModel.selectDiscoverAddon(it) },
                                 onSelectGenre = { viewModel.selectDiscoverGenre(it) },
                                 onSelectLanguage = { viewModel.selectDiscoverLanguage(it) },
+                                onSelectYear = { viewModel.selectDiscoverYear(it) },
                                 onLoadMore = { viewModel.loadMoreDiscover() },
                                 onRetry = { viewModel.retryDiscover() },
                                 onBackToHome = {

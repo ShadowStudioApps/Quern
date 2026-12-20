@@ -894,6 +894,8 @@
     <string name="discover_filter_genre">Género</string>
     <string name="discover_filter_language">Idioma</string>
     <string name="discover_filter_all">Todo</string>
+    <string name="discover_filter_year">Año</string>
+    <string name="discover_year_before">Antes de %1$d</string>
     <string name="discover_no_catalogs_title">No hay catálogos disponibles</string>
     <string name="discover_no_catalogs_body">Explorar usa los catálogos de tus complementos instalados. Añade o activa uno en Ajustes.</string>
     <string name="discover_open_addons">Complementos y catálogos</string>
