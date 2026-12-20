@@ -5,7 +5,11 @@ import { WEBSITE_URL } from "../js/config.js";
 import { pbkdf2Sync } from "node:crypto";
 import { verifyPin, profileGate, readPins } from "../js/pins.js";
 import { encryptPayload } from "../js/crypto.js";
-import { latest, repo, downloadOptions, releaseAction, inlineParts } from "../js/releases.js";
+import {
+  latest, repo, downloadOptions, releaseAction, inlineParts,
+  windowsRepo, windowsReleasesUrl, windowsSetupPattern, windowsDownloadOptions, windowsReleaseAction,
+  isWindowsUserAgent, platformOrder, mergeReleases
+} from "../js/releases.js";
 import { STRINGS_EN } from "../js/strings-en.js";
 import { STRINGS_AR } from "../js/strings-ar.js";
 
@@ -119,4 +123,157 @@ test("home and news reuse the three-minute cache and recover with the releases l
   const expired = await import("../js/releases.js?expired");
   assert.equal(downloadOptions(await expired.releases()).url,latest);
   assert.equal(calls,2);
+});
+
+test("Windows asset regex matches only valid Quern-Windows setup installers",()=>{
+  assert.equal(windowsSetupPattern.test("Quern-Windows-v1.0.0-setup.exe"),true);
+  assert.equal(windowsSetupPattern.test("Quern-Windows-v12.3.45-setup.exe"),true);
+  for (const bad of [
+    "Quern-v1.0.0-release.apk",
+    "Quern-Windows-1.0.0-setup.exe",
+    "Quern-Windows-v1.0-setup.exe",
+    "Quern-Windows-v1.0.0-beta-setup.exe",
+    "Quern-Windows-v1.0.0-portable.zip",
+    "Quern-Windows-v1.0.0-setup.exe.sha256"
+  ]) {
+    assert.equal(windowsSetupPattern.test(bad),false,bad);
+  }
+});
+
+test("Windows download prefers stable, falls back to newest prerelease with asset, then releases page",()=>{
+  const setup1={name:"Quern-Windows-v1.0.0-setup.exe",browser_download_url:windowsRepo+"/releases/download/v1.0.0/Quern-Windows-v1.0.0-setup.exe"};
+  const setup2={name:"Quern-Windows-v1.1.0-setup.exe",browser_download_url:windowsRepo+"/releases/download/v1.1.0/Quern-Windows-v1.1.0-setup.exe"};
+  const setupBeta={name:"Quern-Windows-v1.2.0-setup.exe",browser_download_url:windowsRepo+"/releases/download/v1.2.0/Quern-Windows-v1.2.0-setup.exe"};
+  const pre1={tag_name:"v1.0.0",prerelease:true,html_url:windowsRepo+"/releases/tag/v1.0.0",published_at:"2026-12-20T11:38:10Z",assets:[setup1]};
+  const preNoAsset={tag_name:"v1.0.1",prerelease:true,html_url:windowsRepo+"/releases/tag/v1.0.1",published_at:"2026-12-21T00:00:00Z",assets:[{name:"notes.txt",browser_download_url:windowsRepo+"/releases/download/v1.0.1/notes.txt"}]};
+  const wrongOrigin={tag_name:"v1.0.2",prerelease:true,html_url:windowsRepo+"/releases/tag/v1.0.2",published_at:"2026-12-22T00:00:00Z",assets:[{...setup1,browser_download_url:"https://example.com/Quern-Windows-v1.0.0-setup.exe"}]};
+  const stable={tag_name:"v1.1.0",prerelease:false,html_url:windowsRepo+"/releases/tag/v1.1.0",published_at:"2026-12-25T00:00:00Z",assets:[setup2]};
+  const newerBeta={tag_name:"v1.2.0",prerelease:true,html_url:windowsRepo+"/releases/tag/v1.2.0",published_at:"2026-12-26T00:00:00Z",assets:[setupBeta]};
+
+  // Only prerelease exists -> returns prerelease labelled as prerelease
+  assert.deepEqual(windowsDownloadOptions([pre1,preNoAsset,wrongOrigin]),{
+    url:setup1.browser_download_url,
+    version:"v1.0.0",
+    date:pre1.published_at,
+    prerelease:true
+  });
+
+  // Stable exists -> returns stable (not prerelease)
+  const stableOnly=windowsDownloadOptions([pre1,stable]);
+  assert.equal(stableOnly.url,setup2.browser_download_url);
+  assert.equal(stableOnly.version,"v1.1.0");
+  assert.equal(stableOnly.prerelease,false);
+  assert.equal(stableOnly.beta,undefined);
+
+  // Stable + newer beta -> attaches beta
+  const withBeta=windowsDownloadOptions([stable,newerBeta]);
+  assert.equal(withBeta.url,setup2.browser_download_url);
+  assert.deepEqual(withBeta.beta,{
+    url:setupBeta.browser_download_url,
+    version:"v1.2.0",
+    date:newerBeta.published_at,
+    prerelease:true,
+    html_url:newerBeta.html_url
+  });
+
+  // Empty, draft-only, or bad assets -> falls back to releases page
+  assert.deepEqual(windowsDownloadOptions([]),{url:windowsReleasesUrl});
+  assert.deepEqual(windowsDownloadOptions([{...pre1,draft:true},preNoAsset,wrongOrigin]),{url:windowsReleasesUrl});
+});
+
+test("platform ordering puts Windows first only for desktop Windows user agents",()=>{
+  const winUa="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36";
+  const winPhoneUa="Mozilla/5.0 (Windows Phone 10.0; Android 6.0.1; Microsoft; Lumia 950)";
+  const androidUa="Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Mobile Safari/537.36";
+  const macUa="Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 Safari/605.1.15";
+  const linuxUa="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36";
+
+  assert.equal(isWindowsUserAgent(winUa),true);
+  assert.deepEqual(platformOrder(winUa),["windows","android"]);
+  for (const ua of [winPhoneUa,androidUa,macUa,linuxUa,""]) {
+    assert.equal(isWindowsUserAgent(ua),false,ua);
+    assert.deepEqual(platformOrder(ua),["android","windows"],ua);
+  }
+});
+
+test("Android and Windows release caches are isolated and failures do not break the other feed",async t=>{
+  const network = globalThis.fetch;
+  const storage = Object.getOwnPropertyDescriptor(globalThis,"sessionStorage");
+  const saved = new Map();
+  t.after(()=>{
+    globalThis.fetch = network;
+    if (storage) Object.defineProperty(globalThis,"sessionStorage",storage);
+    else delete globalThis.sessionStorage;
+  });
+  Object.defineProperty(globalThis,"sessionStorage",{configurable:true,value:{
+    getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)
+  }});
+
+  const androidPayload=[{tag_name:"v1.15.0",published_at:"2026-12-10T00:00:00Z",assets:[{name:"Quern-v1.15.0-release.apk",browser_download_url:repo+"/releases/download/v1.15.0/Quern-v1.15.0-release.apk"}]}];
+  const calls=[];
+  globalThis.fetch = async url=>{
+    calls.push(String(url));
+    if (String(url).includes("Quern-Windows")) throw new TypeError("offline");
+    return new Response(JSON.stringify(androidPayload));
+  };
+
+  const mod = await import("../js/releases.js?isolated");
+  const [androidItems, windowsItems] = await Promise.all([mod.releases(), mod.windowsReleases()]);
+  assert.equal(androidItems.length,1);
+  assert.deepEqual(windowsItems,[]);
+  assert.equal(windowsDownloadOptions(windowsItems).url,windowsReleasesUrl);
+  assert.equal(saved.has("quern_releases_v1"),true);
+  assert.equal(saved.has("quern_windows_releases_v1"),false);
+
+  const merged = mergeReleases(androidItems, windowsItems);
+  assert.equal(merged.length,1);
+  assert.equal(merged[0].platform,"android");
+  assert.equal(releaseAction(merged[0],downloadOptions(androidPayload)).version,"v1.15.0");
+
+  // Windows succeeds and gets its own cache key; malformed JSON returns []
+  const winPayload=[{tag_name:"v1.0.0",prerelease:true,published_at:"2026-12-20T11:38:10Z",assets:[{name:"Quern-Windows-v1.0.0-setup.exe",browser_download_url:windowsRepo+"/releases/download/v1.0.0/Quern-Windows-v1.0.0-setup.exe"}]}];
+  globalThis.fetch = async url=>{
+    calls.push(String(url));
+    if (String(url).includes("Quern-Windows")) return new Response(JSON.stringify(winPayload));
+    return new Response(JSON.stringify({message:"bad shape"}));
+  };
+  const mod2 = await import("../js/releases.js?winok");
+  const winItems2 = await mod2.windowsReleases();
+  assert.equal(winItems2.length,1);
+  assert.equal(saved.has("quern_windows_releases_v1"),true);
+  assert.equal(windowsReleaseAction(winItems2[0]).version,"v1.0.0");
+
+  const combined = mergeReleases(androidPayload, winItems2);
+  assert.deepEqual(combined.map(r=>[r.platform,r.tag_name]),[["windows","v1.0.0"],["android","v1.15.0"]]);
+  assert.equal(mergeReleases(null,undefined).length,0);
+  assert.ok(calls.some(u=>u.includes("Quern-Windows")));
+  assert.ok(calls.some(u=>u.includes("/Quern/releases")));
+
+  // Non-array JSON for Android fails silently
+  saved.delete("quern_releases_v1");
+  const mod3 = await import("../js/releases.js?badjson");
+  assert.deepEqual(await mod3.releases(),[]);
+});
+
+test("every site language includes all Windows release strings",()=>{
+  const required=[
+    "downloadAndroid",
+    "downloadWindows",
+    "downloadWindowsBeta",
+    "windowsSmartScreen",
+    "windowsSectionTitle",
+    "windowsSectionBody",
+    "windowsScreenshotAlt",
+    "windowsReleasesLink",
+    "platformAndroid",
+    "platformWindows",
+    "downloadApk",
+    "downloadSetup"
+  ];
+  for (const [lang, dict] of [["en",STRINGS_EN],["ar",STRINGS_AR]]) {
+    for (const key of required) {
+      assert.equal(typeof dict[key],"string",`${lang}.${key}`);
+      assert.ok(dict[key].trim().length>0,`${lang}.${key} empty`);
+    }
+  }
 });
