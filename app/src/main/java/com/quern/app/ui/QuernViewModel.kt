@@ -2817,8 +2817,14 @@ class QuernViewModel(
     }
 
     fun removeFromContinueWatching(progress: WatchProgress) {
+        // The overlay holds a one-time history snapshot: clear it before the database row goes.
+        _recentSeriesHistoryForOverlay.value =
+            OutTodayPolicy.historyWithoutRemovedSeries(_recentSeriesHistoryForOverlay.value, progress)
         viewModelScope.launch {
             repository.removeFromContinueWatching(progress)
+            // Again: the overlay job may have read the old rows while the delete was running.
+            _recentSeriesHistoryForOverlay.value =
+                OutTodayPolicy.historyWithoutRemovedSeries(_recentSeriesHistoryForOverlay.value, progress)
         }
     }
 

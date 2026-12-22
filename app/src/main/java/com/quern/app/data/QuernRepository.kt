@@ -306,9 +306,12 @@ class QuernRepository(
     suspend fun toggleFavorite(item: MediaItem, currentlyFavorite: Boolean) {
         val pid = currentProfileId()
         if (currentlyFavorite) {
+            val addedAt = favoriteDao.getAllRows()
+                .firstOrNull { it.profileId == pid && it.contentId == item.id }?.addedAt ?: 0L
             favoriteDao.delete(pid, item.id)
             // Lets account sync remove it on the other devices too.
-            tombstoneDao.upsert(TombstoneEntity(KIND_FAVORITE, pid, item.id, System.currentTimeMillis()))
+            val deletedAt = removalTimestamp(System.currentTimeMillis(), addedAt)
+            tombstoneDao.upsert(TombstoneEntity(KIND_FAVORITE, pid, item.id, deletedAt))
         } else {
             val origins = serverManager.configuredOrigins()
             tombstoneDao.delete(KIND_FAVORITE, pid, item.id)
@@ -679,7 +682,9 @@ class QuernRepository(
             database.withTransaction {
                 for (cid in ids) {
                     historyDao.delete(pid, cid)
-                    tombstoneDao.upsert(TombstoneEntity(KIND_PROGRESS, pid, cid, now))
+                    tombstoneDao.upsert(
+                        TombstoneEntity(KIND_PROGRESS, pid, cid, removalTimestamp(now, progress.updatedAt))
+                    )
                     removeProgressCache(cid)
                 }
             }
@@ -707,10 +712,12 @@ class QuernRepository(
             }
             .toList()
         val idsToRemove = matchingSeriesProgressContentIds(profileRows, progress)
+        val updatedAtById = profileRows.associate { it.contentId.trim() to it.updatedAt }
         database.withTransaction {
             for (cid in idsToRemove) {
                 historyDao.delete(pid, cid)
-                tombstoneDao.upsert(TombstoneEntity(KIND_PROGRESS, pid, cid, now))
+                val deletedAt = removalTimestamp(now, updatedAtById[cid] ?: 0L)
+                tombstoneDao.upsert(TombstoneEntity(KIND_PROGRESS, pid, cid, deletedAt))
                 removeProgressCache(cid)
             }
         }
@@ -766,6 +773,13 @@ class QuernRepository(
 
             allStreams to allSubtitles
         }
+
+        /**
+         * Sync keeps the newer of a row and its tombstone. A row written by a device with a fast
+         * clock can be ahead of this one, so a removal must always be stamped after it.
+         */
+        internal fun removalTimestamp(nowMs: Long, rowUpdatedAtMs: Long): Long =
+            maxOf(nowMs, rowUpdatedAtMs + 1)
 
         internal fun matchingSeriesProgressContentIds(
             allProfileRows: List<WatchProgress>,
