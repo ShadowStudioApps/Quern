@@ -377,9 +377,9 @@ object OutTodayPolicy {
         history: List<WatchProgress>,
         removed: WatchProgress
     ): List<WatchProgress> {
-        if (!removed.isEpisodic) return history
+        if (removed.type != MediaType.SERIES) return history
         val key = canonicalSeriesKey(removed)
-        return history.filterNot { it.isEpisodic && canonicalSeriesKey(it) == key }
+        return history.filterNot { it.type == MediaType.SERIES && canonicalSeriesKey(it) == key }
     }
 
     /**
