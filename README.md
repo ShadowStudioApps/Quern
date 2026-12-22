@@ -40,7 +40,7 @@ A native media client for **Android TV / Google TV** and **Android phones**, bui
 
 ### Addons
 - Stremio addon protocol v3: catalogs, metadata, streams and subtitles.
-- Install by manifest URL or from your phone: scan the QR code on the TV and paste URLs, keys and server details in your phone's browser (same Wi-Fi), with no remote typing.
+- Install by manifest URL or from your phone: scan the QR code on the TV and paste addon URLs in your phone's browser (same Wi-Fi). Passwords and API keys are not entered there, because the local page is plain HTTP.
 - Per-addon health checks, ordering and per-catalog visibility on Home.
 - Home loads all eligible selected catalogs in order. Use **Refresh Addons** to update installed manifests on demand.
 - Streams appear as each addon answers, so one slow addon doesn't block the rest.
@@ -70,7 +70,7 @@ A native media client for **Android TV / Google TV** and **Android phones**, bui
 - Choose from 45 original crystal avatars or a custom avatar URL, and a background for each profile.
 - A Quern account syncs addons, plugin repositories, collections, supported service settings, profiles, favorites and watch progress. TV and phone settings sync separately.
 - Move a subset of your settings and enabled addon URLs with a portable sync code (`QUERN1:…`).
-- **Full backup:** export everything (settings, profiles, addons, collections, plugins, favorites, watch progress and servers) to one file, optionally with keys and passwords, and lock the whole file with a password. Restore by merging or replacing this device's data. On TV, download and upload it from the phone companion page.
+- **Full backup:** export everything (settings, profiles, addons, collections, plugins, favorites, watch progress and servers) to one file, optionally with keys and passwords, and lock the whole file with a password. Restore by merging or replacing this device's data. On TV, download and upload it from the phone companion page, without the keys and passwords option.
 - Import addons, library and watch progress from a Stremio account or a JSON backup.
 
 ### Languages

@@ -4,16 +4,15 @@ import com.quern.app.data.servers.ServerUrlSanitizer
 import com.quern.app.data.stability.DiagnosticSanitizer
 import android.util.Log
 import com.quern.app.data.QuernRepository
-import com.quern.app.data.local.PinHasher
 import com.quern.app.data.local.SettingsStore
 import com.quern.app.data.plugins.PluginManifestValidator
 import com.quern.app.data.plugins.PluginRepositoryManager
-import com.quern.app.data.sync.AccountCrypto
-import com.quern.app.data.sync.AccountError
-import com.quern.app.data.sync.AccountException
 import com.quern.app.data.sync.CloudSyncManager
 import com.quern.app.data.sync.DeviceLinkClient
 import com.quern.app.data.sync.DeviceLinkCrypto
+import com.quern.app.data.sync.AccountCrypto
+import com.quern.app.data.sync.AccountError
+import com.quern.app.data.sync.AccountException
 import com.quern.app.data.sync.QuernAccount
 import com.quern.app.data.sync.RelayPollResult
 import kotlinx.coroutines.delay
@@ -22,8 +21,6 @@ import com.quern.app.domain.model.withCrystalTheme
 import com.quern.app.domain.model.AppThemePreset
 import com.quern.app.domain.model.AudioLanguage
 import com.quern.app.domain.model.DebridServiceType
-import com.quern.app.domain.model.MediaServerConfig
-import com.quern.app.domain.model.MediaServerType
 import com.quern.app.domain.model.NavigationStyle
 import com.quern.app.domain.model.PlayerEngine
 import com.quern.app.domain.model.SubtitleLanguage
@@ -485,8 +482,15 @@ class TvWebCompanionServer(
                     syncNsdAdvertisement()
                     supervisorScope {
                         val clientSemaphore = kotlinx.coroutines.sync.Semaphore(MAX_CONCURRENT_CLIENTS)
+                        val peers = PeerLimiter(MAX_CLIENTS_PER_PEER)
                         while (isActive && !socket.isClosed) {
                             val client = socket.accept()
+                            // Refused before it can take a shared handler.
+                            val peer = client.inetAddress?.hostAddress.orEmpty()
+                            if (!peers.tryAcquire(peer)) {
+                                runCatching { client.close() }
+                                continue
+                            }
                             clientSemaphore.acquire()
                             var launched = false
                             synchronized(this@TvWebCompanionServer) {
@@ -502,12 +506,16 @@ class TvWebCompanionServer(
                                             clientSemaphore.release()
                                         }
                                     }.invokeOnCompletion {
+                                        peers.release(peer)
                                         runCatching { client.close() }
                                         synchronized(this@TvWebCompanionServer) { clientSockets.remove(client) }
                                     }
                                 }
                             }
-                            if (!launched) clientSemaphore.release()
+                            if (!launched) {
+                                clientSemaphore.release()
+                                peers.release(peer)
+                            }
                         }
                     }
                 }
@@ -626,8 +634,8 @@ class TvWebCompanionServer(
 
     private suspend fun serveClient(socket: Socket) {
         socket.use { s ->
-            s.soTimeout = 10_000
-            val reader = s.getInputStream().source().buffer()
+            val input = DeadlineInputStream(s.getInputStream(), { s.soTimeout = it })
+            val reader = input.source().buffer()
             val (method, path, queryString, contentLength, headerCode, cookieCode) =
                 readCompanionRequest(reader) ?: return
             if (path.equals("/favicon.ico", ignoreCase = true)) {
@@ -639,6 +647,8 @@ class TvWebCompanionServer(
             val rawBody = if (!backups.handles(path) && method.equals("POST", true) && contentLength in 1..2_000_000) {
                 reader.readUtf8(contentLength.toLong())
             } else ""
+            // A backup upload is read only after pairing and may take longer.
+            if (!backups.handles(path)) input.finish()
 
             // Dedicated QR device-linking endpoints (active ONLY while TV QR is on screen; zero secrets exposed).
             when {
@@ -709,6 +719,7 @@ class TvWebCompanionServer(
             val sessionCookie = "quern_pair=$activeCode; HttpOnly; SameSite=Strict; Path=/; Max-Age=$remainingCookieSec"
 
             if (backups.handles(path)) {
+                input.finish()
                 if (!isPost || headerCode.isBlank()) {
                     writeJsonResponse(s, "403 Forbidden", "{}")
                     return
@@ -1035,7 +1046,6 @@ class TvWebCompanionServer(
             <div class="divider">App not opening? Open this page in Chrome from your camera's browser menu, then tap Open in Quern, or use Settings &rarr; Account &rarr; Link a TV in the Quern app.</div>
             """ else """
             <div class="sub">The sign-in QR code is no longer active on this TV. Open Settings &rarr; Accounts &amp; Sync on your TV to show a new QR code.</div>
-            <a class="btn btn-sec" href="/#account">Open TV Companion</a>
             """}
           </div>
           <script>
@@ -1139,55 +1149,33 @@ class TvWebCompanionServer(
                 }
             }
         }
-        "/debrid" -> {
-            val service = runCatching { DebridServiceType.valueOf(form["service"].orEmpty()) }.getOrNull()
-                ?: return "Invalid service"
-            val key = form["apikey"].orEmpty().trim()
-            val status = repository.debridManager.saveAndValidate(service, key)
-            if (status.isConnected) "${service.displayName} connected (${status.username ?: status.plan ?: "Active"})"
-            else status.error ?: "${service.displayName} key updated"
-        }
-        "/server" -> {
-            val type = runCatching { MediaServerType.valueOf(form["type"].orEmpty()) }.getOrDefault(MediaServerType.JELLYFIN)
-            val res = repository.serverManager.testAndSaveServer(
-                MediaServerConfig(
-                    id = "",
-                    name = form["name"].orEmpty().ifBlank { type.displayName },
-                    type = type,
-                    baseUrl = form["url"].orEmpty().trim(),
-                    apiKeyOrToken = form["token"].orEmpty().trim(),
-                    username = form["username"].orEmpty().trim(),
-                    password = form["password"].orEmpty()
-                )
-            )
-            res.message
-        }
         "/server-remove" -> {
             val id = form["id"].orEmpty().trim()
             if (id.isNotBlank()) repository.serverManager.deleteServer(id)
             "Media server removed."
         }
         "/tmdb" -> {
-            val key = form["apikey"].orEmpty().trim()
             val lang = form["lang"].orEmpty().ifBlank { "en-US" }
-            repository.tmdbClient.saveConfig(TmdbConfig(key, lang))
-            "TMDB metadata saved ($lang)."
+            repository.tmdbClient.saveConfig(repository.tmdbClient.getUserConfig().copy(language = lang))
+            "TMDB language saved ($lang)."
         }
         "/profile-switch" -> {
             val id = form["id"].orEmpty()
-            if (id.isNotBlank()) {
-                settingsStore.update { it.copy(activeProfileId = id) }
+            var switched = false
+            // Checked inside the update so a PIN added meanwhile still applies.
+            settingsStore.update { curr ->
+                switched = companionCanSwitchTo(curr.profiles, id)
+                if (switched) curr.copy(activeProfileId = id) else curr
             }
-            "Switched active TV profile."
+            if (switched) "Switched active TV profile."
+            else "Not switched. A PIN-locked profile can only be selected on the TV."
         }
         "/profile-create" -> {
             val name = form["name"].orEmpty().trim()
-            val rawPin = form["pin"].orEmpty().filter { it.isDigit() }.take(4).takeIf { it.length == 4 }
-            val hashedPin = rawPin?.let { PinHasher.hashPinAsync(it) }
             val colorHex = form["color"].orEmpty().toLongOrNull(16)?.or(0xFF000000L) ?: 0xFF345372L
             if (name.isBlank()) "Profile name is required."
             else {
-                val p = UserProfile("prof_${UUID.randomUUID().toString().take(8)}", name, colorHex, hashedPin)
+                val p = UserProfile("prof_${UUID.randomUUID().toString().take(8)}", name, colorHex, null)
                 settingsStore.update { it.copy(profiles = it.profiles + p, activeProfileId = p.id) }
                 "Profile '$name' created and activated on TV."
             }
@@ -1206,41 +1194,9 @@ class TvWebCompanionServer(
             }
             "TV settings updated live."
         }
-        "/sync-account" -> {
-            // Quern account on Shadow Studio's server. The password is typed on the phone and used
-            // by the TV only to derive keys; it is never stored or forwarded as-is.
-            val action = form["action"].orEmpty()
-            val email = form["email"].orEmpty()
-            val password = form["password"].orEmpty()
-            when (action) {
-                "signin" -> quernAccount.signIn(email, password).fold(
-                    { "Signed in as ${quernAccount.state.value.email}. This TV is now linked to your Quern account." },
-                    { accountErrorText(it) }
-                )
-                "signup" -> quernAccount.signUp(email, password).fold(
-                    {
-                        if (quernAccount.state.value.isSignedIn) "Account created and signed in."
-                        else "Account created. Open the confirmation link we emailed you, then sign in here."
-                    },
-                    { accountErrorText(it) }
-                )
-                "resend" -> quernAccount.resendConfirmation(email).fold(
-                    { "Confirmation email sent again. Check your inbox and spam folder." },
-                    { accountErrorText(it) }
-                )
-                "signout" -> "To sign out, use Settings → Accounts & Sync on your TV."
-                else -> "Account updated."
-            }
-        }
         "/sync-import" -> {
             val code = form["code"].orEmpty()
             cloudSyncManager.importSyncCode(code).fold({ it }, { "Error: ${it.message}" })
-        }
-        "/stremio-sync" -> {
-            val email = form["email"].orEmpty()
-            val password = form["password"].orEmpty()
-            val authKey = form["auth_key"].orEmpty()
-            cloudSyncManager.syncFromStremio(email, password, authKey).fold({ it }, { "Error: ${it.message}" })
         }
         "/json-import" -> {
             val data = form["data"].orEmpty()
@@ -1248,8 +1204,9 @@ class TvWebCompanionServer(
                 "Error: ${DiagnosticSanitizer.sanitizeMessage(it.message.orEmpty())}"
             })
         }
-        else -> "Saved."
+        else -> "Not available on this page. Nothing was saved."
     }
+
 
     private fun accountErrorText(error: Throwable): String = when ((error as? AccountException)?.reason) {
         AccountError.INVALID_EMAIL -> "Error: that email address doesn't look right."
@@ -1309,14 +1266,14 @@ class TvWebCompanionServer(
                   <div class="avatar" style="background:$hex">${escapeHtml(p.name.take(2).uppercase())}</div>
                   <div>
                     <div class="p-name">${escapeHtml(p.name)} ${if (p.isLocked) "<span class='badge'>PIN Locked</span>" else ""}</div>
-                    <div class="p-sub">${if (isAct) "Currently active on TV" else "Click switch to activate"}</div>
+                    <div class="p-sub">${if (isAct) "Currently active on TV" else if (p.isLocked) "Select it on the TV and enter its PIN" else "Click switch to activate"}</div>
                   </div>
                 </div>
                 <form method="POST" action="/profile-switch" style="margin:0">
                   $pairField
                   <input type="hidden" name="tab" value="profiles"/>
                   <input type="hidden" name="id" value="${escapeHtml(p.id)}"/>
-                  <button class="btn-sm ${if (isAct) "btn-muted" else ""}" ${if (isAct) "disabled" else ""}>${if (isAct) "Active" else "Switch"}</button>
+                  <button class="btn-sm ${if (isAct || p.isLocked) "btn-muted" else ""}" ${if (isAct || p.isLocked) "disabled" else ""}>${if (isAct) "Active" else if (p.isLocked) "On TV" else "Switch"}</button>
                 </form>
               </div>"""
         }
@@ -1341,12 +1298,12 @@ class TvWebCompanionServer(
         }
 
         val debridServices = listOf(
-            Triple(DebridServiceType.TORBOX, "https://torbox.app/settings", "Get your TorBox API key"),
-            Triple(DebridServiceType.REAL_DEBRID, "https://real-debrid.com/apitoken", "Get your Real-Debrid API key"),
-            Triple(DebridServiceType.ALL_DEBRID, "https://alldebrid.com/apikeys/", "Get your AllDebrid API key"),
-            Triple(DebridServiceType.PREMIUMIZE, "https://www.premiumize.me/account", "Get your Premiumize API key")
+            DebridServiceType.TORBOX,
+            DebridServiceType.REAL_DEBRID,
+            DebridServiceType.ALL_DEBRID,
+            DebridServiceType.PREMIUMIZE
         )
-        val debridCardsHtml = debridServices.joinToString("") { (svc, apiUrl, helperText) ->
+        val debridCardsHtml = debridServices.joinToString("") { svc ->
             val st = debridStatuses[svc]
             val badgeHtml = if (st?.isConnected == true) {
                 "<span class='badge badge-green'>Connected • ${escapeHtml(st.username ?: st.plan ?: "Active")}</span>"
@@ -1357,16 +1314,6 @@ class TvWebCompanionServer(
                 <div class="card-head">
                   <h3>${escapeHtml(svc.displayName)}</h3>
                   $badgeHtml
-                </div>
-                <form method="POST" action="/debrid" class="inline-form">
-                  $pairField
-                  <input type="hidden" name="tab" value="debrid"/>
-                  <input type="hidden" name="service" value="${svc.name}"/>
-                  <input name="apikey" type="password" placeholder="Paste ${escapeHtml(svc.displayName)} API Key..." required/>
-                  <button type="submit" class="btn-primary">Save &amp; Verify</button>
-                </form>
-                <div class="helper-link">
-                  $helperText <a href="$apiUrl" target="_blank" rel="noopener noreferrer">Here ↗</a>
                 </div>
               </div>"""
         }
@@ -1722,33 +1669,11 @@ class TvWebCompanionServer(
             <!-- STREMIO / BACKUP SYNC -->
             <section id="panel-import" class="panel">
               <h1>Stremio &amp; Backup Sync</h1>
-              <div class="page-sub">Import your installed Addons, Library, and Watch Progress from Stremio or a JSON backup.</div>
+              <div class="page-sub">Import Addons, Library, and Watch Progress from a JSON backup or manifest links.</div>
 
               <div class="card">
-                <div class="card-head">
-                  <h3>Sync from Stremio Account</h3>
-                  ${if (cloudSyncManager.getSavedStremioEmail().isNotBlank()) "<span class='badge badge-green'>${escapeHtml(cloudSyncManager.getSavedStremioEmail())}</span>" else "<span class='badge'>Official Stremio API</span>"}
-                </div>
-                <form method="POST" action="/stremio-sync">
-                  $pairField
-                  <input type="hidden" name="tab" value="import"/>
-                  <div class="grid-2">
-                    <div>
-                      <label class="field-label">Stremio Email</label>
-                      <input name="email" value="${escapeHtml(cloudSyncManager.getSavedStremioEmail())}" type="email" placeholder="you@example.com"/>
-                    </div>
-                    <div>
-                      <label class="field-label">Stremio Password</label>
-                      <input name="password" type="password" placeholder="Your Stremio password"/>
-                    </div>
-                  </div>
-                  <label class="field-label">Or paste Stremio AuthKey directly (optional)</label>
-                  <input name="auth_key" type="password" placeholder="Optional AuthKey instead of Email/Password"/>
-                  <button type="submit" class="btn-primary">Sync Addons, Library &amp; Progress from Stremio</button>
-                </form>
-                <div class="helper-link">
-                  Manage your Stremio account &amp; addons <a href="https://web.stremio.com/" target="_blank" rel="noopener noreferrer">Here ↗</a>
-                </div>
+                <div class="card-head"><h3>Sync from Stremio Account</h3></div>
+                <div class="muted">Sign in to Stremio on your TV: Settings &rarr; Integrations. Passwords and keys are never entered on this page.</div>
               </div>
 
               <div class="card">
@@ -1769,7 +1694,7 @@ class TvWebCompanionServer(
             <!-- DEBRID & API KEYS -->
             <section id="panel-debrid" class="panel">
               <h1>Debrid &amp; API Keys</h1>
-              <div class="page-sub">Connect TorBox, Real-Debrid, AllDebrid, Premiumize, and TMDB directly to your TV.</div>
+              <div class="page-sub">Service status. API keys are entered on your TV: Settings &rarr; Integrations. They are never entered on this page.</div>
 
               $debridCardsHtml
 
@@ -1782,21 +1707,16 @@ class TvWebCompanionServer(
                     else -> "<span class='badge'>Optional</span>"
                   }}
                 </div>
-                <form method="POST" action="/tmdb">
+                <form method="POST" action="/tmdb" class="inline-form">
                   $pairField
                   <input type="hidden" name="tab" value="debrid"/>
-                  <div class="grid-2">
-                    <input name="apikey" type="password" placeholder="Optional personal TMDB API Key (leave blank for built-in)..."/>
-                    <select name="lang">
-                      <option value="en-US" ${if (tmdb.language == "en-US") "selected" else ""}>English (en-US)</option>
-                      <option value="ar-SA" ${if (tmdb.language == "ar-SA") "selected" else ""}>Arabic (ar-SA)</option>
-                    </select>
-                  </div>
-                  <button type="submit" class="btn-primary">Save TMDB Key</button>
+                  <select name="lang">
+                    <option value="en-US" ${if (tmdb.language == "en-US") "selected" else ""}>English (en-US)</option>
+                    <option value="ar-SA" ${if (tmdb.language == "ar-SA") "selected" else ""}>Arabic (ar-SA)</option>
+                  </select>
+                  <button type="submit" class="btn-primary">Save Language</button>
                 </form>
-                <div class="helper-link">
-                  Get your free TMDB API key <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">Here ↗</a>
-                </div>
+                <div class="helper-link">To use your own TMDB key, enter it on your TV: Settings &rarr; Integrations.</div>
               </div>
             </section>
 
@@ -1834,41 +1754,11 @@ class TvWebCompanionServer(
             <!-- MEDIA SERVERS -->
             <section id="panel-servers" class="panel">
               <h1>Media Servers</h1>
-              <div class="page-sub">Connect your personal Jellyfin, Emby, Plex, or WebDAV servers for Direct Play.</div>
+              <div class="page-sub">Your personal Jellyfin, Emby, Plex, or WebDAV servers.</div>
 
               <div class="card">
                 <div class="card-head"><h3>Add Personal Server</h3></div>
-                <form method="POST" action="/server">
-                  $pairField
-                  <input type="hidden" name="tab" value="servers"/>
-                  <div class="grid-2">
-                    <div>
-                      <label class="field-label">Server Type</label>
-                      <select name="type">
-                        <option value="JELLYFIN">Jellyfin</option>
-                        <option value="EMBY">Emby</option>
-                        <option value="PLEX">Plex</option>
-                        <option value="WEBDAV">WebDAV / HTTP</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label class="field-label">Display Name</label>
-                      <input name="name" placeholder="e.g. Home Server"/>
-                    </div>
-                  </div>
-                  <label class="field-label">Server Address</label>
-                  <input name="url" placeholder="http://192.168.1.10:8096" required/>
-                  <label class="field-label">API Key / X-Plex-Token (optional)</label>
-                  <input name="token" placeholder="API Key or X-Plex-Token"/>
-                  <div class="grid-2">
-                    <input name="username" placeholder="Username (optional)"/>
-                    <input name="password" type="password" placeholder="Password (optional)"/>
-                  </div>
-                  <button type="submit" class="btn-primary">Test &amp; Connect Server</button>
-                </form>
-                <div class="helper-link">
-                  Need help finding your Plex token? Guide <a href="https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/" target="_blank" rel="noopener noreferrer">Here ↗</a>
-                </div>
+                <div class="muted">Add a server on your TV: Settings &rarr; Addons &amp; Catalogs. Server passwords and tokens are never entered on this page.</div>
               </div>
 
               <div class="card">
@@ -1880,7 +1770,7 @@ class TvWebCompanionServer(
             <!-- PROFILES -->
             <section id="panel-profiles" class="panel">
               <h1>Profiles</h1>
-              <div class="page-sub">Switch profiles or create a new profile with an optional 4-digit PIN lock.</div>
+              <div class="page-sub">Switch or create profiles. To lock a profile with a PIN, use Settings &rarr; Profile on your TV.</div>
 
               <div class="card">
                 <div class="card-head"><h3>Existing Profiles</h3></div>
@@ -1892,7 +1782,7 @@ class TvWebCompanionServer(
                 <form method="POST" action="/profile-create">
                   $pairField
                   <input type="hidden" name="tab" value="profiles"/>
-                  <div class="grid-3">
+                  <div class="grid-2">
                     <input name="name" placeholder="Profile Name" required/>
                     <select name="color">
                       <option value="D97736">Warm Orange</option>
@@ -1901,7 +1791,6 @@ class TvWebCompanionServer(
                       <option value="345372">Slate Blue</option>
                       <option value="10B981">Emerald</option>
                     </select>
-                    <input name="pin" maxlength="4" placeholder="4-Digit PIN (optional)"/>
                   </div>
                   <button type="submit" class="btn-primary">Create Profile</button>
                 </form>
@@ -1962,21 +1851,7 @@ class TvWebCompanionServer(
                 <div class="page-sub">This TV is linked to <b>${escapeHtml(account.email)}</b>. Your addons, settings and watch history follow you to every TV signed in to this account.</div>
                 <div class="page-sub">To sign out, use Settings &rarr; Accounts &amp; Sync on your TV.</div>
                 """ else """
-                <div class="page-sub">One free account for all your TVs. Sign in on each TV and everything stays in sync. Your password never leaves your devices, and private data is encrypted before it's uploaded.</div>
-                ${account.awaitingEmailConfirmation?.let { pending -> "<div class=\"warn\">We sent a confirmation link to <b>${escapeHtml(pending)}</b>. Open it, then sign in below.</div>" }.orEmpty()}
-                <form method="POST" action="/sync-account">
-                  $pairField
-                  <input type="hidden" name="tab" value="account"/>
-                  <div class="grid-2">
-                    <input name="email" value="${escapeHtml(account.awaitingEmailConfirmation ?: account.email)}" type="email" autocomplete="email" placeholder="Email address" required/>
-                    <input name="password" type="password" autocomplete="current-password" minlength="${AccountCrypto.MIN_PASSWORD_LENGTH}" placeholder="Password (${AccountCrypto.MIN_PASSWORD_LENGTH}+ characters)"/>
-                  </div>
-                  <div style="display:flex;gap:10px;flex-wrap:wrap">
-                    <button type="submit" name="action" value="signin" class="btn-primary">Sign In</button>
-                    <button type="submit" name="action" value="signup" class="btn-primary btn-accent">Create Account</button>
-                    ${if (account.awaitingEmailConfirmation != null) """<button type="submit" name="action" value="resend" class="btn-sm" formnovalidate>Resend Email</button>""" else ""}
-                  </div>
-                </form>
+                <div class="page-sub">To sign in, scan the QR code on the TV (Settings &rarr; Account) with a signed-in Quern phone app, or use Link a TV in that app. Create new accounts in the phone app. Passwords are never entered on this page.</div>
                 """}
               </div>
 
@@ -2053,6 +1928,7 @@ class TvWebCompanionServer(
     companion object {
         private const val TAG = "TvCompanion"
         private const val MAX_CONCURRENT_CLIENTS = 16
+        private const val MAX_CLIENTS_PER_PEER = 6
         private val VALID_DASHBOARD_TABS = setOf(
             "overview", "profiles", "backup", "import", "debrid", "addons",
             "servers", "settings", "account", "diagnostics"
@@ -2064,6 +1940,9 @@ internal data class CompanionRequest(
     val method: String, val path: String, val query: String,
     val length: Int, val pairingHeader: String, val cookie: String
 )
+
+private const val MAX_HEADER_BYTES = 16_384L
+private const val MAX_HEADER_LINES = 64
 
 // An incomplete request has no route and must not reach pairing or diagnostics.
 internal fun readCompanionRequest(reader: okio.BufferedSource): CompanionRequest? {
@@ -2079,9 +1958,14 @@ internal fun readCompanionRequest(reader: okio.BufferedSource): CompanionRequest
         var contentLength = 0
         var headerCode = ""
         var cookieCode = ""
+        var headerBytes = 0L
+        var headerLines = 0
         while (true) {
-            val line = reader.readUtf8LineStrict(8192)
+            // Over budget ends like any incomplete request: closed with no response.
+            val line = reader.readUtf8LineStrict(minOf(8192L, MAX_HEADER_BYTES - headerBytes))
             if (line.isBlank()) break
+            headerBytes += line.length + 2
+            if (++headerLines > MAX_HEADER_LINES || headerBytes >= MAX_HEADER_BYTES) return null
             if (line.startsWith("Content-Length:", ignoreCase = true)) {
                 contentLength = line.substringAfter(":").trim().toIntOrNull() ?: 0
             } else if (line.startsWith("X-Quern-Code:", ignoreCase = true)) {
@@ -2100,10 +1984,14 @@ internal fun readCompanionRequest(reader: okio.BufferedSource): CompanionRequest
     }
 }
 
+/** The web companion can't verify a PIN, so it only switches to existing unlocked profiles. */
+internal fun companionCanSwitchTo(profiles: List<UserProfile>, id: String): Boolean =
+    profiles.any { it.id == id && !it.isLocked }
+
 internal fun tabForPath(path: String): String = when (path) {
     "/addon", "/addon-remove", "/plugin-repo" -> "addons"
-    "/debrid", "/tmdb" -> "debrid"
-    "/server", "/server-remove" -> "servers"
+    "/tmdb" -> "debrid"
+    "/server-remove" -> "servers"
     "/profile-switch", "/profile-create" -> "profiles"
     "/tv-settings" -> "settings"
     "/stremio-sync", "/json-import" -> "import"
