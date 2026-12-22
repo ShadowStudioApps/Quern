@@ -370,6 +370,19 @@ object OutTodayPolicy {
         }
 
     /**
+     * Drops a series the user just removed from Continue Watching out of the overlay's history
+     * snapshot, so [applyContinueWatchingOverlay] can't promote it back into the row.
+     */
+    fun historyWithoutRemovedSeries(
+        history: List<WatchProgress>,
+        removed: WatchProgress
+    ): List<WatchProgress> {
+        if (!removed.isEpisodic) return history
+        val key = canonicalSeriesKey(removed)
+        return history.filterNot { it.isEpisodic && canonicalSeriesKey(it) == key }
+    }
+
+    /**
      * Pure display-only Continue Watching overlay (zero DB writes, zero sync impact):
      * - Never badges an episode at or before the user's furthest reached episode.
      * - Series already in Continue Watching:
