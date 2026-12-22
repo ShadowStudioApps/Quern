@@ -73,12 +73,15 @@ cancels Replace. Export again with a password to protect all sections.
 On phones, save or open with the system document picker. Share grants read
 access to a temporary FileProvider URI. Generated share files are removed
 at next startup. On TV, scan the QR and pair, then open **Backup** on the
-phone. Use trusted Wi-Fi only. The local HTTP connection carries the entered
-password and backup without transport encryption. Backup operations require
+phone. Use trusted Wi-Fi only. The local HTTP connection has no transport
+encryption, so the companion takes no passwords or API keys (addon links,
+which can contain personal keys, still travel over it): its download
+is always a backup without `secrets` and without password protection, and it
+refuses protected files and files that contain `secrets`. The page checks this
+before uploading. Import those files on a phone. Backup operations require
 the current pairing header. Upload creates a single-use preview valid for
-five minutes. A newer preview replaces it. Protected uploads require a paired
-`POST /backup/unlock` before review. Unlock exchanges the locked ticket for
-a new one. Cookie-only requests cannot access backup operations.
+five minutes. A newer preview replaces it. Cookie-only requests cannot access
+backup operations.
 
 Review live counts, skipped sections and key availability before confirming.
 Invalid file headers or oversized files are rejected. Unknown fields are
