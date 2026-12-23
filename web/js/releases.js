@@ -37,6 +37,12 @@ function apk(release) {
   if (asset) return {url:asset.browser_download_url, version:asset.name.slice(6,-12), date:release.published_at};
 }
 
+// A later stable patch must not hide a beta that is still a newer version.
+function isNewer(beta, stable) {
+  const order = beta.version.localeCompare(stable.version, undefined, {numeric:true});
+  return order > 0 || (order === 0 && Date.parse(beta.date) > Date.parse(stable.date));
+}
+
 export function downloadOptions(items) {
   const published = (Array.isArray(items) ? items : []).filter(r => !r.draft)
     .sort((a,b) => Date.parse(b.published_at) - Date.parse(a.published_at));
@@ -44,10 +50,9 @@ export function downloadOptions(items) {
   if (!stable) return {url:latest};
 
   const beta = published.find(r => r.prerelease);
-  if (beta && Date.parse(beta.published_at) > Date.parse(stable.date)
-      && beta.html_url?.startsWith(repo + "/releases/tag/")) {
+  if (beta && beta.html_url?.startsWith(repo + "/releases/tag/")) {
     const build = apk(beta);
-    if (build) return {...stable, beta:{...build, html_url:beta.html_url}};
+    if (build && isNewer(build, stable)) return {...stable, beta:{...build, html_url:beta.html_url}};
   }
   return stable;
 }
@@ -109,10 +114,9 @@ export function windowsDownloadOptions(items) {
     return prerelease || {url:windowsReleasesUrl};
   }
   const beta = published.find(r => r.prerelease);
-  if (beta && Date.parse(beta.published_at) > Date.parse(stable.date)
-      && beta.html_url?.startsWith(windowsRepo + "/releases/tag/")) {
+  if (beta && beta.html_url?.startsWith(windowsRepo + "/releases/tag/")) {
     const build = windowsSetup(beta);
-    if (build) return {...stable, beta:{...build, html_url:beta.html_url}};
+    if (build && isNewer(build, stable)) return {...stable, beta:{...build, html_url:beta.html_url}};
   }
   return stable;
 }

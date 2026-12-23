@@ -56,7 +56,9 @@ test("download skips drafts, invalid APK names and older betas",()=>{
   assert.deepEqual(chosen.beta,{url:preview.browser_download_url,version:"v2.0.0",date:beta.published_at,html_url:beta.html_url});
   assert.equal(downloadOptions([stable,{...beta,assets:[{...preview,browser_download_url:"https://example.com/file.apk"}]}]).beta,undefined);
   assert.equal(downloadOptions([stable,{...beta,draft:true}]).beta,undefined);
-  assert.equal(downloadOptions([stable,{...beta,published_at:"2026-01-01"}]).beta,undefined);
+  assert.equal(downloadOptions([stable,{...beta,published_at:"2026-01-01"}]).beta.version,"v2.0.0");
+  const older={name:"Quern-v1.2.0-release.apk",browser_download_url:repo+"/releases/download/v1.2.0/Quern-v1.2.0-release.apk"};
+  assert.equal(downloadOptions([stable,{...beta,assets:[older]}]).beta,undefined);
 });
 
 test("a missing APK on the newest prerelease hides beta even when an older beta has one",()=>{
