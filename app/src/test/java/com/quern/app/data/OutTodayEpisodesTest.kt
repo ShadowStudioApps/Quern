@@ -1,13 +1,20 @@
 package com.quern.app.data
 
 import com.quern.app.data.metadata.TmdbClient
+import com.quern.app.data.addons.AddonRepository
+import com.quern.app.data.addons.StremioAddonClient
+import com.quern.app.domain.model.AddonManifest
+import com.quern.app.domain.model.ResourceDescriptor
 import com.quern.app.domain.model.Episode
+import com.quern.app.domain.model.InstalledAddon
+import com.quern.app.domain.model.MediaDetail
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaType
 import com.quern.app.domain.model.TmdbConfig
 import com.quern.app.domain.model.WatchProgress
 import com.quern.app.player.SeriesPlaybackPolicy
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,7 +23,13 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.net.ServerSocket
 import java.nio.file.Files
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.GregorianCalendar
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicInteger
 
 class OutTodayEpisodesTest {
@@ -540,6 +553,8 @@ class OutTodayEpisodesTest {
             assertEquals(40, cache.size())
             assertNull(cache.getIfFresh("tt0001"))
             assertNotNull(cache.getIfFresh("tt00045"))
+            assertFalse("put only updates memory", cacheFile.exists())
+            cache.flush()
 
             val reloaded = SeriesEpisodeDiskCache(
                 cacheFile = cacheFile,
@@ -554,6 +569,98 @@ class OutTodayEpisodesTest {
             assertNull(reloaded.getIfFresh("tt00045"))
         } finally {
             tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun episodeDiskCacheKeepsEveryConcurrentPutAndExpiresEmptyListsSooner() {
+        val tempDir = Files.createTempDirectory("out_today_cache_flush_test").toFile()
+        try {
+            val cacheFile = File(tempDir, "out_today_episodes_cache.json")
+            var now = 1_750_000_000_000L
+            val cache = SeriesEpisodeDiskCache(cacheFile = cacheFile, clockMs = { now })
+            val episode = Episode("tt1:1:1", 1, 1, "Ep", airDate = "2026-12-13")
+
+            val writers = (1..39).map { i ->
+                Thread {
+                    cache.put("tt$i", listOf(episode))
+                    cache.flush()
+                }.apply { start() }
+            }
+            writers.forEach { it.join() }
+            cache.put("empty", emptyList())
+            cache.flush()
+
+            val reloaded = SeriesEpisodeDiskCache(cacheFile = cacheFile, clockMs = { now })
+            assertEquals(40, reloaded.size())
+            assertEquals(emptyList<Episode>(), reloaded.getIfFresh("empty"))
+
+            now += OutTodayPolicy.EMPTY_CACHE_TTL_MS + 1_000L
+            assertNull(reloaded.getIfFresh("empty"))
+            assertNotNull(reloaded.getIfFresh("tt39"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun daysBetweenIsoDatesAgreesWithTheCalendar() {
+        val utc = TimeZone.getTimeZone("UTC")
+        val format = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = utc }
+        val day = GregorianCalendar(utc, Locale.US).apply {
+            clear()
+            set(1999, Calendar.JANUARY, 1)
+        }
+        repeat(14_000) { index ->
+            val iso = format.format(day.time)
+            assertEquals(iso, index.toLong(), OutTodayPolicy.daysBetweenIsoDates("1999-01-01", iso))
+            day.add(Calendar.DAY_OF_MONTH, 1)
+        }
+        assertEquals(-1L, OutTodayPolicy.daysBetweenIsoDates("2026-12-14", "2026-12-13T05:00:00Z"))
+        assertEquals(4L, OutTodayPolicy.daysBetweenIsoDates("2026-1-1", "2026-1-5T0"))
+        for (bad in listOf("", "2026", "2026-12", "2026-13-01", "2026-02-29", "2026-12-00", "abcd-12-01", "-12-01-01")) {
+            assertNull(bad, OutTodayPolicy.daysBetweenIsoDates(bad, "2026-12-14"))
+            assertNull(bad, OutTodayPolicy.daysBetweenIsoDates("2026-12-14", bad))
+        }
+    }
+
+    @Test
+    fun backgroundEpisodeFetchStopsAtTheFirstAddonThatHasEpisodes() = runBlocking {
+        val addons = listOf("fails", "empty", "has", "never").map { id ->
+            val base = "https://example.com/$id"
+            InstalledAddon("$base/manifest.json", base, AddonManifest(id, id))
+        }
+        val asked = mutableListOf<String>()
+        val episode = Episode("tt1:1:1", 1, 1, "Ep")
+        val show = MediaItem(id = "tt1", title = "Show", type = MediaType.SERIES)
+
+        val episodes = AddonRepository.firstEpisodesFromAddons(addons) { addon ->
+            asked += addon.manifest.id
+            when (addon.manifest.id) {
+                "fails" -> throw java.io.IOException("offline")
+                "empty" -> MediaDetail(show)
+                else -> MediaDetail(show, episodes = listOf(episode))
+            }
+        }
+
+        assertEquals(listOf(episode), episodes)
+        assertEquals(listOf("fails", "empty", "has"), asked)
+    }
+
+    @Test
+    fun metaFetchWithATimeoutGivesUpOnAnAddonThatNeverAnswers() = runBlocking {
+        // The connection is accepted by the backlog and no reply ever comes.
+        ServerSocket(0).use { silentServer ->
+            val base = "http://127.0.0.1:${silentServer.localPort}"
+            val manifest = AddonManifest("silent", "silent", resources = listOf(ResourceDescriptor("meta")))
+            val addon = InstalledAddon("$base/manifest.json", base, manifest)
+            val client = StremioAddonClient(OkHttpClient(), Json)
+            val startedAt = System.nanoTime()
+
+            assertNull(client.fetchMeta(addon, MediaType.SERIES, "tt1", timeoutMs = 300L))
+
+            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
+            assertTrue("took $elapsedMs ms", elapsedMs < 5_000L)
         }
     }
 }

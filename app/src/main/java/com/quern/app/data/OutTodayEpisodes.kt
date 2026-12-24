@@ -10,9 +10,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Locale
-import java.util.TimeZone
 
 data class OutTodayEpisodeEntry(
     val seriesItem: MediaItem,
@@ -83,6 +80,8 @@ object OutTodayPolicy {
     const val RECENT_WATCH_WINDOW_MS = RECENT_WATCH_WINDOW_DAYS * 24L * 60L * 60L * 1000L
     const val BADGE_EXPIRY_DAYS = 7L
     const val CACHE_TTL_MS = 12L * 60L * 60L * 1000L
+    /** An empty episode list usually means the request failed, so it is retried much sooner. */
+    const val EMPTY_CACHE_TTL_MS = 60L * 60L * 1000L
     const val CACHE_MAX_ENTRIES = 40
     const val MAX_CONCURRENT_REQUESTS = 4
     const val PER_SERIES_TIMEOUT_MS = 8_000L
@@ -540,14 +539,52 @@ object OutTodayPolicy {
         return null
     }
 
+    /** Whole days from [fromIso] to [toIso] (`yyyy-MM-dd` prefixes), or null if either is not a date. */
     internal fun daysBetweenIsoDates(fromIso: String, toIso: String): Long? {
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-            isLenient = false
+        val from = epochDayOf(fromIso) ?: return null
+        val to = epochDayOf(toIso) ?: return null
+        return to - from
+    }
+
+    /**
+     * Days since 1970-01-01 (Howard Hinnant's days_from_civil). This runs for the episodes of
+     * every followed series and for episode cards in Details, so it must not build a date
+     * formatter per call: that was a large share of the garbage created at launch.
+     */
+    private fun epochDayOf(iso: String): Long? {
+        val firstDash = iso.indexOf('-')
+        val secondDash = iso.indexOf('-', firstDash + 1)
+        if (firstDash <= 0 || secondDash < 0) return null
+        var dayEnd = secondDash + 1
+        while (dayEnd < iso.length && iso[dayEnd] in '0'..'9') dayEnd++
+        val year = numberIn(iso, 0, firstDash)
+        val month = numberIn(iso, firstDash + 1, secondDash)
+        val day = numberIn(iso, secondDash + 1, dayEnd)
+        if (year < 1 || month !in 1..12 || day !in 1..daysInMonth(year, month)) return null
+        val shiftedYear = if (month <= 2) year - 1 else year
+        val era = shiftedYear / 400
+        val yearOfEra = shiftedYear - era * 400
+        val dayOfYear = (153 * ((month + 9) % 12) + 2) / 5 + day - 1
+        val dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
+        return era * 146_097L + dayOfEra - 719_468L
+    }
+
+    /** The unsigned number in [from, until), or -1 if it is empty, longer than 4 or not digits. */
+    private fun numberIn(text: String, from: Int, until: Int): Int {
+        if (until - from !in 1..4) return -1
+        var value = 0
+        for (i in from until until) {
+            val digit = text[i] - '0'
+            if (digit !in 0..9) return -1
+            value = value * 10 + digit
         }
-        val from = runCatching { sdf.parse(fromIso.take(10)) }.getOrNull() ?: return null
-        val to = runCatching { sdf.parse(toIso.take(10)) }.getOrNull() ?: return null
-        return (to.time - from.time) / (24L * 60L * 60L * 1000L)
+        return value
+    }
+
+    private fun daysInMonth(year: Int, month: Int): Int = when (month) {
+        2 -> if (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) 29 else 28
+        4, 6, 9, 11 -> 30
+        else -> 31
     }
 
     private fun normalizeAirDate(raw: String?): String? {
@@ -559,18 +596,27 @@ object OutTodayPolicy {
 /**
  * Small bounded in-memory + single-file JSON cache for followed series' episode lists.
  * Holds at most [maxEntries] (40) series with a [ttlMs] (12 h) TTL so Home avoids hitting addons
- * on every open.
+ * on every open; empty lists expire after [emptyTtlMs].
+ *
+ * [put] only updates memory. Call [flush] once after a batch: writing the whole file for every
+ * series meant rewriting megabytes dozens of times while Home was still on screen.
  */
 class SeriesEpisodeDiskCache(
     private val cacheFile: File?,
     private val maxEntries: Int = OutTodayPolicy.CACHE_MAX_ENTRIES,
     private val ttlMs: Long = OutTodayPolicy.CACHE_TTL_MS,
-    private val clockMs: () -> Long = { System.currentTimeMillis() }
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val emptyTtlMs: Long = OutTodayPolicy.EMPTY_CACHE_TTL_MS
 ) {
     private val lock = Any()
+    private val writeLock = Any()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private var loaded = false
+    private var dirty = false
     private val memory = LinkedHashMap<String, CachedSeriesEpisodesRecord>()
+
+    private fun ttlFor(record: CachedSeriesEpisodesRecord): Long =
+        if (record.episodes.isEmpty()) minOf(emptyTtlMs, ttlMs) else ttlMs
 
     private fun ensureLoadedLocked() {
         if (loaded) return
@@ -581,7 +627,7 @@ class SeriesEpisodeDiskCache(
             val payload = json.decodeFromString<OutTodayCacheFilePayload>(file.readText())
             val now = clockMs()
             payload.entries
-                .filter { now - it.fetchedAtMs <= ttlMs && it.fetchedAtMs <= now + 60_000L }
+                .filter { now - it.fetchedAtMs <= ttlFor(it) && it.fetchedAtMs <= now + 60_000L }
                 .sortedByDescending { it.fetchedAtMs }
                 .take(maxEntries)
                 .forEach { rec -> memory[rec.canonicalKey] = rec }
@@ -592,7 +638,7 @@ class SeriesEpisodeDiskCache(
         ensureLoadedLocked()
         val rec = memory[canonicalKey] ?: return null
         val age = clockMs() - rec.fetchedAtMs
-        if (age > ttlMs || age < -60_000L) {
+        if (age > ttlFor(rec) || age < -60_000L) {
             memory.remove(canonicalKey)
             return null
         }
@@ -600,7 +646,6 @@ class SeriesEpisodeDiskCache(
     }
 
     fun put(canonicalKey: String, episodes: List<Episode>) {
-        val snapshot: OutTodayCacheFilePayload
         synchronized(lock) {
             ensureLoadedLocked()
             val now = clockMs()
@@ -611,7 +656,7 @@ class SeriesEpisodeDiskCache(
                 episodes = episodes.map { CachedSeriesEpisode.fromEpisode(it) }
             )
             val expiredKeys = memory.entries
-                .filter { now - it.value.fetchedAtMs > ttlMs }
+                .filter { now - it.value.fetchedAtMs > ttlFor(it.value) }
                 .map { it.key }
             expiredKeys.forEach { memory.remove(it) }
             if (memory.size > maxEntries) {
@@ -621,12 +666,20 @@ class SeriesEpisodeDiskCache(
                     memory.remove(sortedOldest[i].canonicalKey)
                 }
             }
-            snapshot = OutTodayCacheFilePayload(
-                version = 1,
-                entries = memory.values.toList()
-            )
+            dirty = true
         }
-        persistSnapshot(snapshot)
+    }
+
+    /** Writes the cache file if anything was [put] since the last write. */
+    fun flush() {
+        synchronized(writeLock) {
+            val snapshot = synchronized(lock) {
+                if (!dirty) return
+                dirty = false
+                OutTodayCacheFilePayload(version = 1, entries = memory.values.toList())
+            }
+            persistSnapshot(snapshot)
+        }
     }
 
     fun size(): Int = synchronized(lock) {
@@ -635,11 +688,14 @@ class SeriesEpisodeDiskCache(
     }
 
     fun clear() {
-        synchronized(lock) {
-            loaded = true
-            memory.clear()
+        synchronized(writeLock) {
+            synchronized(lock) {
+                loaded = true
+                dirty = false
+                memory.clear()
+            }
+            runCatching { cacheFile?.delete() }
         }
-        runCatching { cacheFile?.delete() }
     }
 
     private fun persistSnapshot(payload: OutTodayCacheFilePayload) {

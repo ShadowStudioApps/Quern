@@ -128,6 +128,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
@@ -827,11 +828,12 @@ class QuernViewModel(
     ) { map, resetPending -> if (resetPending) emptyMap() else map }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
+    // Eagerly: search reads favorites.value while no screen is collecting this flow.
     val favorites: StateFlow<List<MediaItem>> = combine(
         repository.favorites,
         syncEngine.accountResetPending
     ) { list, resetPending -> if (resetPending) emptyList() else list }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val favoriteIds: StateFlow<Set<String>> = favorites
         .map { list ->
@@ -1431,6 +1433,8 @@ class QuernViewModel(
         outTodayJob = viewModelScope.launch(Dispatchers.IO) {
             // Wait until Home has settled after initial batches (never in first-paint path).
             delay(1_500L)
+            // The repository flows are read directly below, so repeat the guard the StateFlows have.
+            if (syncEngine.accountResetPending.value) return@launch
             val nowMs = System.currentTimeMillis()
             val todayIso = ReleaseAlertHelper.todayIsoDate(nowMs)
 
@@ -1438,9 +1442,20 @@ class QuernViewModel(
                 repository.getRecentSeriesWatchHistory(nowMs = nowMs)
             }.getOrDefault(emptyList())
             _recentSeriesHistoryForOverlay.value = recentHistory
+            // Read the database, not the StateFlows: those stay empty until a screen collects
+            // them, and nothing collects favorites until Library or a card menu is opened.
+            val continueWatchingNow = runSuspendCatching { repository.continueWatching.first() }
+                .getOrDefault(emptyList())
+            // A favorite that was never started can only raise a release notification (it is
+            // never added to Continue Watching), so it is fetched only when alerts are on.
+            val alertFavorites = if (appSettings.value.releaseAlertsEnabled) {
+                runSuspendCatching { repository.favorites.first() }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
             val followed = OutTodayPolicy.collectFollowedSeries(
-                continueWatching = continueWatching.value,
-                favorites = favorites.value,
+                continueWatching = continueWatchingNow,
+                favorites = alertFavorites,
                 recentHistory = recentHistory,
                 nowMs = nowMs
             )
@@ -1449,46 +1464,51 @@ class QuernViewModel(
                 return@launch
             }
 
-            val cwSnapshot = continueWatching.value
-            val cwByKey = SeriesPlaybackPolicy.latestContinueWatchingCards(cwSnapshot)
+            val cwByKey = SeriesPlaybackPolicy.latestContinueWatchingCards(continueWatchingNow)
                 .associateBy { OutTodayPolicy.canonicalSeriesKey(it) }
-            val allProgress = cwSnapshot + recentHistory
-            val watchedIds = watchedEpisodeIds.value
+            val allProgress = continueWatchingNow + recentHistory
+            val watchedIds = runSuspendCatching { repository.watchedEpisodeIds.first() }
+                .getOrDefault(emptySet())
             val semaphore = Semaphore(OutTodayPolicy.MAX_CONCURRENT_REQUESTS)
             val furthestBySeriesKey = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Int>>()
-            val foundEntries = coroutineScope {
-                followed.map { series ->
-                    async {
-                        val key = OutTodayPolicy.canonicalSeriesKey(series)
-                        val episodes = outTodayEpisodeCache.getIfFresh(key) ?: semaphore.withPermit {
-                            val fetched = withTimeoutOrNull(OutTodayPolicy.PER_SERIES_TIMEOUT_MS) {
-                                runSuspendCatching { repository.fetchSeriesEpisodesForOutToday(series) }
-                                    .getOrNull()
+            val foundEntries = try {
+                coroutineScope {
+                    followed.map { series ->
+                        async {
+                            val key = OutTodayPolicy.canonicalSeriesKey(series)
+                            val episodes = outTodayEpisodeCache.getIfFresh(key) ?: semaphore.withPermit {
+                                val fetched = withTimeoutOrNull(OutTodayPolicy.PER_SERIES_TIMEOUT_MS) {
+                                    runSuspendCatching { repository.fetchSeriesEpisodesForOutToday(series) }
+                                        .getOrNull()
+                                }
+                                if (fetched != null) {
+                                    outTodayEpisodeCache.put(key, fetched)
+                                }
+                                fetched.orEmpty()
                             }
-                            if (fetched != null) {
-                                outTodayEpisodeCache.put(key, fetched)
+                            val furthest = OutTodayPolicy.furthestReachedEpisode(
+                                seriesKey = key,
+                                episodes = episodes,
+                                continueWatchingCard = cwByKey[key],
+                                progressRows = allProgress,
+                                watchedEpisodeIds = watchedIds
+                            )
+                            if (furthest != null) {
+                                furthestBySeriesKey[key] = furthest
                             }
-                            fetched.orEmpty()
+                            OutTodayPolicy.findOutTodayEpisode(
+                                seriesItem = series,
+                                episodes = episodes,
+                                watchedEpisodeIds = watchedIds,
+                                todayIso = todayIso,
+                                furthestReached = furthest
+                            )
                         }
-                        val furthest = OutTodayPolicy.furthestReachedEpisode(
-                            seriesKey = key,
-                            episodes = episodes,
-                            continueWatchingCard = cwByKey[key],
-                            progressRows = allProgress,
-                            watchedEpisodeIds = watchedIds
-                        )
-                        if (furthest != null) {
-                            furthestBySeriesKey[key] = furthest
-                        }
-                        OutTodayPolicy.findOutTodayEpisode(
-                            seriesItem = series,
-                            episodes = episodes,
-                            watchedEpisodeIds = watchedIds,
-                            todayIso = todayIso,
-                            furthestReached = furthest
-                        )
-                    }
-                }.awaitAll().filterNotNull()
+                    }.awaitAll().filterNotNull()
+                }
+            } finally {
+                // One write per check, also when a newer refresh cancels this one.
+                outTodayEpisodeCache.flush()
             }
 
             _outTodayEpisodes.value = foundEntries

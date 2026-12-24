@@ -44,6 +44,7 @@ import com.quern.app.ui.screens.SpoilerShieldPolicy
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -54,6 +55,7 @@ import java.security.MessageDigest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import android.os.SystemClock
 import android.util.Log
@@ -913,13 +915,20 @@ class QuernRepository(
         ) { it.key }
 
         var loggedFirstBatch = false
+        // Each row's artwork is parsed once, off the caller's (UI) thread; a snapshot then only fills
+        // missing posters. Snapshots are still built and delivered on the caller, so they stay in order.
+        val posters = CatalogRowPosters()
         streamHomeTasksProgressive(
             orderedTasks = orderedTasks,
             initialBatchSize = AddonRepository.INITIAL_HOME_BATCH_SIZE,
             backgroundBatchSize = AddonRepository.BACKGROUND_HOME_BATCH_SIZE,
             skipBackgroundBatches = skipBackgroundBatches,
             fetchTask = { task ->
-                runSuspendCatching { fetchSingleHomeRowTask(task) }.getOrDefault(emptyList())
+                runSuspendCatching {
+                    val rows = fetchSingleHomeRowTask(task)
+                    withContext(Dispatchers.Default) { posters.prepare(rows) }
+                    rows
+                }.getOrDefault(emptyList())
             },
             onRowsUpdated = { rows, isComplete ->
                 if (!loggedFirstBatch && rows.isNotEmpty()) {
@@ -929,7 +938,7 @@ class QuernRepository(
                 if (isComplete) {
                     Log.i("QuernCatalogs", "All Home rows in ${SystemClock.elapsedRealtime() - started} ms (n=${rows.size})")
                 }
-                onRowsUpdated(PosterArtworkResolver.enrichCatalogRows(rows), isComplete)
+                onRowsUpdated(posters.enrich(rows), isComplete)
             }
         )
     }
@@ -1026,8 +1035,8 @@ class QuernRepository(
         }
         val lookupId = item.imdbId?.takeIf { it.isNotBlank() } ?: item.id
         val addonEpisodes = runSuspendCatching {
-            addonRepository.fetchMeta(item.type, lookupId, rawType = item.rawType)?.episodes
-        }.getOrNull().orEmpty()
+            addonRepository.fetchEpisodes(item.type, lookupId, rawType = item.rawType)
+        }.getOrDefault(emptyList())
         if (addonEpisodes.isNotEmpty()) return addonEpisodes
 
         return runSuspendCatching {

@@ -109,6 +109,7 @@ import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
 import com.quern.app.R
+import com.quern.app.data.CatalogRowPosters
 import com.quern.app.data.DiscoveryAndLanguageHelper
 import com.quern.app.data.PosterArtworkResolver
 import com.quern.app.data.update.AvailableUpdate
@@ -258,18 +259,9 @@ fun HomeScreen(
             }
         }
     }
-    val fallbackPosterIndex = remember(rows) {
-        PosterArtworkResolver.buildTrustworthyPosterIndex(rows.asSequence().flatMap { it.items.asSequence() }.asIterable())
-    }
-    val fallbackPosterLookup = remember(fallbackPosterIndex) {
-        { item: MediaItem ->
-            PosterArtworkResolver.findFallbackPosterUrl(
-                item = item,
-                posterIndex = fallbackPosterIndex,
-                excludeUrl = item.posterUrl
-            )
-        }
-    }
+    // Each row is parsed once: indexing every row again for every arriving catalog stalls the UI.
+    val rowPosters = remember { CatalogRowPosters() }
+    val fallbackPosterLookup = remember(rows) { rowPosters.alternatePosterLookup(rows) }
 
     val onContinueItemFocused = remember(pendingHeroFocus, pendingPreloadItems, catalogItemsById, sortedContinueWatching) {
         { progress: WatchProgress, idx: Int ->

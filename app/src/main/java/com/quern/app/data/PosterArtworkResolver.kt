@@ -90,18 +90,41 @@ object PosterArtworkResolver {
         item: MediaItem,
         posterIndex: Map<String, List<IndexedPoster>>,
         excludeUrl: String? = null
+    ): String? = findFallbackPosterUrl(item, listOf(posterIndex), excludeUrl)
+
+    /** The same lookup over several indexes without merging them; earlier indexes win. */
+    fun findFallbackPosterUrl(
+        item: MediaItem,
+        posterIndexes: List<Map<String, List<IndexedPoster>>>,
+        excludeUrl: String? = null
     ): String? {
-        if (posterIndex.isEmpty()) return null
-        val normalizedExclude = normalizeImageUrl(excludeUrl, item.sourceId)
-        val itemImdb = extractImdbId(item.imdbId) ?: extractImdbId(item.id)
-        val itemTmdb = extractTmdbId(item)
-        for (key in identityKeysFor(item)) {
-            val candidates = posterIndex[key] ?: continue
-            for (candidate in candidates) {
-                if (itemImdb != null && candidate.imdbId != null && itemImdb != candidate.imdbId) continue
-                if (itemTmdb != null && candidate.tmdbId != null && itemTmdb != candidate.tmdbId) continue
-                if (normalizedExclude == null || candidate.url != normalizedExclude) {
-                    return candidate.url
+        if (posterIndexes.all { it.isEmpty() }) return null
+        return findPosterUrl(identityOf(item), posterIndexes, normalizeImageUrl(excludeUrl, item.sourceId))
+    }
+
+    /** What a poster lookup needs from an item, so repeated lookups don't parse it again. */
+    internal class Identity(val keys: List<String>, val imdbId: String?, val tmdbId: Int?)
+
+    internal fun identityOf(item: MediaItem): Identity = Identity(
+        keys = identityKeysFor(item),
+        imdbId = extractImdbId(item.imdbId) ?: extractImdbId(item.id),
+        tmdbId = extractTmdbId(item)
+    )
+
+    internal fun findPosterUrl(
+        identity: Identity,
+        posterIndexes: List<Map<String, List<IndexedPoster>>>,
+        excludeUrl: String? = null
+    ): String? {
+        for (key in identity.keys) {
+            for (posterIndex in posterIndexes) {
+                val candidates = posterIndex[key] ?: continue
+                for (candidate in candidates) {
+                    if (identity.imdbId != null && candidate.imdbId != null && identity.imdbId != candidate.imdbId) continue
+                    if (identity.tmdbId != null && candidate.tmdbId != null && identity.tmdbId != candidate.tmdbId) continue
+                    if (excludeUrl == null || candidate.url != excludeUrl) {
+                        return candidate.url
+                    }
                 }
             }
         }
@@ -116,19 +139,6 @@ object PosterArtworkResolver {
         if (items.isEmpty()) return items
         val index = buildTrustworthyPosterIndex(items)
         return items.map { enrichSingleItem(it, index) }
-    }
-
-    /**
-     * Normalizes artwork URLs across all [rows] and fills missing/invalid posters using trustworthy
-     * same-title posters found in any row (e.g. TMDB or another catalog).
-     */
-    fun enrichCatalogRows(rows: List<CatalogRow>): List<CatalogRow> {
-        if (rows.isEmpty()) return rows
-        val allItems = rows.asSequence().flatMap { it.items.asSequence() }.asIterable()
-        val index = buildTrustworthyPosterIndex(allItems)
-        return rows.map { row ->
-            row.copy(items = row.items.map { enrichSingleItem(it, index) })
-        }
     }
 
     private fun enrichSingleItem(item: MediaItem, index: Map<String, List<IndexedPoster>>): MediaItem {

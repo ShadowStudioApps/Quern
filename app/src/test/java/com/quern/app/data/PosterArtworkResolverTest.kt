@@ -37,7 +37,7 @@ class PosterArtworkResolverTest {
     }
 
     @Test
-    fun enrichCatalogRowsUsesTrustworthySameTitlePosterWithoutCrossContamination() {
+    fun catalogRowsUseTrustworthySameTitlePosterWithoutCrossContamination() {
         val tmdbValid = MediaItem(
             id = "tmdb:movie:101",
             title = "Starlight Harbor",
@@ -98,7 +98,7 @@ class PosterArtworkResolverTest {
             )
         )
 
-        val enriched = PosterArtworkResolver.enrichCatalogRows(rows)
+        val enriched = CatalogRowPosters().enrich(rows)
         val addonItems = enriched[1].items
 
         assertEquals("https://images.example.com/starlight-2024.jpg", addonItems[0].posterUrl)

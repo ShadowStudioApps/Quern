@@ -11,6 +11,7 @@ import com.quern.app.data.local.AddonEntity
 import com.quern.app.domain.model.AddonManifest
 import com.quern.app.domain.model.CatalogDefinition
 import com.quern.app.domain.model.CatalogRow
+import com.quern.app.domain.model.Episode
 import com.quern.app.domain.model.InstalledAddon
 import com.quern.app.domain.model.MediaDetail
 import com.quern.app.domain.model.MediaItem
@@ -412,6 +413,22 @@ class AddonRepository(
         fetcher = { addon -> client.fetchMeta(addon, type, id, rawType = rawType) }
     )
 
+    /**
+     * Episodes for background checks. Addons are asked one at a time in priority order and the
+     * first with episodes wins (the same pick as [fetchMeta]), so a series is downloaded and
+     * parsed once rather than once per installed addon.
+     */
+    suspend fun fetchEpisodes(type: MediaType, id: String, rawType: String? = null): List<Episode> {
+        val stremioType = rawType?.takeIf { it.isNotBlank() } ?: type.stremioValue
+        val addons = getEnabledAddons().filter { it.manifest.supportsResource("meta", stremioType, id) }
+        // The turns add up inside the caller's per-series budget, so with a fallback available a
+        // hanging addon is cut off early enough for the next one to still answer.
+        val timeoutMs = if (addons.size > 1) META_FETCH_WITH_FALLBACK_TIMEOUT_MS else META_FETCH_TIMEOUT_MS
+        return firstEpisodesFromAddons(addons, timeoutMs) { addon ->
+            client.fetchMeta(addon, type, id, rawType = rawType, timeoutMs = timeoutMs)
+        }
+    }
+
     suspend fun fetchAggregatedStreams(
         type: MediaType,
         id: String,
@@ -533,6 +550,8 @@ class AddonRepository(
         }
 
         const val META_FETCH_TIMEOUT_MS = 6_500L
+        /** Per-addon limit when another meta addon can still be asked within the same budget. */
+        const val META_FETCH_WITH_FALLBACK_TIMEOUT_MS = 5_000L
 
         internal fun pickBestMeta(type: MediaType, orderedResults: List<MediaDetail?>): MediaDetail? {
             val nonNull = orderedResults.filterNotNull()
@@ -541,6 +560,20 @@ class AddonRepository(
                 nonNull.firstOrNull { it.episodes.isNotEmpty() }?.let { return it }
             }
             return nonNull.first()
+        }
+
+        internal suspend fun firstEpisodesFromAddons(
+            enabledAddons: List<InstalledAddon>,
+            timeoutMs: Long = META_FETCH_TIMEOUT_MS,
+            fetcher: suspend (InstalledAddon) -> MediaDetail?
+        ): List<Episode> {
+            for (addon in enabledAddons) {
+                val episodes = com.quern.app.data.runSuspendCatching {
+                    withTimeoutOrNull(timeoutMs) { fetcher(addon) }
+                }.getOrNull()?.episodes
+                if (!episodes.isNullOrEmpty()) return episodes
+            }
+            return emptyList()
         }
 
         internal suspend fun fetchMetaFromAddons(

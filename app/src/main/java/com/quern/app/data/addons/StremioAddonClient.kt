@@ -32,6 +32,9 @@ sealed class CatalogFetchResult {
 /**
  * Implements the open Stremio Addon Protocol v3 (manifest, catalog, meta, stream, subtitles).
  */
+// Compiled once: a catalog maps hundreds of items.
+private val isoDatePattern = Regex("""\d{4}-\d{2}-\d{2}""")
+
 class StremioAddonClient(
     private val httpClient: OkHttpClient,
     private val json: Json
@@ -152,7 +155,7 @@ class StremioAddonClient(
                         logoUrl = normalizedLogo,
                         overview = dto.description,
                         year = dto.releaseInfo,
-                        releaseDate = Regex("""\d{4}-\d{2}-\d{2}""").find(dto.released ?: dto.releaseInfo.orEmpty())?.value,
+                        releaseDate = isoDatePattern.find(dto.released ?: dto.releaseInfo.orEmpty())?.value,
                         runtime = dto.runtime?.takeIf { it.isNotBlank() },
                         rating = dto.imdbRating,
                         ageRating = (dto.certification ?: dto.ageRating ?: dto.contentRating)?.trim()?.takeIf { it.isNotEmpty() },
@@ -176,7 +179,8 @@ class StremioAddonClient(
         addon: InstalledAddon,
         type: MediaType,
         id: String,
-        rawType: String? = null
+        rawType: String? = null,
+        timeoutMs: Long? = null
     ): MediaDetail? =
         withContext(Dispatchers.IO) {
             val stremioType = rawType?.takeIf { it.isNotBlank() } ?: type.stremioValue
@@ -184,7 +188,10 @@ class StremioAddonClient(
             val encodedId = URLEncoder.encode(id, "UTF-8")
             val url = "${addon.baseUrl}/meta/$stremioType/$encodedId.json"
             runSuspendCatching {
-                httpClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                val call = httpClient.newCall(Request.Builder().url(url).build())
+                // A coroutine timeout cannot interrupt execute(); only the call's own deadline can.
+                if (timeoutMs != null) call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
+                call.execute().use { resp ->
                     if (!resp.isSuccessful) return@withContext null
                     val parsed = json.decodeFromString<StremioMetaResponse>(resp.body?.string().orEmpty())
                     val meta = parsed.meta ?: return@withContext null
