@@ -910,4 +910,17 @@
     <string name="discover_choose_language_title">Sprache wählen</string>
     <string name="discover_choose_language_body">Deine Addons haben keine Kataloge für diesen Bereich. Wähle eine Sprache, um Titel anzuzeigen.</string>
     <string name="discover_choose_language_action">Sprache wählen</string>
+    <string name="companion_confirm_title">Anfrage von einem gekoppelten Browser</string>
+    <string name="companion_confirm_from">Von %1$s</string>
+    <string name="companion_confirm_hint">Wird nach 60 Sekunden automatisch abgelehnt.</string>
+    <string name="companion_confirm_allow">Erlauben</string>
+    <string name="companion_confirm_backup_download">Sicherung dieses Fernsehers herunterladen</string>
+    <string name="companion_confirm_backup_merge">Sicherung mit diesem Fernseher zusammenführen</string>
+    <string name="companion_confirm_backup_replace">Daten dieses Fernsehers durch Sicherung ersetzen</string>
+    <string name="companion_confirm_addon_install">Addon installieren</string>
+    <string name="companion_confirm_addon_remove">Addon entfernen</string>
+    <string name="companion_confirm_json_import">Sicherung oder Addon-Links importieren</string>
+    <string name="companion_confirm_sync_import">Sync-Code importieren</string>
+    <string name="companion_confirm_sync_export">Sync-Code anzeigen</string>
+    <string name="companion_confirm_server_remove">Medienserver entfernen</string>
 </resources>

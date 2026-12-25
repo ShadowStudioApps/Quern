@@ -910,4 +910,17 @@
     <string name="discover_choose_language_title">Bir dil seçin</string>
     <string name="discover_choose_language_body">Eklentilerinizde bu bölüm için katalog yok. Başlıkları görmek için bir dil seçin.</string>
     <string name="discover_choose_language_action">Dil seç</string>
+    <string name="companion_confirm_title">Eşleştirilmiş bir tarayıcıdan istek</string>
+    <string name="companion_confirm_from">%1$s adresinden</string>
+    <string name="companion_confirm_hint">60 saniye sonra otomatik olarak reddedilir.</string>
+    <string name="companion_confirm_allow">İzin ver</string>
+    <string name="companion_confirm_backup_download">Bu TV\'nin yedeğini indir</string>
+    <string name="companion_confirm_backup_merge">Yedeği bu TV ile birleştir</string>
+    <string name="companion_confirm_backup_replace">Bu TV\'nin verilerini yedekle değiştir</string>
+    <string name="companion_confirm_addon_install">Eklenti yükle</string>
+    <string name="companion_confirm_addon_remove">Eklentiyi kaldır</string>
+    <string name="companion_confirm_json_import">Yedek veya eklenti bağlantıları içe aktar</string>
+    <string name="companion_confirm_sync_import">Eşitleme kodu içe aktar</string>
+    <string name="companion_confirm_sync_export">Eşitleme kodunu göster</string>
+    <string name="companion_confirm_server_remove">Medya sunucusunu kaldır</string>
 </resources>

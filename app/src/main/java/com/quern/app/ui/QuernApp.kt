@@ -139,6 +139,7 @@ import com.quern.app.ui.components.CardMenuAction
 import com.quern.app.ui.components.ContinueWatchingRemovalFocusTarget
 import com.quern.app.ui.components.LocalContentFocusMemory
 import com.quern.app.ui.components.LocalHomeAmbientBackdrop
+import com.quern.app.ui.components.CompanionApprovalDialog
 import com.quern.app.ui.components.QuernAlertDialog
 import com.quern.app.ui.components.LocalAppIconOption
 import com.quern.app.ui.components.QuernBrandMark
@@ -468,6 +469,11 @@ fun QuernApp(
                 confirmDeepLinkAddonUrl = viewModel.normalizeAddonManifestUrl(pendingDeepLinkAddonUrl)
                 onDeepLinkConsumed()
             }
+        }
+        // Above every early return, so it shows over the player, the profile picker and the PIN gate.
+        val companionApproval by viewModel.companionApproval.collectAsState()
+        companionApproval?.let { request ->
+            CompanionApprovalDialog(request, onAnswer = viewModel::answerCompanionApproval)
         }
         confirmDeepLinkAddonUrl?.let { manifestUrl ->
             val confirmFocus = remember { FocusRequester() }

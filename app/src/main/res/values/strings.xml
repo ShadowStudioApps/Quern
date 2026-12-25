@@ -911,4 +911,17 @@
     <string name="discover_choose_language_title">Choose a language</string>
     <string name="discover_choose_language_body">Your addons have no catalogs for this section. Choose a language to browse titles.</string>
     <string name="discover_choose_language_action">Choose language</string>
+    <string name="companion_confirm_title">Request from a paired browser</string>
+    <string name="companion_confirm_from">From %1$s</string>
+    <string name="companion_confirm_hint">Denied automatically after 60 seconds.</string>
+    <string name="companion_confirm_allow">Allow</string>
+    <string name="companion_confirm_backup_download">Download a backup of this TV</string>
+    <string name="companion_confirm_backup_merge">Merge a backup into this TV</string>
+    <string name="companion_confirm_backup_replace">Replace this TV\'s data with a backup</string>
+    <string name="companion_confirm_addon_install">Install an addon</string>
+    <string name="companion_confirm_addon_remove">Remove an addon</string>
+    <string name="companion_confirm_json_import">Import a backup or addon links</string>
+    <string name="companion_confirm_sync_import">Import a sync code</string>
+    <string name="companion_confirm_sync_export">Show the sync code</string>
+    <string name="companion_confirm_server_remove">Remove a media server</string>
 </resources>

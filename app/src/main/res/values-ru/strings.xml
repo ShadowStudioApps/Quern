@@ -916,4 +916,17 @@
     <string name="discover_choose_language_title">Выберите язык</string>
     <string name="discover_choose_language_body">В ваших дополнениях нет каталогов для этого раздела. Выберите язык, чтобы открыть список.</string>
     <string name="discover_choose_language_action">Выбрать язык</string>
+    <string name="companion_confirm_title">Запрос от сопряжённого браузера</string>
+    <string name="companion_confirm_from">От %1$s</string>
+    <string name="companion_confirm_hint">Отклоняется автоматически через 60 секунд.</string>
+    <string name="companion_confirm_allow">Разрешить</string>
+    <string name="companion_confirm_backup_download">Скачать резервную копию этого телевизора</string>
+    <string name="companion_confirm_backup_merge">Объединить копию с данными телевизора</string>
+    <string name="companion_confirm_backup_replace">Заменить данные телевизора резервной копией</string>
+    <string name="companion_confirm_addon_install">Установить дополнение</string>
+    <string name="companion_confirm_addon_remove">Удалить дополнение</string>
+    <string name="companion_confirm_json_import">Импортировать копию или ссылки на дополнения</string>
+    <string name="companion_confirm_sync_import">Импортировать код синхронизации</string>
+    <string name="companion_confirm_sync_export">Показать код синхронизации</string>
+    <string name="companion_confirm_server_remove">Удалить медиасервер</string>
 </resources>

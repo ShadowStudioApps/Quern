@@ -23,6 +23,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -31,6 +32,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.ByteString.Companion.decodeBase64
 
 @Serializable
 data class QuernSyncBundle(
@@ -50,7 +52,7 @@ data class QuernSyncBundle(
  */
 class CloudSyncManager(
     private val httpClient: OkHttpClient,
-    private val json: Json,
+    internal val json: Json,
     private val vault: SecureVault,
     private val repository: QuernRepository,
     private val settingsStore: SettingsStore
@@ -76,9 +78,7 @@ class CloudSyncManager(
     }
 
     suspend fun importSyncCode(code: String): Result<String> = runSuspendCatching {
-        val cleaned = code.trim().removePrefix("QUERN1:")
-        val decoded = String(Base64.decode(cleaned, Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8)
-        val bundle = json.decodeFromString<QuernSyncBundle>(decoded)
+        val bundle = decodeSyncBundle(code, json)
         applyBundle(bundle)
         lastImportAt = "Sync code imported just now"
         "Synced ${bundle.addonUrls.size} addons & settings!"
@@ -269,11 +269,7 @@ class CloudSyncManager(
             if (trimmed.isBlank()) error("Paste your backup JSON, backup URL, or addon manifest links.")
 
             // If user pasted a direct URL to a JSON backup (not a manifest.json), fetch it
-            val payloadText = if (
-                (trimmed.startsWith("http://") || trimmed.startsWith("https://")) &&
-                !trimmed.contains("manifest.json", ignoreCase = true) &&
-                !trimmed.contains("\n")
-            ) {
+            val payloadText = if (isRemoteBackupUrl(trimmed)) {
                 val req = Request.Builder().url(trimmed).build()
                 httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) error("Failed to fetch backup URL (HTTP ${resp.code})")
@@ -288,36 +284,14 @@ class CloudSyncManager(
                 "Open Full backup to review this file before importing."
             }
 
-            // 1. Extract every manifest.json or stremio:// URL from JSON or plain text
-            val manifestRegex = Regex("""(https?://[^\s"'<>]+manifest\.json[^\s"'<>]*|stremio://[^\s"'<>]+)""", RegexOption.IGNORE_CASE)
-            val discoveredUrls = linkedSetOf<String>()
-            manifestRegex.findAll(payloadText).forEach { match ->
-                discoveredUrls += match.value.trimEnd(',', ';', ')', ']')
-            }
+            // 1. Extract every addon URL; the companion's TV confirmation uses the same list.
+            val discoveredUrls = addonUrlsIn(payloadText, parsed)
 
             var libraryImported = 0
             var progressImported = 0
 
             // 2. Parse structured backup JSON if valid JSON
             if (parsed is JsonObject) {
-                // Collect addon/plugin URLs from structured arrays
-                listOf("addons", "installedAddons", "plugins", "addonUrls").forEach { key ->
-                    val arr = parsed[key] as? JsonArray ?: return@forEach
-                    arr.forEach { el ->
-                        val url = when (el) {
-                            is JsonObject -> {
-                                el.strOrNull("manifestUrl")
-                                    ?: el.strOrNull("transportUrl")
-                                    ?: el.strOrNull("url")
-                            }
-                            else -> el.asJsonPrimitiveOrNull()?.contentOrNull
-                        }
-                        if (!url.isNullOrBlank() && (url.startsWith("http") || url.startsWith("stremio://"))) {
-                            discoveredUrls += url.trim()
-                        }
-                    }
-                }
-
                 // Import Library / Watchlist / Favorites
                 legacyLibraryArrays(parsed).forEach { arr ->
                     arr.take(200).forEach { el ->
@@ -404,6 +378,42 @@ class CloudSyncManager(
         private const val KEY_STREMIO_AUTH = "stremio_auth_key"
         private const val KEY_STREMIO_EMAIL = "stremio_email"
     }
+}
+
+internal fun decodeSyncBundle(code: String, json: Json): QuernSyncBundle {
+    val bytes = requireNotNull(code.trim().removePrefix("QUERN1:").decodeBase64()) { "Not a valid sync code." }
+    return json.decodeFromString<QuernSyncBundle>(bytes.utf8())
+}
+
+/** A pasted link to a backup file, fetched before importing. */
+internal fun isRemoteBackupUrl(trimmed: String): Boolean =
+    (trimmed.startsWith("http://") || trimmed.startsWith("https://")) &&
+        !trimmed.contains("manifest.json", ignoreCase = true) &&
+        !trimmed.contains("\n")
+
+/** Every addon URL an import of [payloadText] would install. */
+internal fun addonUrlsIn(payloadText: String, parsed: JsonElement?): Set<String> {
+    val manifestRegex = Regex("""(https?://[^\s"'<>]+manifest\.json[^\s"'<>]*|stremio://[^\s"'<>]+)""", RegexOption.IGNORE_CASE)
+    val urls = linkedSetOf<String>()
+    manifestRegex.findAll(payloadText).forEach { urls += it.value.trimEnd(',', ';', ')', ']') }
+    if (parsed !is JsonObject) return urls
+    listOf("addons", "installedAddons", "plugins", "addonUrls").forEach { key ->
+        val arr = parsed[key] as? JsonArray ?: return@forEach
+        arr.forEach { el ->
+            val url = when (el) {
+                is JsonObject -> {
+                    el.strOrNull("manifestUrl")
+                        ?: el.strOrNull("transportUrl")
+                        ?: el.strOrNull("url")
+                }
+                else -> el.asJsonPrimitiveOrNull()?.contentOrNull
+            }
+            if (!url.isNullOrBlank() && (url.startsWith("http") || url.startsWith("stremio://"))) {
+                urls += url.trim()
+            }
+        }
+    }
+    return urls
 }
 
 internal fun stremioLibraryItems(root: JsonObject) = root["result"] as? JsonArray

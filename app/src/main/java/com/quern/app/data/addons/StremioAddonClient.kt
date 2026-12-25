@@ -40,22 +40,7 @@ class StremioAddonClient(
     private val json: Json
 ) {
 
-    fun normalizeManifestUrl(rawUrl: String): Pair<String, String> {
-        var cleaned = rawUrl.trim()
-        if (cleaned.startsWith("stremio://", ignoreCase = true)) {
-            cleaned = "https://" + cleaned.substring("stremio://".length)
-        }
-        if (!cleaned.startsWith("http://", ignoreCase = true) && !cleaned.startsWith("https://", ignoreCase = true)) {
-            cleaned = "https://$cleaned"
-        }
-        val manifestUrl = if (cleaned.endsWith("/manifest.json", ignoreCase = true)) {
-            cleaned
-        } else {
-            cleaned.trimEnd('/') + "/manifest.json"
-        }
-        val baseUrl = manifestUrl.removeSuffix("/manifest.json")
-        return manifestUrl to baseUrl
-    }
+    fun normalizeManifestUrl(rawUrl: String): Pair<String, String> = normalizeAddonUrl(rawUrl)
 
     suspend fun fetchManifest(rawUrl: String, timeoutMs: Long? = null): Pair<InstalledAddon, String> = withContext(Dispatchers.IO) {
         val (manifestUrl, baseUrl) = normalizeManifestUrl(rawUrl)
@@ -336,4 +321,22 @@ class StremioAddonClient(
         if ("REMUX" in upper) badges += "REMUX"
         return badges.distinct()
     }
+}
+
+/** The address an install really fetches: manifest URL to base URL. */
+internal fun normalizeAddonUrl(rawUrl: String): Pair<String, String> {
+    var cleaned = rawUrl.trim()
+    if (cleaned.startsWith("stremio://", ignoreCase = true)) {
+        cleaned = "https://" + cleaned.substring("stremio://".length)
+    }
+    if (!cleaned.startsWith("http://", ignoreCase = true) && !cleaned.startsWith("https://", ignoreCase = true)) {
+        cleaned = "https://$cleaned"
+    }
+    val manifestUrl = if (cleaned.endsWith("/manifest.json", ignoreCase = true)) {
+        cleaned
+    } else {
+        cleaned.trimEnd('/') + "/manifest.json"
+    }
+    val baseUrl = manifestUrl.removeSuffix("/manifest.json")
+    return manifestUrl to baseUrl
 }

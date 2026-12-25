@@ -1,7 +1,6 @@
 package com.quern.app.data.companion
 
 import com.quern.app.data.sync.BACKUP_LIMIT
-import com.quern.app.data.sync.BackupPlan
 import com.quern.app.data.sync.BackupFailure
 import com.quern.app.data.sync.QuernSyncEngine
 import java.util.UUID
@@ -11,9 +10,39 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import okio.BufferedSource
 
-/** Called only after the companion verifies the current session's pairing header. */
-internal class CompanionBackup(private val engine: QuernSyncEngine?) {
-    private class Pending(val code: String, val plan: BackupPlan) {
+internal class BackupPreview(
+    val hasKeys: Boolean,
+    val summary: () -> JsonElement,
+    val restore: suspend (replace: Boolean, confirmation: String) -> String
+)
+
+internal interface BackupSource {
+    suspend fun preview(bytes: ByteArray): BackupPreview
+    suspend fun export(): String
+}
+
+internal fun QuernSyncEngine.asBackupSource(): BackupSource = object : BackupSource {
+    override suspend fun preview(bytes: ByteArray): BackupPreview {
+        val plan = previewBackup(bytes)
+        return BackupPreview(plan.needsPassword || plan.hasSecrets, { plan.summary() }) { replace, confirmation ->
+            restoreBackup(plan, "", replace, confirmation).toString()
+        }
+    }
+
+    override suspend fun export(): String = exportBackup(null, null).decodeToString()
+}
+
+internal sealed interface BackupReply {
+    data class Body(val json: String, val status: String = "200 OK", val changed: Boolean = false) : BackupReply
+    data class Download(val text: String) : BackupReply
+}
+
+/** Called only after the companion verifies the paired session and its token header. */
+internal class CompanionBackup(
+    private val source: BackupSource?,
+    private val approvals: CompanionApprovals = CompanionApprovals()
+) {
+    private class Pending(val token: String, val preview: BackupPreview) {
         val ticket = UUID.randomUUID().toString()
         val created = System.nanoTime()
     }
@@ -22,34 +51,69 @@ internal class CompanionBackup(private val engine: QuernSyncEngine?) {
     fun clear() = pending.set(null)
     fun handles(path: String) = path == "/backup/download" || path == "/backup/preview" || path == "/backup/restore"
 
-    suspend fun handle(path: String, code: String, reader: BufferedSource, length: Int): String = lock.withLock {
-        val service = checkNotNull(engine)
-        if (path == "/backup/preview") {
+    private fun ticketMatches(item: Pending, token: String, ticket: String) =
+        item.token == token && item.ticket == ticket && System.nanoTime() - item.created < 300_000_000_000L
+
+    suspend fun handle(
+        path: String,
+        token: String,
+        ip: String,
+        reader: BufferedSource,
+        length: Int,
+        stillAllowed: () -> Boolean
+    ): BackupReply {
+        val service = checkNotNull(source)
+        if (path == "/backup/preview") return lock.withLock {
             clear()
             require(length in 1..BACKUP_LIMIT)
-            val preview = Pending(code, service.previewBackup(reader.readByteArray(length.toLong())))
-            if (preview.plan.needsPassword || preview.plan.hasSecrets) {
-                return@withLock buildJsonObject { put("failure", "keys") }.toString()
+            val preview = Pending(token, service.preview(reader.readByteArray(length.toLong())))
+            if (preview.preview.hasKeys) {
+                BackupReply.Body(buildJsonObject { put("failure", "keys") }.toString())
+            } else {
+                pending.set(preview)
+                BackupReply.Body(buildJsonObject {
+                    put("ticket", preview.ticket)
+                    put("summary", preview.preview.summary())
+                }.toString())
             }
-            pending.set(preview)
-            return@withLock buildJsonObject {
-                put("ticket", preview.ticket)
-                put("summary", preview.plan.summary())
-            }.toString()
         }
         require(length in 1..8192)
         val options = Json.parseToJsonElement(reader.readUtf8(length.toLong())).jsonObject
         fun field(name: String) = options[name]?.jsonPrimitive?.content.orEmpty()
-        if (path == "/backup/download") return@withLock service.exportBackup(null, null).decodeToString()
+
+        if (path == "/backup/download") {
+            val result = approvals.run(CompanionAction.BACKUP_DOWNLOAD, "", ip, stillAllowed) { service.export() }
+            return when (result) {
+                is Approval.Done -> BackupReply.Download(result.value)
+                Approval.Denied -> BackupReply.Body("""{"denied":true}""", "403 Forbidden")
+                Approval.Busy -> BackupReply.Body("""{"busy":true}""", "409 Conflict")
+            }
+        }
+
+        val ticket = field("ticket")
+        val replace = field("replace") == "true"
+        val confirmation = field("confirmation")
         val item = checkNotNull(pending.get())
-        require(item.code == code && item.ticket == field("ticket"))
-        require(System.nanoTime() - item.created < 300_000_000_000L)
-        require(pending.compareAndSet(item, null))
-        service.restoreBackup(item.plan, "", field("replace") == "true", field("confirmation")).toString()
+        require(ticketMatches(item, token, ticket))
+        require(!replace || confirmation == "Replace")
+        val action = if (replace) CompanionAction.BACKUP_REPLACE else CompanionAction.BACKUP_MERGE
+        // Asked outside the lock; the ticket is checked again and used up only after a yes.
+        val result = approvals.run(action, "", ip, stillAllowed) {
+            lock.withLock {
+                require(ticketMatches(item, token, ticket))
+                require(pending.compareAndSet(item, null))
+                item.preview.restore(replace, confirmation)
+            }
+        }
+        return when (result) {
+            is Approval.Done -> BackupReply.Body(result.value, changed = true)
+            Approval.Denied -> BackupReply.Body("""{"denied":true}""")
+            Approval.Busy -> BackupReply.Body("""{"busy":true}""")
+        }
     }
 }
 
-internal fun backupPanel(code: String) = """
+internal fun backupPanel(formToken: String) = """
 <section id="panel-backup" class="panel">
   <h1>Full backup · النسخ الاحتياطي الكامل</h1>
   <div class="card">
@@ -79,15 +143,22 @@ internal fun backupPanel(code: String) = """
     let ticket, busy = false;
     const status = text => el('Status').textContent = text;
     const post = async (path, body) => {
-      const r = await fetch('/backup/'+path,{method:'POST',headers:{'X-Quern-Code':'$code'},
+      const r = await fetch('/backup/'+path,{method:'POST',headers:{'X-Quern-Token':'$formToken'},
         body:body instanceof File ? body : JSON.stringify(body),cache:'no-store'});
+      if (r.status === 403 || r.status === 409) {
+        const why = await r.json().catch(() => ({}));
+        if (why.denied || why.busy) throw Error(why.busy ? busyText : deniedText);
+      }
       if (!r.ok) throw Error();
       return r;
     };
+    const confirmText = 'Confirm on your TV · أكد على التلفزيون';
+    const deniedText = 'Not approved on the TV. Nothing changed. لم تتم الموافقة على التلفزيون ولم يتغير شيء.';
+    const busyText = 'Another request is waiting on the TV. طلب آخر بانتظار الموافقة على التلفزيون.';
     const run = async fn => {
       if (busy) return;
       busy = true; status('…');
-      try { await fn(); } catch (_) { status('Check the file and pairing. تحقق من الملف والاقتران.'); }
+      try { await fn(); } catch (e) { status(e.message === deniedText || e.message === busyText ? e.message : 'Check the file and pairing. تحقق من الملف والاقتران.'); }
       finally { busy = false; }
     };
     el('Mode').onchange = () => el('Confirm').hidden = el('Mode').value !== 'replace';
@@ -96,6 +167,7 @@ internal fun backupPanel(code: String) = """
       el('Plan').hidden = true;
     };
     el('Download').onclick = () => run(async () => {
+      status(confirmText);
       const r = await post('download',{});
       const a = document.createElement('a');
       a.href = URL.createObjectURL(await r.blob());
@@ -135,7 +207,10 @@ internal fun backupPanel(code: String) = """
     el('Restore').onclick = () => run(async () => {
       const replace = el('Mode').value === 'replace', confirmation = el('Word').value;
       if (replace && confirmation !== 'Replace') return status('Type Replace · اكتب Replace');
+      status(confirmText);
       const r = await (await post('restore',{ticket,replace,confirmation})).json();
+      if (r.denied) return status(deniedText);
+      if (r.busy) return status(busyText);
       el('Plan').hidden = true;
       if (failed(r)) return;
       status('Imported · تم الاستيراد '+(r.skipped?'Skipped / تم تخطي '+r.skipped:'')+(r.locked?' · Keys locked / قفل المفاتيح '+r.locked+'s':''));

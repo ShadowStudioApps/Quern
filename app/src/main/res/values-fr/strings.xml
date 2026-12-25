@@ -910,4 +910,17 @@
     <string name="discover_choose_language_title">Choisir une langue</string>
     <string name="discover_choose_language_body">Vos extensions n\'ont aucun catalogue pour cette section. Choisissez une langue pour parcourir les titres.</string>
     <string name="discover_choose_language_action">Choisir la langue</string>
+    <string name="companion_confirm_title">Demande d’un navigateur associé</string>
+    <string name="companion_confirm_from">Depuis %1$s</string>
+    <string name="companion_confirm_hint">Refusée automatiquement après 60 secondes.</string>
+    <string name="companion_confirm_allow">Autoriser</string>
+    <string name="companion_confirm_backup_download">Télécharger une sauvegarde de ce téléviseur</string>
+    <string name="companion_confirm_backup_merge">Fusionner une sauvegarde avec ce téléviseur</string>
+    <string name="companion_confirm_backup_replace">Remplacer les données du téléviseur par une sauvegarde</string>
+    <string name="companion_confirm_addon_install">Installer une extension</string>
+    <string name="companion_confirm_addon_remove">Supprimer une extension</string>
+    <string name="companion_confirm_json_import">Importer une sauvegarde ou des liens d’extensions</string>
+    <string name="companion_confirm_sync_import">Importer un code de synchronisation</string>
+    <string name="companion_confirm_sync_export">Afficher le code de synchronisation</string>
+    <string name="companion_confirm_server_remove">Supprimer un serveur multimédia</string>
 </resources>

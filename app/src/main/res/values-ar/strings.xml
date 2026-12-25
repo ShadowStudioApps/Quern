@@ -922,4 +922,17 @@
     <string name="discover_choose_language_title">اختر لغة</string>
     <string name="discover_choose_language_body">لا تملك إضافاتك كتالوجات لهذا القسم. اختر لغة لتصفح العناوين.</string>
     <string name="discover_choose_language_action">اختيار اللغة</string>
+    <string name="companion_confirm_title">طلب من متصفح مقترن</string>
+    <string name="companion_confirm_from">من %1$s</string>
+    <string name="companion_confirm_hint">يُرفض تلقائيًا بعد 60 ثانية.</string>
+    <string name="companion_confirm_allow">سماح</string>
+    <string name="companion_confirm_backup_download">تنزيل نسخة احتياطية من هذا التلفزيون</string>
+    <string name="companion_confirm_backup_merge">دمج نسخة احتياطية مع بيانات التلفزيون</string>
+    <string name="companion_confirm_backup_replace">استبدال بيانات التلفزيون بنسخة احتياطية</string>
+    <string name="companion_confirm_addon_install">تثبيت إضافة</string>
+    <string name="companion_confirm_addon_remove">إزالة إضافة</string>
+    <string name="companion_confirm_json_import">استيراد نسخة احتياطية أو روابط إضافات</string>
+    <string name="companion_confirm_sync_import">استيراد كود مزامنة</string>
+    <string name="companion_confirm_sync_export">إظهار كود المزامنة</string>
+    <string name="companion_confirm_server_remove">إزالة خادم وسائط</string>
 </resources>

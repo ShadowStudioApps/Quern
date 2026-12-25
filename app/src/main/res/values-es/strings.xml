@@ -910,4 +910,17 @@
     <string name="discover_choose_language_title">Elige un idioma</string>
     <string name="discover_choose_language_body">Tus complementos no tienen catálogos para esta sección. Elige un idioma para explorar títulos.</string>
     <string name="discover_choose_language_action">Elegir idioma</string>
+    <string name="companion_confirm_title">Solicitud de un navegador vinculado</string>
+    <string name="companion_confirm_from">Desde %1$s</string>
+    <string name="companion_confirm_hint">Se rechaza automáticamente tras 60 segundos.</string>
+    <string name="companion_confirm_allow">Permitir</string>
+    <string name="companion_confirm_backup_download">Descargar una copia de seguridad de este televisor</string>
+    <string name="companion_confirm_backup_merge">Combinar una copia con este televisor</string>
+    <string name="companion_confirm_backup_replace">Reemplazar los datos del televisor con una copia</string>
+    <string name="companion_confirm_addon_install">Instalar un complemento</string>
+    <string name="companion_confirm_addon_remove">Quitar un complemento</string>
+    <string name="companion_confirm_json_import">Importar una copia o enlaces de complementos</string>
+    <string name="companion_confirm_sync_import">Importar un código de sincronización</string>
+    <string name="companion_confirm_sync_export">Mostrar el código de sincronización</string>
+    <string name="companion_confirm_server_remove">Quitar un servidor multimedia</string>
 </resources>

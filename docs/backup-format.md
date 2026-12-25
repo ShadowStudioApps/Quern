@@ -79,9 +79,11 @@ which can contain personal keys, still travel over it): its download
 is always a backup without `secrets` and without password protection, and it
 refuses protected files and files that contain `secrets`. The page checks this
 before uploading. Import those files on a phone. Backup operations require
-the current pairing header. Upload creates a single-use preview valid for
-five minutes. A newer preview replaces it. Cookie-only requests cannot access
-backup operations.
+the paired browser's session cookie and its `X-Quern-Token` header. Upload
+creates a single-use preview valid for five minutes. A newer preview replaces
+it. Cookie-only requests cannot access backup operations. Downloading and
+restoring also need approval on the TV; a refusal changes nothing and leaves
+the preview usable.
 
 Review live counts, skipped sections and key availability before confirming.
 Invalid file headers or oversized files are rejected. Unknown fields are

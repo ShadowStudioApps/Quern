@@ -51,6 +51,7 @@ import com.quern.app.data.SourceStreamGuard
 import com.quern.app.data.WatchedPolicy
 import com.quern.app.data.runSuspendCatching
 import com.quern.app.data.addons.AddonHealthResult
+import com.quern.app.data.companion.CompanionApprovalRequest
 import com.quern.app.data.companion.CompanionSessionState
 import com.quern.app.data.companion.DeviceLinkSessionState
 import com.quern.app.data.companion.TvWebCompanionServer
@@ -489,6 +490,11 @@ class QuernViewModel(
 
     val companionSession: StateFlow<CompanionSessionState> = companionServer.sessionState
     val deviceLinkState: StateFlow<DeviceLinkSessionState> = companionServer.deviceLinkState
+    val companionApproval: StateFlow<CompanionApprovalRequest?> = companionServer.pendingApproval
+
+    fun answerCompanionApproval(id: Long, approved: Boolean) {
+        companionServer.answerApproval(id, approved)
+    }
 
     val pluginRepositories: StateFlow<List<PluginRepository>> = pluginRepositoryManager.repositories
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
