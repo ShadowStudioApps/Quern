@@ -4,11 +4,18 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Split Arc Q open rounded arc centered strictly at (54, 54) inside 66dp safe zone -->
     <path
-        android:fillColor="#FFFFFF"
-        android:fillType="evenOdd"
-        android:pathData="M75.2,61.83 A22.6,22.6 0 1,0 57.8,76.28 L57.8,66.43 A13,13 0 1,1 66.47,57.67 Z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="11.5"
+        android:strokeLineCap="round"
+        android:pathData="M53.75,73.75 A20.0,20.0 0 1,1 73.75,53.75" />
+    <!-- Detached floating diagonal pill tail -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M59.6,58.1 Q59.6,56.9 60.8,57.6 L78.5,67.5 Q79.6,68.2 78.5,68.9 L60.8,78.9 Q59.6,79.6 59.6,78.4 Z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="11.5"
+        android:strokeLineCap="round"
+        android:pathData="M59.25,59.25 L74.25,74.25" />
 </vector>

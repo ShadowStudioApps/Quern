@@ -754,7 +754,7 @@ fun QuernBrandMark(
             painter = painter ?: painterResource(resId),
             contentDescription = null,
             contentScale = ContentScale.Fit,
-            modifier = Modifier.requiredSize(size * 2.4f)
+            modifier = Modifier.requiredSize(size * 2.0f)
         )
     }
 }
