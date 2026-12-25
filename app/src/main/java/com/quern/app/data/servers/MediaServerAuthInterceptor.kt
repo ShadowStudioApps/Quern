@@ -19,7 +19,7 @@ internal fun MediaServerConfig.credential(): ServerCredential? {
     return ServerCredential(baseUrl.toHttpUrlOrNull() ?: return null, header, apiKeyOrToken)
 }
 
-private fun HttpUrl.sameOrigin(other: HttpUrl) =
+internal fun HttpUrl.sameOrigin(other: HttpUrl) =
     scheme == other.scheme && host == other.host && port == other.port
 
 /** A network interceptor sees each redirect, including custom headers inherited from a prior hop. */

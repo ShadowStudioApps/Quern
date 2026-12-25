@@ -13,6 +13,8 @@ import com.quern.app.domain.model.SourceOrigin
 import com.quern.app.domain.model.StreamSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Credentials
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -44,7 +46,7 @@ class WebDavClient(
         }.getOrElse { e ->
             // Fallback: try simple GET/HEAD for custom HTTP servers without PROPFIND
             runSuspendCatching {
-                val req = Request.Builder().url(base).applyAuth(config).head().build()
+                val req = Request.Builder().url(base).applyAuth(config, base).head().build()
                 httpClient.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful || resp.code == 405) {
                         ServerTestResult(true, "Connected to HTTP server (HTTP ${resp.code})")
@@ -103,10 +105,10 @@ class WebDavClient(
                     .url(normalizedUrl)
                     .method("PROPFIND", propfindXml)
                     .header("Depth", "1")
-                    .applyAuth(config)
+                    .applyAuth(config, normalizedUrl)
                     .build()
                 val xml = httpClient.newCall(req).awaitDiscoverPage() ?: return@withContext null
-                val entries = parsePropfindXml(xml, normalizedUrl)
+                val entries = parsePropfindXml(config, xml, normalizedUrl)
                 entries
                     .filter { !it.isDirectory && TorBoxClient.isVideoName(it.name) }
                     .map { entry ->
@@ -147,7 +149,7 @@ class WebDavClient(
                 title = "${config.name} • Direct WebDAV Stream",
                 subtitle = url.substringAfterLast('/'),
                 url = url,
-                headers = buildAuthHeaders(config),
+                headers = buildAuthHeaders(config, url),
                 providerName = config.name,
                 origin = SourceOrigin.WEBDAV,
                 qualityBadges = listOf("WebDAV", "Direct"),
@@ -159,6 +161,7 @@ class WebDavClient(
     suspend fun listDirectory(config: MediaServerConfig, dirUrl: String): List<WebDavEntry> =
         withContext(Dispatchers.IO) {
             val normalizedUrl = if (dirUrl.endsWith("/")) dirUrl else "$dirUrl/"
+            require(isWebDavOrigin(config, normalizedUrl)) { "WebDAV folder is outside the configured server" }
             val propfindXml = """
                 <?xml version="1.0" encoding="utf-8" ?>
                 <D:propfind xmlns:D="DAV:">
@@ -173,7 +176,7 @@ class WebDavClient(
                 .url(normalizedUrl)
                 .method("PROPFIND", propfindXml)
                 .header("Depth", "1")
-                .applyAuth(config)
+                .applyAuth(config, normalizedUrl)
                 .build()
 
             httpClient.newCall(req).execute().use { resp ->
@@ -181,15 +184,16 @@ class WebDavClient(
                     error("WebDAV PROPFIND failed: HTTP ${resp.code}")
                 }
                 val xml = resp.body?.string().orEmpty()
-                parsePropfindXml(xml, normalizedUrl)
+                parsePropfindXml(config, xml, normalizedUrl)
             }
         }
 
-    fun buildAuthHeaders(config: MediaServerConfig): Map<String, String> {
+    /** Credentials are bound to the configured scheme, host and port; other URLs get none. */
+    fun buildAuthHeaders(config: MediaServerConfig, url: String): Map<String, String> {
+        if (!isWebDavOrigin(config, url)) return emptyMap()
         if (config.username.isNotBlank()) {
-            val raw = "${config.username}:${config.password}"
-            val encoded = Base64.encodeToString(raw.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-            return mapOf("Authorization" to "Basic $encoded")
+            val basic = Credentials.basic(config.username, config.password, Charsets.UTF_8)
+            return mapOf("Authorization" to basic)
         }
         if (config.apiKeyOrToken.isNotBlank()) {
             return mapOf("Authorization" to "Bearer ${config.apiKeyOrToken}")
@@ -197,12 +201,16 @@ class WebDavClient(
         return emptyMap()
     }
 
-    private fun Request.Builder.applyAuth(config: MediaServerConfig): Request.Builder {
-        buildAuthHeaders(config).forEach { (k, v) -> header(k, v) }
+    private fun Request.Builder.applyAuth(config: MediaServerConfig, url: String): Request.Builder {
+        buildAuthHeaders(config, url).forEach { (k, v) -> header(k, v) }
         return this
     }
 
-    private fun parsePropfindXml(xml: String, baseUrl: String): List<WebDavEntry> {
+    private fun parsePropfindXml(
+        config: MediaServerConfig,
+        xml: String,
+        baseUrl: String
+    ): List<WebDavEntry> {
         val baseUri = runCatching { URI(baseUrl) }.getOrNull() ?: return emptyList()
         val responseRegex = Regex("<(?:[a-zA-Z0-9]+:)?response[^>]*>(.*?)</(?:[a-zA-Z0-9]+:)?response>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
         val hrefRegex = Regex("<(?:[a-zA-Z0-9]+:)?href[^>]*>(.*?)</(?:[a-zA-Z0-9]+:)?href>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
@@ -213,6 +221,7 @@ class WebDavClient(
             val block = match.groupValues[1]
             val href = hrefRegex.find(block)?.groupValues?.get(1)?.trim() ?: return@forEach
             val resolved = runCatching { baseUri.resolve(href).toString() }.getOrNull() ?: return@forEach
+            if (!isWebDavOrigin(config, resolved)) return@forEach
             if (resolved.trimEnd('/') == baseUrl.trimEnd('/')) return@forEach
             val isDir = collectionRegex.containsMatchIn(block) || href.endsWith("/")
             val rawName = resolved.trimEnd('/').substringAfterLast('/')
@@ -228,6 +237,11 @@ class WebDavClient(
         filename.substringBeforeLast('.').replace('.', ' ').replace('_', ' ').trim()
 
     companion object {
+        fun isWebDavOrigin(config: MediaServerConfig, url: String): Boolean {
+            val server = config.baseUrl.trim().toHttpUrlOrNull() ?: return false
+            return url.toHttpUrlOrNull()?.sameOrigin(server) == true
+        }
+
         fun encodeUrl(url: String): String =
             Base64.encodeToString(url.toByteArray(Charsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP)
 

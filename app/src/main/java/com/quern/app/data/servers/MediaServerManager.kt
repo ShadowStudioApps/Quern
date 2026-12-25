@@ -179,8 +179,8 @@ class MediaServerManager(
         return webDavClient.listDirectory(srv, directoryUrl ?: srv.baseUrl)
     }
 
-    fun getWebDavAuthHeaders(config: MediaServerConfig): Map<String, String> =
-        webDavClient.buildAuthHeaders(config)
+    fun getWebDavAuthHeaders(config: MediaServerConfig, url: String): Map<String, String> =
+        webDavClient.buildAuthHeaders(config, url)
 
     private fun MediaServerEntity.toConfig(): MediaServerConfig = MediaServerConfig(
         id = id,

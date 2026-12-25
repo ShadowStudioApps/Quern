@@ -156,7 +156,6 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.Consumer
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -382,7 +381,7 @@ fun QuernPlayerScreen(
     }
 
     var activeStream by remember(request.sessionId) { mutableStateOf(request.stream) }
-    val activeHeadersRef = remember(request.sessionId) { AtomicReference(request.stream.headers) }
+    val activeStreamRef = remember(request.sessionId) { AtomicReference(request.stream) }
 
     // Respect user's Player Engine preference: External Player (incl. installed mpv/VLC/MX/Just) vs Media3 ExoPlayer
     LaunchedEffect(request.sessionId, settings.playerEngine, settings.preferredExternalPlayerPackage) {
@@ -735,12 +734,7 @@ fun QuernPlayerScreen(
 
     val exoPlayer = remember(request.sessionId, settings.subtitleLanguage, settings.audioLanguage, settings.bufferProfile) {
         val dataSourceFactory = DataSource.Factory {
-            OkHttpDataSource.Factory(okHttpClient).apply {
-                val headers = activeHeadersRef.get()
-                if (headers.isNotEmpty()) {
-                    setDefaultRequestProperties(headers)
-                }
-            }.createDataSource()
+            createStreamDataSource(okHttpClient, activeStreamRef.get())
         }
         val subtitleParserFactory = OffsetSubtitleParserFactory(subtitleOffsetRef)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
@@ -975,7 +969,7 @@ fun QuernPlayerScreen(
         targetResumePosMs = preservePos
         clock.positionMs = preservePos
         activeStream = next
-        activeHeadersRef.set(next.headers)
+        activeStreamRef.set(next)
         hasRenderedFirstFrame = false
         firstFrameAtMs = 0L
         recordedOutcomeForAttempt = false

@@ -2551,7 +2551,7 @@ class QuernViewModel(
     }
 
     fun playWebDavEntry(server: MediaServerConfig, entry: WebDavEntry) {
-        val headers = repository.serverManager.getWebDavAuthHeaders(server)
+        val headers = repository.serverManager.getWebDavAuthHeaders(server, entry.fullUrl)
         _activePlayback.value = PlaybackRequest(
             contentId = "dav:${server.id}:${entry.fullUrl.hashCode()}",
             title = entry.name,
@@ -2671,7 +2671,7 @@ class QuernViewModel(
         val webDavHeaders = if (isWebDav) {
             val serverId = progress.contentId.split(":").getOrNull(1)
             val server = mediaServers.value.firstOrNull { it.id == serverId } ?: return false
-            repository.serverManager.getWebDavAuthHeaders(server)
+            repository.serverManager.getWebDavAuthHeaders(server, streamUrl)
         } else {
             emptyMap()
         }
