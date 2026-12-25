@@ -11,54 +11,89 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
+import com.quern.app.domain.model.AppThemePreset
 import com.quern.app.ui.theme.LocalQuernPalette
 
-/** Smoked-glass icons with one gem part that takes the theme's colours while active. */
+/** Split Arc UI icons: open machined body + detached glowing theme-coloured accent piece. */
 enum class GemIcon {
     HOME, DISCOVER, SEARCH, LIBRARY, SETTINGS,
     ACCOUNT, PROFILE, ADDONS, APPEARANCE, LAYOUT, PLAYBACK, INTEGRATIONS, ADVANCED, ABOUT
+}
+
+private data class BodyMaterial(val top: Color, val mid: Color, val bot: Color, val rim: Color)
+
+private fun bodyMaterialFor(preset: AppThemePreset): BodyMaterial = when (preset) {
+    AppThemePreset.AURORA -> BodyMaterial(
+        top = Color(0xFFF1F5F9), mid = Color(0xFFB8C6D6), bot = Color(0xFF64748B), rim = Color.White
+    )
+    AppThemePreset.AMBER -> BodyMaterial(
+        top = Color(0xFFFFF4DF), mid = Color(0xFFE3D3B5), bot = Color(0xFFA8926B), rim = Color.White
+    )
+    AppThemePreset.RUBY -> BodyMaterial(
+        top = Color.White, mid = Color(0xFFC9D0DC), bot = Color(0xFF737C8E), rim = Color.White
+    )
+    AppThemePreset.AMETHYST -> BodyMaterial(
+        top = Color.White, mid = Color(0xFFE6E2F0), bot = Color(0xFFB4ADC7), rim = Color.White
+    )
+    AppThemePreset.EMERALD -> BodyMaterial(
+        top = Color(0xFFF0FDF8), mid = Color(0xFFC4DDD5), bot = Color(0xFF759990), rim = Color.White
+    )
+    AppThemePreset.ROSE_GOLD -> BodyMaterial(
+        top = Color(0xFFFFF1EE), mid = Color(0xFFE6CAC6), bot = Color(0xFFA87F82), rim = Color.White
+    )
 }
 
 /** Remembered per icon, state and theme, so moving focus never rebuilds the vector. Draw it untinted. */
 @Composable
 fun GemIcon.vector(active: Boolean): ImageVector {
     val palette = LocalQuernPalette.current
-    // Inactive icons look the same in every theme.
     val hi = if (active) palette.gemHi else InactiveHi
     val mid = if (active) palette.accent else InactiveMid
     val lo = if (active) palette.gemLo else InactiveLo
-    return remember(this, active, hi, mid, lo) { buildGemIcon(this, active, hi, mid, lo) }
+    val mat = if (active) bodyMaterialFor(palette.themePreset) else InactiveMaterial
+    return remember(this, active, hi, mid, lo, mat) {
+        buildGemIcon(this, active, hi, mid, lo, mat.top, mat.mid, mat.bot, mat.rim)
+    }
 }
 
-private val InactiveHi = Color(0xFFCBD5E1)
-private val InactiveMid = Color(0xFF7C879C)
-private val InactiveLo = Color(0xFF475569)
-private val Pupil = Color(0xFF0E121A)
+private val InactiveHi = Color(0xFF8B95A6)
+private val InactiveMid = Color(0xFF647082)
+private val InactiveLo = Color(0xFF3B4352)
+private val InactiveMaterial = BodyMaterial(
+    top = Color(0xFF7C8696), mid = Color(0xFF4C5564), bot = Color(0xFF2B313C), rim = Color(0xFF94A3B8)
+)
 
-/** All coordinates are in the 24 x 24 viewport. */
-internal fun buildGemIcon(icon: GemIcon, active: Boolean, hi: Color, mid: Color, lo: Color): ImageVector {
-    val glassBottom = if (active) Color(0xFF111620) else Color(0xFF0E121A)
-    val rimMid = if (active) Color(0xFFCBD5E1) else Color(0xFF526075)
-    val rimBottom = if (active) Color(0xFF64748B) else Color(0xFF2E3748)
-    val glass = Brush.linearGradient(
-        listOf(if (active) Color(0xFF2C374A) else Color(0xFF202632), glassBottom),
+/**
+ * Builds one Split Arc UI icon inside a 24 x 24 viewport (zero mirroring in Arabic/RTL):
+ * an open chamfered metallic/porcelain arc with a crisp negative-space break and a detached
+ * glowing jewel-toned accent capsule or core.
+ */
+internal fun buildGemIcon(
+    icon: GemIcon,
+    active: Boolean,
+    hi: Color,
+    mid: Color,
+    lo: Color,
+    bodyTop: Color = if (active) Color(0xFFF1F5F9) else InactiveMaterial.top,
+    bodyMid: Color = if (active) Color(0xFFB8C6D6) else InactiveMaterial.mid,
+    bodyBot: Color = if (active) Color(0xFF64748B) else InactiveMaterial.bot,
+    rimColor: Color = if (active) Color.White else InactiveMaterial.rim
+): ImageVector {
+    val bodyBrush = Brush.linearGradient(
+        0f to bodyTop, 0.52f to bodyMid, 1f to bodyBot,
         start = Offset(3f, 2f), end = Offset(21f, 22f)
     )
-    val rim = Brush.linearGradient(
-        listOf(if (active) Color.White else Color(0xFF94A3B8), rimMid, rimBottom),
-        start = Offset(3f, 2f), end = Offset(21f, 22f)
+    val rimBrush = SolidColor(rimColor)
+    val accentBrush = Brush.linearGradient(
+        0f to hi, 0.52f to mid, 1f to lo,
+        start = Offset(5f, 5f), end = Offset(19f, 19f)
     )
-    val gem = Brush.linearGradient(
-        0f to hi, 0.55f to mid, 1f to lo,
-        start = Offset(6f, 6f), end = Offset(18f, 18f)
-    )
-    val sheen = Brush.linearGradient(
-        listOf(Color.White.copy(alpha = if (active) 0.20f else 0.10f), Color.White.copy(alpha = 0f)),
-        start = Offset(2f, 2f), end = Offset(16f, 16f)
-    )
+    val sheenAlpha = if (active) 0.42f else 0.16f
+    val glowAlpha = if (active) 0.24f else 0f
+    val rimAlpha = if (active) 0.36f else 0.18f
 
     val builder = ImageVector.Builder(
-        name = "Gem.${icon.name}.$active",
+        name = "SplitArc.${icon.name}.$active",
         defaultWidth = 24.dp, defaultHeight = 24.dp,
         viewportWidth = 24f, viewportHeight = 24f
     )
@@ -66,109 +101,183 @@ internal fun buildGemIcon(icon: GemIcon, active: Boolean, hi: Color, mid: Color,
     fun fill(path: String, brush: Brush, alpha: Float = 1f) {
         builder.addPath(addPathNodes(path), fill = brush, fillAlpha = alpha)
     }
-    fun line(path: String, brush: Brush, width: Float, alpha: Float = 1f, cap: StrokeCap = StrokeCap.Round) {
+
+    fun stroke(
+        path: String,
+        brush: Brush,
+        width: Float,
+        alpha: Float = 1f,
+        cap: StrokeCap = StrokeCap.Round,
+        join: StrokeJoin = StrokeJoin.Round
+    ) {
         builder.addPath(
-            addPathNodes(path), stroke = brush, strokeAlpha = alpha,
-            strokeLineWidth = width, strokeLineCap = cap
+            addPathNodes(path),
+            stroke = brush, strokeAlpha = alpha,
+            strokeLineWidth = width, strokeLineCap = cap, strokeLineJoin = join
         )
     }
-    fun body(path: String) {
-        builder.addPath(
-            addPathNodes(path), fill = glass, stroke = rim,
-            strokeLineWidth = if (active) 1.25f else 1f,
-            strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round
-        )
+
+    fun bodyArc(path: String, width: Float = 2.8f) {
+        stroke(path, bodyBrush, width)
+        stroke(path, rimBrush, 0.55f, alpha = rimAlpha)
+    }
+
+    fun accentFillWithGlow(path: String, glowPath: String? = null) {
+        if (active && glowPath != null) {
+            fill(glowPath, SolidColor(mid), alpha = glowAlpha)
+        }
+        fill(path, accentBrush)
     }
 
     when (icon) {
         GemIcon.HOME -> {
-            body("M10.8 3.2C11.5 2.6 12.5 2.6 13.2 3.2L19.8 8.9C20.4 9.4 20.8 10.2 20.8 11V18.2C20.8 19.7 19.6 21 18 21H6C4.4 21 3.2 19.7 3.2 18.2V11C3.2 10.2 3.6 9.4 4.2 8.9L10.8 3.2Z")
-            fill("M12 3.4L19.8 10.1C15.5 11.4 8.5 11.4 4.2 10.1L12 3.4Z", sheen)
-            fill(rect(9.6f, 13.2f, 4.8f, 7.2f, 2.2f), gem)
+            // Open house-arch with clean bottom split + floating glowing vertical door pill
+            bodyArc(
+                "M7.75 19H6.1C4.95 19 4.25 18.2 4.25 17.05V10.9C4.25 10.05 4.6 9.3 5.3 8.75L10.8 4.45C11.5 3.9 12.5 3.9 13.2 4.45L18.7 8.75C19.4 9.3 19.75 10.05 19.75 10.9V17.05C19.75 18.2 19.05 19 17.9 19H16.25"
+            )
+            accentFillWithGlow(
+                rect(10.2f, 12.6f, 3.6f, 7.1f, 1.8f),
+                rect(9.1f, 11.5f, 5.8f, 9.3f, 2.9f)
+            )
+            fill(rect(10.9f, 13.3f, 2.2f, 1.4f, 0.7f), SolidColor(Color.White), alpha = sheenAlpha)
         }
+
         GemIcon.DISCOVER -> {
-            body(circle(12f, 12f, 9f))
-            fill(DOME_SHEEN, sheen)
-            fill("M16.1 7.9L13.7 13.7L10.3 10.3L16.1 7.9Z", gem)
-            fill("M7.9 16.1L13.7 13.7L10.3 10.3L7.9 16.1Z", SolidColor(rimMid), if (active) 0.85f else 0.45f)
-            fill(circle(12f, 12f, 1.15f), SolidColor(Pupil))
+            // Split-Arc compass ring + detached diagonal needle capsule
+            bodyArc("M16.3 18.4A7.6 7.6 0 1 1 19.1 14.3")
+            if (active) {
+                stroke("M8.8 15.2L15.2 8.8", SolidColor(mid), 5.0f, alpha = glowAlpha)
+            }
+            stroke("M8.8 15.2L15.2 8.8", accentBrush, 3.5f)
+            fill(circle(12f, 12f, 0.95f), SolidColor(Color(0xFF0A0D14)), alpha = 0.65f)
         }
+
         GemIcon.SEARCH -> {
-            body(circle(10.6f, 10.6f, 7.2f))
-            fill(circle(10.6f, 10.6f, 4.3f), SolidColor(Color(0xFF0B0E15)))
-            line(circle(10.6f, 10.6f, 4.3f), SolidColor(rimMid), 0.7f, 0.35f, StrokeCap.Butt)
-            line("M7.8 8.2A3.8 3.8 0 0 1 12.6 7.4", SolidColor(Color.White), 1.1f, if (active) 0.65f else 0.25f)
-            line("M15.8 15.8L20.3 20.3", gem, 2.7f)
+            // Signature Quern Split Arc Q: open circular arc + detached diagonal handle pill
+            bodyArc("M13.6 17.7A6.9 6.9 0 1 1 17.7 13.6")
+            if (active) {
+                stroke("M14.4 14.4L19.6 19.6", SolidColor(mid), 5.0f, alpha = glowAlpha)
+            }
+            stroke("M14.4 14.4L19.6 19.6", accentBrush, 3.2f)
+            stroke("M14.6 14.6L16.1 16.1", SolidColor(Color.White), 0.75f, alpha = sheenAlpha)
         }
+
         GemIcon.LIBRARY -> {
-            val back = rect(7.4f, 3.2f, 13.2f, 14.2f, 3.2f)
-            fill(back, SolidColor(glassBottom))
-            line(back, SolidColor(rimBottom), 1f, cap = StrokeCap.Butt)
-            body(rect(3.4f, 6.4f, 13.4f, 14.4f, 3.4f))
-            fill("M4.2 9.4C4.2 7.7 5.5 6.8 7 6.8H13.4C14.9 6.8 16.2 7.7 16.2 9.4V11.8C12 13.2 8.2 13.2 4.2 11.8V9.4Z", sheen)
-            fill("M8.2 10.8C8.2 10.1 9 9.7 9.6 10.1L13.8 12.6C14.4 12.9 14.4 13.9 13.8 14.2L9.6 16.7C9 17.1 8.2 16.7 8.2 16V10.8Z", gem)
+            // Recessed back stack + open front poster frame + detached glowing play wedge
+            stroke("M8 5.25H17.75C19.1 5.25 20 6.15 20 7.5V15.25", bodyBrush, 1.8f, alpha = 0.48f)
+            bodyArc(
+                "M16.25 17.25V18C16.25 19.1 15.35 20 14.25 20H6C4.9 20 4 19.1 4 18V9.75C4 8.65 4.9 7.75 6 7.75H14.25C15.35 7.75 16.25 8.65 16.25 9.75V10.5",
+                width = 2.6f
+            )
+            if (active) {
+                fill("M8.3 10.6L15.1 13.9L8.3 17.2Z", SolidColor(mid), alpha = glowAlpha)
+            }
+            fill("M8.9 11.4L14.25 13.875L8.9 16.35Z", accentBrush)
+            stroke("M8.9 11.4L14.25 13.875L8.9 16.35Z", accentBrush, 1.5f)
         }
+
         GemIcon.SETTINGS -> {
-            body(rect(3f, 3f, 18f, 18f, 6.2f))
-            fill(TILE_SHEEN, sheen)
-            fill(circle(12f, 12f, 3.6f), gem)
-            fill(circle(12f, 12f, 1.4f), SolidColor(Pupil))
+            // Split squircle CNC dial ring + floating glowing core
+            bodyArc(
+                "M18.1 15.9C17.5 18.1 16.1 19.1 13.4 19.1H10.3C6.3 19.1 4.6 17.4 4.6 13.4V10.6C4.6 6.6 6.3 4.9 10.3 4.9H13.4C17.4 4.9 19.1 6.6 19.1 10.6V11.1"
+            )
+            accentFillWithGlow(circle(12f, 12f, 2.8f), circle(12f, 12f, 4.1f))
+            fill(circle(11.2f, 11.1f, 0.8f), SolidColor(Color.White), alpha = sheenAlpha)
         }
+
         GemIcon.ACCOUNT -> {
-            body("M4.2 18.8C4.8 15.4 7.8 13.6 12 13.6C16.2 13.6 19.2 15.4 19.8 18.8C20 19.8 19.2 20.6 18.2 20.6H5.8C4.8 20.6 4 19.8 4.2 18.8Z")
-            fill(circle(12f, 7.4f, 3.9f), gem)
+            // Open shoulder arch + floating glowing head sphere
+            bodyArc("M5.1 19.6C5.7 15.8 8.5 14 12 14C15.5 14 18.3 15.8 18.9 19.6")
+            accentFillWithGlow(circle(12f, 8f, 3.6f), circle(12f, 8f, 4.9f))
+            fill(circle(10.9f, 6.9f, 1.0f), SolidColor(Color.White), alpha = sheenAlpha)
         }
+
         GemIcon.PROFILE -> {
-            body("M3.2 18.8C3.8 15.6 6.2 14 9.2 14C12.2 14 14.6 15.6 15.2 18.8C15.4 19.7 14.7 20.4 13.8 20.4H4.6C3.7 20.4 3 19.7 3.2 18.8Z")
-            fill(circle(9.2f, 8f, 3.3f), gem)
-            body(circle(16.8f, 9f, 2.5f))
-            body("M15.8 14.8C18.1 15 20.1 16.4 20.7 18.8C20.9 19.6 20.3 20.2 19.5 20.2H16.2")
+            // Recessed secondary profile + primary open arc + glowing avatar core
+            stroke("M14.25 5.75C16.2 6.2 17.25 7.9 16.7 9.8C16.35 10.9 15.4 11.6 14.25 11.8", bodyBrush, 2.0f, alpha = 0.52f)
+            stroke("M16.1 14.5C18.25 15.1 19.6 16.5 20 18.9", bodyBrush, 2.2f, alpha = 0.52f)
+            bodyArc("M4 19.4C4.55 15.9 6.9 14.2 9.9 14.2C12.9 14.2 15.25 15.9 15.8 19.4", width = 2.7f)
+            accentFillWithGlow(circle(9.9f, 8.4f, 3.2f), circle(9.9f, 8.4f, 4.4f))
         }
+
         GemIcon.ADDONS -> {
-            body("M10.8 3.2C11.5 2.8 12.5 2.8 13.2 3.2L19.4 6.8C20.1 7.2 20.5 7.9 20.5 8.7V15.3C20.5 16.1 20.1 16.8 19.4 17.2L13.2 20.8C12.5 21.2 11.5 21.2 10.8 20.8L4.6 17.2C3.9 16.8 3.5 16.1 3.5 15.3V8.7C3.5 7.9 3.9 7.2 4.6 6.8L10.8 3.2Z")
-            fill("M12 3.4L19.6 7.8L12 12.2L4.4 7.8Z", gem)
-            line("M12 12.2V20.6", rim, 1.1f, cap = StrokeCap.Butt)
+            // Open isometric cube block + detached glowing modular node
+            bodyArc(
+                "M17 12.75V16.1C17 16.9 16.55 17.6 15.8 18L12.8 19.7C12.2 20 11.5 20 10.9 19.7L5.3 16.55C4.65 16.2 4.25 15.5 4.25 14.75V8.75C4.25 8 4.65 7.3 5.3 6.95L10.9 3.8C11.5 3.45 12.2 3.45 12.8 3.8L14.25 4.6",
+                width = 2.6f
+            )
+            stroke("M5.75 9L11.85 12.4V18.4", bodyBrush, 1.8f, alpha = 0.45f)
+            accentFillWithGlow(circle(17.4f, 7.1f, 3.1f), circle(17.4f, 7.1f, 4.3f))
+            fill(circle(16.5f, 6.2f, 0.85f), SolidColor(Color.White), alpha = sheenAlpha)
         }
+
         GemIcon.APPEARANCE -> {
-            body(rect(3f, 3f, 18f, 18f, 6f))
-            fill(TILE_SHEEN, sheen)
-            fill("M12 6.8C13.6 9 15.6 10.8 15.6 13.2C15.6 15.2 14 16.8 12 16.8C10 16.8 8.4 15.2 8.4 13.2C8.4 10.8 10.4 9 12 6.8Z", gem)
+            // Open teardrop prism shell + floating glowing droplet core
+            bodyArc(
+                "M16.25 17.75C14.9 19.1 13.4 19.7 12 19.7C8.25 19.7 5.5 17 5.5 13.4C5.5 9.8 9.6 5.9 11.4 4.1C11.75 3.75 12.25 3.75 12.6 4.1C14.4 5.9 18.5 9.8 18.5 13.4C18.5 13.8 18.45 14.25 18.35 14.65",
+                width = 2.6f
+            )
+            accentFillWithGlow(circle(12f, 14.1f, 2.6f), circle(12f, 14.1f, 3.8f))
         }
+
         GemIcon.LAYOUT -> {
-            fill(rect(3.2f, 3.2f, 7.8f, 9.6f, 2.4f), gem)
-            body(rect(13f, 3.2f, 7.8f, 6f, 2.2f))
-            body(rect(13f, 11.2f, 7.8f, 9.6f, 2.4f))
-            body(rect(3.2f, 14.8f, 7.8f, 6f, 2.2f))
+            // Architectural bento grid: 3 machined blocks + 1 glowing accent hero tile
+            fill(rect(4.25f, 4.25f, 6.75f, 9.5f, 2.3f), bodyBrush)
+            fill(rect(4.25f, 15.75f, 6.75f, 4.0f, 2.0f), bodyBrush, alpha = 0.62f)
+            fill(rect(13.0f, 10.75f, 6.75f, 9.0f, 2.3f), bodyBrush, alpha = 0.84f)
+            accentFillWithGlow(
+                rect(13.0f, 4.25f, 6.75f, 4.5f, 2.1f),
+                rect(12.0f, 3.25f, 8.75f, 6.5f, 3.1f)
+            )
         }
+
         GemIcon.PLAYBACK -> {
-            body(rect(2.8f, 4.5f, 18.4f, 15f, 4.2f))
-            fill("M4 8.2C4 6.2 5.4 5 7.4 5H16.6C18.6 5 20 6.2 20 8.2V11C15.2 12.4 8.8 12.4 4 11V8.2Z", sheen)
-            fill("M9.6 8.8C9.6 8.1 10.4 7.7 11 8.1L15.8 11.1C16.4 11.5 16.4 12.5 15.8 12.9L11 15.9C10.4 16.3 9.6 15.9 9.6 15.2V8.8Z", gem)
+            // Open rounded cinema screen + floating glowing play wedge
+            bodyArc(
+                "M18.1 17.9H6.1C4.6 17.9 3.5 16.8 3.5 15.3V8.7C3.5 7.2 4.6 6.1 6.1 6.1H17.9C19.4 6.1 20.5 7.2 20.5 8.7V11.25",
+                width = 2.6f
+            )
+            if (active) {
+                fill("M9.8 8.8L16.3 12L9.8 15.2Z", SolidColor(mid), alpha = glowAlpha)
+            }
+            fill("M10.5 9.6L15.6 12L10.5 14.4Z", accentBrush)
+            stroke("M10.5 9.6L15.6 12L10.5 14.4Z", accentBrush, 1.5f)
         }
+
         GemIcon.INTEGRATIONS -> {
-            line("M9.2 10.6L14.8 7.8M9.2 13.4L14.8 16.2", rim, 1.5f)
-            fill(circle(6.6f, 12f, 3.2f), gem)
-            body(circle(17.4f, 6.6f, 2.8f))
-            body(circle(17.4f, 17.4f, 2.8f))
+            // Interlocking split link arcs + floating glowing bridge capsule
+            bodyArc("M10.7 16.3L8.55 18.45C6.85 20.15 4.2 17.5 5.9 15.8L8.05 13.65", width = 2.5f)
+            bodyArc("M13.3 7.7L15.45 5.55C17.15 3.85 19.8 6.5 18.1 8.2L15.95 10.35", width = 2.5f)
+            if (active) {
+                stroke("M9 15L15 9", SolidColor(mid), 4.8f, alpha = glowAlpha)
+            }
+            stroke("M9 15L15 9", accentBrush, 3.2f)
+            fill(circle(7.75f, 7.25f, 1.5f), bodyBrush, alpha = 0.6f)
+            fill(circle(16.25f, 16.75f, 1.5f), bodyBrush, alpha = 0.6f)
         }
+
         GemIcon.ADVANCED -> {
-            line("M3.5 6.8H20.5M3.5 12H20.5M3.5 17.2H20.5", rim, 1.4f)
-            body(circle(8.5f, 6.8f, 2.3f))
-            fill(circle(15.5f, 12f, 2.5f), gem)
-            body(circle(10.2f, 17.2f, 2.3f))
+            // Horizontal precision tracks + 2 glowing slider nodes
+            stroke("M4 8H20", bodyBrush, 2.2f, alpha = 0.72f)
+            stroke("M4 16H20", bodyBrush, 2.2f, alpha = 0.72f)
+            accentFillWithGlow(circle(9f, 8f, 3.0f), circle(9f, 8f, 4.1f))
+            accentFillWithGlow(circle(15.5f, 16f, 3.0f), circle(15.5f, 16f, 4.1f))
+            fill(circle(8.2f, 7.15f, 0.8f), SolidColor(Color.White), alpha = sheenAlpha)
+            fill(circle(14.7f, 15.15f, 0.8f), SolidColor(Color.White), alpha = sheenAlpha)
         }
+
         GemIcon.ABOUT -> {
-            body(circle(12f, 12f, 9f))
-            fill(DOME_SHEEN, sheen)
-            fill(circle(12f, 7.8f, 1.35f), gem)
-            fill(rect(10.9f, 10.8f, 2.2f, 6.2f, 1.1f), gem)
+            // Centered Split-Arc info ring + detached glowing vertical stem & dot
+            bodyArc("M16.7 17.8A7.4 7.4 0 1 1 19.2 10.3", width = 2.6f)
+            accentFillWithGlow(circle(12f, 8.1f, 1.6f), circle(12f, 8.1f, 2.6f))
+            accentFillWithGlow(
+                rect(10.5f, 11.4f, 3.0f, 5.7f, 1.5f),
+                rect(9.5f, 10.4f, 5.0f, 7.7f, 2.5f)
+            )
         }
     }
     return builder.build()
 }
-
-private const val DOME_SHEEN = "M5.5 6.8A8.2 8.2 0 0 1 18.5 6.8C15.5 9.6 8.5 9.6 5.5 6.8Z"
-private const val TILE_SHEEN = "M4.5 7.5C4.5 5 6.2 3.6 9 3.6H15C17.8 3.6 19.5 5 19.5 7.5V10.5C15 12 9 12 4.5 10.5V7.5Z"
 
 private fun circle(cx: Float, cy: Float, r: Float): String =
     "M${cx - r} ${cy}a$r $r 0 1 1 ${2 * r} 0a$r $r 0 1 1 ${-2 * r} 0Z"

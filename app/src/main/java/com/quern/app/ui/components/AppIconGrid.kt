@@ -53,12 +53,14 @@ internal fun AppIconGrid(
             maxWidth >= 300.dp -> 2
             else -> 1
         }
+        // A saved hidden choice is shown as its twin, which has the same artwork.
+        val shown = hiddenIconTwins[current] ?: current
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            AppIconOption.entries.chunked(columns).forEach { options ->
+            AppIconOption.entries.filterNot { it in hiddenIconTwins }.chunked(columns).forEach { options ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     options.forEach { option ->
-                        AppIconTile(option, option == current, isArabic, Modifier.weight(1f)) {
-                            if (option != current) onSelect(option)
+                        AppIconTile(option, option == shown, isArabic, Modifier.weight(1f)) {
+                            if (option != shown) onSelect(option)
                         }
                     }
                     repeat(columns - options.size) {
@@ -69,6 +71,13 @@ internal fun AppIconGrid(
         }
     }
 }
+
+// Choices whose artwork duplicates another one. Their launcher aliases stay registered,
+// so a device that already uses one keeps its icon.
+private val hiddenIconTwins = mapOf(
+    AppIconOption.SLATE_BLUE to AppIconOption.AURORA_GRADIENT,
+    AppIconOption.OCEAN_BLUE to AppIconOption.EMERALD
+)
 
 @Composable
 private fun AppIconTile(
@@ -139,13 +148,14 @@ internal fun appIconArtwork(option: AppIconOption): IconArtwork = when (option) 
 }
 
 // The mark inside the app follows the theme; the launcher icon stays the user's own choice.
+// Themes with a dark ring use a light copy, which stays readable without a tile behind it.
 internal fun themeBrandMarkRes(theme: AppThemePreset): Int = when (theme) {
     AppThemePreset.RUBY -> R.mipmap.prism_icon_glossy_foreground
     AppThemePreset.AMETHYST -> R.mipmap.prism_icon_platinum_foreground
     AppThemePreset.AURORA -> R.mipmap.prism_icon_aurora_foreground
-    AppThemePreset.AMBER -> R.mipmap.prism_icon_sunset_foreground
-    AppThemePreset.EMERALD -> R.mipmap.prism_icon_emerald_foreground
-    AppThemePreset.ROSE_GOLD -> R.mipmap.prism_icon_rosegold_foreground
+    AppThemePreset.AMBER -> R.drawable.brand_mark_sunset
+    AppThemePreset.EMERALD -> R.drawable.brand_mark_emerald
+    AppThemePreset.ROSE_GOLD -> R.drawable.brand_mark_rosegold
 }
 
 internal data class IconArtwork(val foreground: Int, val background: Int, val banner: Int)
