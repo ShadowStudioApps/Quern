@@ -53,6 +53,9 @@ class ScreenMemory {
     // Prevents TV rail / top bar from stealing focus on BACK from Detail or Player.
     var initialRailFocused: Boolean = false
 
+    // ---- Search ----
+    internal var searchTypeFilter by mutableStateOf(com.quern.app.ui.screens.SearchTypeFilter.ALL)
+
     // ---- Home ----
     val homeTvListState = LazyListState()
     val homePhoneListState = LazyListState()

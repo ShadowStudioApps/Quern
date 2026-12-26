@@ -140,6 +140,14 @@ fun SearchScreen(
     val searchInputFocus = remember { SafeFocusRequester() }
     val firstResultFocus = remember { SafeFocusRequester() }
     val retryButtonFocus = remember { SafeFocusRequester() }
+    val filterFocus = remember { SearchTypeFilter.entries.associateWith { SafeFocusRequester() } }
+    var localTypeFilter by remember { mutableStateOf(SearchTypeFilter.ALL) }
+    val typeFilter = screenMemory?.searchTypeFilter ?: localTypeFilter
+    // A collection folder shares this screen but has no filter row.
+    val showTypeFilter = folderTitle == null && results.isNotEmpty()
+    val shownResults = remember(results, typeFilter, folderTitle) {
+        if (folderTitle == null) typeFilter.apply(results) else results
+    }
     val hostView = LocalView.current
     val contentFocusMemory = LocalContentFocusMemory.current
     var pendingSidebarEntryNonce by remember { mutableIntStateOf(0) }
@@ -246,9 +254,9 @@ fun SearchScreen(
     }
     val pendingRestore = screenMemory?.searchPendingRestore
     val restoreNonce = screenMemory?.searchRestoreNonce ?: 0
-    val resolvedRestoreIndex = if (pendingRestore != null && results.isNotEmpty()) {
-        val exact = results.indexOfFirst { "${it.origin}_${it.type}_${it.id}" == pendingRestore.itemKey }
-        if (exact >= 0) exact else pendingRestore.itemIndex.coerceIn(0, results.lastIndex)
+    val resolvedRestoreIndex = if (pendingRestore != null && shownResults.isNotEmpty()) {
+        val exact = shownResults.indexOfFirst { "${it.origin}_${it.type}_${it.id}" == pendingRestore.itemKey }
+        if (exact >= 0) exact else pendingRestore.itemIndex.coerceIn(0, shownResults.lastIndex)
     } else -1
     val restoreRequester = remember { FocusRequester() }
 
@@ -415,9 +423,13 @@ fun SearchScreen(
                                         }
                                         true
                                     }
-                                    event.key == Key.DirectionDown && (results.isNotEmpty() || retryButtonFocus.isAttached) -> {
+                                    event.key == Key.DirectionDown && (showTypeFilter || results.isNotEmpty() || retryButtonFocus.isAttached) -> {
                                         if (event.type == KeyEventType.KeyDown) {
-                                            val target = if (results.isNotEmpty()) firstResultFocus else retryButtonFocus
+                                            val target = when {
+                                                showTypeFilter -> filterFocus.getValue(typeFilter)
+                                                results.isNotEmpty() -> firstResultFocus
+                                                else -> retryButtonFocus
+                                            }
                                             if (target.isAttached) {
                                                 keyboard?.hide()
                                                 fieldState = TvTextFieldPolicy.onSubmit(fieldState)
@@ -539,6 +551,41 @@ fun SearchScreen(
 
         Spacer(Modifier.height(if (isTv) 10.dp else 18.dp))
 
+        if (showTypeFilter) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .padding(bottom = if (isTv) 10.dp else 14.dp)
+                    .onPreviewKeyEvent { event ->
+                        if (event.key == Key.DirectionDown && firstResultFocus.isAttached) {
+                            if (event.type == KeyEventType.KeyDown) firstResultFocus.requestFocusSafe()
+                            true
+                        } else false
+                    }
+            ) {
+                SearchTypeFilter.entries.forEach { option ->
+                    SelectablePillOption(
+                        label = qString(
+                            when (option) {
+                                SearchTypeFilter.ALL -> R.string.discover_filter_all
+                                SearchTypeFilter.MOVIES -> R.string.discover_type_movies
+                                SearchTypeFilter.SERIES -> R.string.discover_type_series
+                            }
+                        ),
+                        selected = option == typeFilter,
+                        modifier = Modifier.safeFocusRequester(filterFocus.getValue(option)),
+                        onClick = {
+                            if (option != typeFilter) {
+                                screenMemory?.searchTypeFilter = option
+                                localTypeFilter = option
+                                gridState.requestScrollToItem(0)
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -552,13 +599,13 @@ fun SearchScreen(
                 !personTitle.isNullOrBlank() ||
                 (trimmedQuery.isNotEmpty() && completedQuery == trimmedQuery)
             when {
-                results.isNotEmpty() -> {
+                shownResults.isNotEmpty() -> {
                     val baseWidth = QuernHomeSpacing.posterWidth(cardSize, layout, screenWidthDp)
                     val gridMinSize = if (cardShape == CardShapePreset.LANDSCAPE) {
                         (baseWidth * 1.45f).toInt().dp
                     } else baseWidth.dp
-                    val fallbackPosterIndex = remember(results) {
-                        PosterArtworkResolver.buildTrustworthyPosterIndex(results)
+                    val fallbackPosterIndex = remember(shownResults) {
+                        PosterArtworkResolver.buildTrustworthyPosterIndex(shownResults)
                     }
                     LazyVerticalGrid(
                         state = gridState,
@@ -567,7 +614,7 @@ fun SearchScreen(
                         horizontalArrangement = Arrangement.spacedBy(QuernHomeSpacing.cardHorizontalGap(layout)),
                         verticalArrangement = Arrangement.spacedBy(if (isCompact) 14.dp else 18.dp)
                     ) {
-                        itemsIndexed(results, key = { _, it -> "${it.origin}_${it.type}_${it.id}" }) { index, item ->
+                        itemsIndexed(shownResults, key = { _, it -> "${it.origin}_${it.type}_${it.id}" }) { index, item ->
                             val itemKey = "${item.origin}_${item.type}_${item.id}"
                             val fallbackPosterUrl = PosterArtworkResolver.findFallbackPosterUrl(
                                 item = item,
@@ -640,7 +687,7 @@ fun SearchScreen(
                         }
                     }
                 }
-                finishedForCurrentQuery -> {
+                finishedForCurrentQuery || results.isNotEmpty() -> {
                     Text(
                         text = qString(R.string.search_no_results, folderTitle ?: personTitle ?: trimmedQuery),
                         color = LumaTextSecondary,

@@ -1373,6 +1373,8 @@ fun QuernApp(
                             viewModel.closeDetail()
                             showingDetail = false
                             screenMemory.searchPendingRestore = null
+                            // An actor page starts unfiltered.
+                            screenMemory.searchTypeFilter = com.quern.app.ui.screens.SearchTypeFilter.ALL
                             viewModel.openCastResults(personName, personId)
                             currentTab = QuernTab.SEARCH
                         },
