@@ -8,10 +8,8 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
-import android.util.LruCache
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -40,26 +38,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,37 +62,25 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import coil.transform.Transformation
 import com.quern.app.R
+import com.quern.app.domain.model.AppThemePreset
 import com.quern.app.domain.model.UserProfile
 import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LumaTextSecondary
 import com.quern.app.ui.theme.QuernPalette
 import com.quern.app.ui.theme.qString
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Quern original "light painting" profile background preset.
- * Rendered purely in code once into a small offscreen ImageBitmap (zero Modifier.blur,
- * zero RenderEffect, zero per-frame animation) and stretched with hardware bilinear filtering.
+ * Quern original profile wallpaper preset.
+ * Only the 6 Split Arc theme wallpapers and the 4 serene natural landscape wallpapers are shipped.
  */
 data class ProfileBackgroundPreset(
     val key: String,
     @StringRes val nameRes: Int,
-    val baseTop: Long,
-    val baseBottom: Long,
-    val ribbonPrimary: Long,
-    val ribbonSecondary: Long,
-    val bloomColor: Long,
-    val ribbonAngleDeg: Float,
-    val ribbonCurveBias: Float,
-    val grainAlpha: Float,
-    val grainSeed: Int,
-    val followsTheme: Boolean = false,
-    val artwork: ProfileBackgroundArtwork? = null
+    val artwork: ProfileBackgroundArtwork
 )
 
 data class ProfileBackgroundArtwork(
@@ -108,191 +89,91 @@ data class ProfileBackgroundArtwork(
     val dimAlpha: Float = 0.62f
 )
 
-const val DEFAULT_PROFILE_BACKGROUND_KEY = "midnight"
-
-private val lightPaintingPresets = listOf(
-    ProfileBackgroundPreset(
-        key = "midnight",
-        nameRes = R.string.profile_bg_midnight,
-        baseTop = 0xFF0A0D14,
-        baseBottom = 0xFF050609,
-        ribbonPrimary = 0xFF284266,
-        ribbonSecondary = 0xFF1A2A42,
-        bloomColor = 0xFF34527A,
-        ribbonAngleDeg = -18f,
-        ribbonCurveBias = 0.28f,
-        grainAlpha = 0.045f,
-        grainSeed = 101,
-        followsTheme = true
-    ),
-    ProfileBackgroundPreset(
-        key = "ember",
-        nameRes = R.string.profile_bg_ember,
-        baseTop = 0xFF140907,
-        baseBottom = 0xFF070404,
-        ribbonPrimary = 0xFFE86A28,
-        ribbonSecondary = 0xFFA82B42,
-        bloomColor = 0xFFF59E42,
-        ribbonAngleDeg = -24f,
-        ribbonCurveBias = 0.34f,
-        grainAlpha = 0.06f,
-        grainSeed = 202
-    ),
-    ProfileBackgroundPreset(
-        key = "aurora",
-        nameRes = R.string.profile_bg_aurora,
-        baseTop = 0xFF061116,
-        baseBottom = 0xFF04070C,
-        ribbonPrimary = 0xFF10B981,
-        ribbonSecondary = 0xFF4F46E5,
-        bloomColor = 0xFF22D3EE,
-        ribbonAngleDeg = 16f,
-        ribbonCurveBias = 0.22f,
-        grainAlpha = 0.06f,
-        grainSeed = 303
-    ),
-    ProfileBackgroundPreset(
-        key = "orchid",
-        nameRes = R.string.profile_bg_orchid,
-        baseTop = 0xFF130815,
-        baseBottom = 0xFF060409,
-        ribbonPrimary = 0xFFDB2777,
-        ribbonSecondary = 0xFF7C3AED,
-        bloomColor = 0xFFF472B6,
-        ribbonAngleDeg = -14f,
-        ribbonCurveBias = 0.40f,
-        grainAlpha = 0.055f,
-        grainSeed = 404
-    ),
-    ProfileBackgroundPreset(
-        key = "tide",
-        nameRes = R.string.profile_bg_tide,
-        baseTop = 0xFF050E1A,
-        baseBottom = 0xFF03070D,
-        ribbonPrimary = 0xFF0EA5E9,
-        ribbonSecondary = 0xFF0F766E,
-        bloomColor = 0xFF38BDF8,
-        ribbonAngleDeg = 10f,
-        ribbonCurveBias = 0.30f,
-        grainAlpha = 0.05f,
-        grainSeed = 505
-    ),
-    ProfileBackgroundPreset(
-        key = "dune",
-        nameRes = R.string.profile_bg_dune,
-        baseTop = 0xFF140F09,
-        baseBottom = 0xFF070504,
-        ribbonPrimary = 0xFFD99B38,
-        ribbonSecondary = 0xFF9A4E2C,
-        bloomColor = 0xFFF2C97D,
-        ribbonAngleDeg = -8f,
-        ribbonCurveBias = 0.45f,
-        grainAlpha = 0.065f,
-        grainSeed = 606
-    ),
-    ProfileBackgroundPreset(
-        key = "nebula",
-        nameRes = R.string.profile_bg_nebula,
-        baseTop = 0xFF0C081A,
-        baseBottom = 0xFF05040A,
-        ribbonPrimary = 0xFF8B5CF6,
-        ribbonSecondary = 0xFF2563EB,
-        bloomColor = 0xFFC084FC,
-        ribbonAngleDeg = 22f,
-        ribbonCurveBias = 0.32f,
-        grainAlpha = 0.085f,
-        grainSeed = 707
-    ),
-    ProfileBackgroundPreset(
-        key = "monsoon",
-        nameRes = R.string.profile_bg_monsoon,
-        baseTop = 0xFF0A1016,
-        baseBottom = 0xFF05080B,
-        ribbonPrimary = 0xFF64748B,
-        ribbonSecondary = 0xFF0891B2,
-        bloomColor = 0xFF94A3B8,
-        ribbonAngleDeg = -32f,
-        ribbonCurveBias = 0.25f,
-        grainAlpha = 0.055f,
-        grainSeed = 808
-    ),
-    ProfileBackgroundPreset(
-        key = "obsidian",
-        nameRes = R.string.profile_bg_obsidian,
-        baseTop = 0xFF07080B,
-        baseBottom = 0xFF020204,
-        ribbonPrimary = 0xFF525866,
-        ribbonSecondary = 0xFF272B35,
-        bloomColor = 0xFF8D95A5,
-        ribbonAngleDeg = -16f,
-        ribbonCurveBias = 0.35f,
-        grainAlpha = 0.04f,
-        grainSeed = 909
-    )
-)
-
-private fun crystalPreset(
+private fun artworkPreset(
     key: String,
     @StringRes nameRes: Int,
     @DrawableRes landscape: Int,
     @DrawableRes portrait: Int,
     dimAlpha: Float = 0.62f
-): ProfileBackgroundPreset = lightPaintingPresets.first().copy(
+): ProfileBackgroundPreset = ProfileBackgroundPreset(
     key = key,
     nameRes = nameRes,
     artwork = ProfileBackgroundArtwork(landscape, portrait, dimAlpha)
 )
 
 val ProfileBackgroundSet: List<ProfileBackgroundPreset> = listOf(
-    crystalPreset(
+    // 6 Split Arc 3D theme wallpapers
+    artworkPreset(
         "crystal_ruby", R.string.profile_bg_crystal_ruby,
         R.drawable.bg_ruby_land, R.drawable.bg_ruby_port
     ),
-    crystalPreset(
+    artworkPreset(
         "crystal_amethyst", R.string.profile_bg_crystal_amethyst,
         R.drawable.bg_amethyst_land, R.drawable.bg_amethyst_port
     ),
-    crystalPreset(
+    artworkPreset(
         "crystal_aurora", R.string.profile_bg_crystal_aurora,
         R.drawable.bg_aurora_land, R.drawable.bg_aurora_port
     ),
-    crystalPreset(
+    artworkPreset(
         "crystal_amber", R.string.profile_bg_crystal_amber,
         R.drawable.bg_amber_land, R.drawable.bg_amber_port
     ),
-    crystalPreset(
+    artworkPreset(
         "crystal_emerald", R.string.profile_bg_crystal_emerald,
         R.drawable.bg_emerald_land, R.drawable.bg_emerald_port
     ),
-    crystalPreset(
+    artworkPreset(
         "crystal_rosegold", R.string.profile_bg_crystal_rosegold,
         R.drawable.bg_rosegold_land, R.drawable.bg_rosegold_port
+    ),
+    // 4 original serene natural landscape wallpapers (already dark twilight compositions)
+    artworkPreset(
+        "land_emerald_lake", R.string.profile_bg_land_emerald_lake,
+        R.drawable.bg_land_emerald_lake_land, R.drawable.bg_land_emerald_lake_port,
+        dimAlpha = 0.34f
+    ),
+    artworkPreset(
+        "land_amber_dunes", R.string.profile_bg_land_amber_dunes,
+        R.drawable.bg_land_amber_dunes_land, R.drawable.bg_land_amber_dunes_port,
+        dimAlpha = 0.34f
+    ),
+    artworkPreset(
+        "land_indigo_fjord", R.string.profile_bg_land_indigo_fjord,
+        R.drawable.bg_land_indigo_fjord_land, R.drawable.bg_land_indigo_fjord_port,
+        dimAlpha = 0.34f
+    ),
+    artworkPreset(
+        "land_rose_violet_peaks", R.string.profile_bg_land_rose_violet_peaks,
+        R.drawable.bg_land_rose_violet_peaks_land, R.drawable.bg_land_rose_violet_peaks_port,
+        dimAlpha = 0.34f
     )
-) + lightPaintingPresets
+)
 
 private val ProfileBackgroundByKey: Map<String, ProfileBackgroundPreset> =
     ProfileBackgroundSet.associateBy { it.key }
 
 fun profileBackgroundFor(key: String?): ProfileBackgroundPreset =
-    com.quern.app.domain.model.AppThemePreset.migrateBackgroundKey(key)
+    AppThemePreset.migrateBackgroundKey(key)
         ?.let { ProfileBackgroundByKey[it] }
-        ?: lightPaintingPresets.first()
+        ?: ProfileBackgroundSet.first()
 
-/** True when the profile explicitly chose a non-default background preset or a valid custom HTTPS URL. */
+/** True when the profile explicitly chose a bundled wallpaper or a valid custom HTTPS URL. */
 fun UserProfile?.hasCustomBackground(): Boolean {
     if (this == null) return false
     if (normalizeCustomAvatarUrl(backgroundUrl) != null) return true
-    val key = com.quern.app.domain.model.AppThemePreset.migrateBackgroundKey(
+    val key = AppThemePreset.migrateBackgroundKey(
         backgroundKey?.takeIf { it.isNotBlank() }
     ) ?: return false
-    return key != DEFAULT_PROFILE_BACKGROUND_KEY && ProfileBackgroundByKey.containsKey(key)
+    return ProfileBackgroundByKey.containsKey(key)
 }
 
 /**
  * Full-screen or tile background for a [UserProfile]:
- * - Code-drawn "light painting" bitmap painted ONCE inside drawWithCache (no blur, no animation).
+ * - Bundled WebP artwork decoded off-thread and veiled once for crisp UI readability.
  * - Optional custom HTTPS background image loaded once via Coil, downscaled to screen/tile and
- *   dimmed off-thread for crisp text legibility, falling back to the preset on error.
+ *   dimmed off-thread, falling back to the preset on error.
+ * - Legacy removed keys fall back cleanly to the active theme's wallpaper.
  */
 @Composable
 fun ProfileBackgroundLayer(
@@ -305,7 +186,14 @@ fun ProfileBackgroundLayer(
         Box(modifier.fillMaxSize().background(Color.Black))
         return
     }
-    val key = profile?.backgroundKey ?: palette.crystalBackgroundKey
+    val key = remember(profile?.backgroundKey, palette.crystalBackgroundKey) {
+        val migrated = AppThemePreset.migrateBackgroundKey(profile?.backgroundKey)
+        if (migrated != null && ProfileBackgroundByKey.containsKey(migrated)) {
+            migrated
+        } else {
+            palette.crystalBackgroundKey
+        }
+    }
     val preset = remember(key) { profileBackgroundFor(key) }
     val customUrl = remember(profile?.backgroundUrl) { normalizeCustomAvatarUrl(profile?.backgroundUrl) }
     ProfileBackgroundSurface(
@@ -329,16 +217,8 @@ fun ProfileBackgroundSurface(
     var customFailed by remember(customUrl) { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
-        val artwork = preset.artwork
-        if (artwork == null) {
-            LightPaintingCanvas(
-                preset = preset,
-                palette = palette,
-                isTile = isTile,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else if (customUrl == null || customFailed) {
-            CrystalBackground(artwork, Modifier.fillMaxSize())
+        if (customUrl == null || customFailed) {
+            WallpaperBackground(preset.artwork, Modifier.fillMaxSize())
         } else {
             Box(Modifier.fillMaxSize().background(palette.background))
         }
@@ -369,10 +249,10 @@ fun ProfileBackgroundSurface(
 }
 
 // Bound simultaneous native decodes when focus or orientation changes, or the picker mounts tiles.
-private val crystalDecodeDispatcher = Dispatchers.IO.limitedParallelism(1)
+private val wallpaperDecodeDispatcher = Dispatchers.IO.limitedParallelism(1)
 
 @Composable
-private fun CrystalBackground(artwork: ProfileBackgroundArtwork, modifier: Modifier) {
+private fun WallpaperBackground(artwork: ProfileBackgroundArtwork, modifier: Modifier) {
     val resources = LocalContext.current.resources
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val resource = if (landscape) artwork.landscape else artwork.portrait
@@ -384,8 +264,8 @@ private fun CrystalBackground(artwork: ProfileBackgroundArtwork, modifier: Modif
     }
     LaunchedEffect(resources, resource, target, artwork.dimAlpha) {
         if (target.width > 0 && target.height > 0) {
-            bitmap = withContext(crystalDecodeDispatcher) {
-                decodeCrystalBackground(resources, resource, target)?.let { decoded ->
+            bitmap = withContext(wallpaperDecodeDispatcher) {
+                decodeWallpaperBackground(resources, resource, target)?.let { decoded ->
                     applyBackgroundVeil(decoded, artwork.dimAlpha)
                     decoded.asImageBitmap()
                 }
@@ -404,7 +284,7 @@ private fun CrystalBackground(artwork: ProfileBackgroundArtwork, modifier: Modif
     }
 }
 
-private fun decodeCrystalBackground(
+private fun decodeWallpaperBackground(
     resources: Resources,
     @DrawableRes resource: Int,
     target: IntSize
@@ -423,375 +303,6 @@ private fun decodeCrystalBackground(
     // The veil is painted directly into this bitmap. Keep full precision for dark gradients.
     options.inPreferredConfig = Bitmap.Config.ARGB_8888
     return BitmapFactory.decodeResource(resources, resource, options)
-}
-
-private data class LightPaintingCacheKey(
-    val presetKey: String,
-    val baseTopArgb: Int,
-    val baseBottomArgb: Int,
-    val primaryArgb: Int,
-    val secondaryArgb: Int,
-    val bloomArgb: Int,
-    val width: Int,
-    val height: Int,
-    val isTile: Boolean
-)
-
-/**
- * Shared thread-safe cache for baked light-painting bitmaps.
- * Identical tiles (e.g. multiple profiles on "Who's watching?" sharing Midnight) deduplicate both
- * in-flight background bakes and cached ImageBitmaps so each (preset, palette, size) bakes ONCE.
- */
-private object LightPaintingBitmapCache {
-    private val cache = LruCache<LightPaintingCacheKey, ImageBitmap>(24)
-    private val inFlight = ConcurrentHashMap<LightPaintingCacheKey, CompletableDeferred<ImageBitmap>>()
-
-    fun getCached(key: LightPaintingCacheKey): ImageBitmap? = synchronized(cache) { cache.get(key) }
-
-    suspend fun getOrBake(
-        key: LightPaintingCacheKey,
-        preset: ProfileBackgroundPreset,
-        baseTop: Color,
-        baseBottom: Color,
-        ribbonPrimary: Color,
-        ribbonSecondary: Color,
-        bloomColor: Color
-    ): ImageBitmap {
-        getCached(key)?.let { return it }
-
-        val mine = CompletableDeferred<ImageBitmap>()
-        val existing = inFlight.putIfAbsent(key, mine)
-        if (existing != null) {
-            return existing.await()
-        }
-
-        return try {
-            val baked = withContext(Dispatchers.Default) {
-                bakeLightPaintingBitmap(
-                    preset = preset,
-                    baseTop = baseTop,
-                    baseBottom = baseBottom,
-                    ribbonPrimary = ribbonPrimary,
-                    ribbonSecondary = ribbonSecondary,
-                    bloomColor = bloomColor,
-                    bw = key.width,
-                    bh = key.height,
-                    isTile = key.isTile
-                )
-            }
-            synchronized(cache) { cache.put(key, baked) }
-            mine.complete(baked)
-            baked
-        } catch (t: Throwable) {
-            mine.completeExceptionally(t)
-            throw t
-        } finally {
-            inFlight.remove(key, mine)
-        }
-    }
-}
-
-private fun bakeLightPaintingBitmap(
-    preset: ProfileBackgroundPreset,
-    baseTop: Color,
-    baseBottom: Color,
-    ribbonPrimary: Color,
-    ribbonSecondary: Color,
-    bloomColor: Color,
-    bw: Int,
-    bh: Int,
-    isTile: Boolean
-): ImageBitmap {
-    val bitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-    val canvas = android.graphics.Canvas(bitmap)
-    val w = bw.toFloat()
-    val h = bh.toFloat()
-    val maxDim = max(w, h)
-    val strength = if (isTile) 1.08f else 0.96f
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    // 1. Deep obsidian base gradient
-    paint.shader = LinearGradient(
-        0f, 0f, 0f, h,
-        intArrayOf(baseTop.toArgb(), baseBottom.toArgb()),
-        null,
-        Shader.TileMode.CLAMP
-    )
-    canvas.drawRect(0f, 0f, w, h, paint)
-
-    // 2. Broad secondary atmospheric glow pool (bottom-right)
-    val secCx = w * 0.80f
-    val secCy = h * 0.78f
-    val secRad = (maxDim * 0.70f).coerceAtLeast(1f)
-    paint.shader = RadialGradient(
-        secCx, secCy, secRad,
-        intArrayOf(
-            ribbonSecondary.copy(alpha = (0.44f * strength).coerceAtMost(0.58f)).toArgb(),
-            ribbonSecondary.copy(alpha = (0.18f * strength).coerceAtMost(0.28f)).toArgb(),
-            android.graphics.Color.TRANSPARENT
-        ),
-        floatArrayOf(0f, 0.50f, 1f),
-        Shader.TileMode.CLAMP
-    )
-    canvas.drawCircle(secCx, secCy, secRad, paint)
-
-    fun cubicX(t: Float, x0: Float, x1: Float, x2: Float, x3: Float): Float {
-        val u = 1f - t
-        return u * u * u * x0 + 3f * u * u * t * x1 + 3f * u * t * t * x2 + t * t * t * x3
-    }
-
-    fun cubicY(t: Float, y0: Float, y1: Float, y2: Float, y3: Float): Float {
-        val u = 1f - t
-        return u * u * u * y0 + 3f * u * u * t * y1 + 3f * u * t * t * y2 + t * t * t * y3
-    }
-
-    // 3. Velvety optical "light painting" ribbons via overlapping feathered radial light dabs
-    canvas.save()
-    canvas.rotate(preset.ribbonAngleDeg, w * 0.5f, h * 0.5f)
-
-    val ribbonY = h * preset.ribbonCurveBias
-    val p0x = -w * 0.14f; val p0y = ribbonY + h * 0.22f
-    val p1x = w * 0.24f;  val p1y = ribbonY - h * 0.26f
-    val p2x = w * 0.68f;  val p2y = ribbonY + h * 0.36f
-    val p3x = w * 1.14f;  val p3y = ribbonY - h * 0.10f
-
-    val coreColor = lerp(bloomColor, Color.White, 0.32f)
-    val steps = 20
-    for (i in 0..steps) {
-        val t = i.toFloat() / steps.toFloat()
-        val cx = cubicX(t, p0x, p1x, p2x, p3x)
-        val cy = cubicY(t, p0y, p1y, p2y, p3y)
-        val env = (4f * t * (1f - t)).coerceIn(0.18f, 1f)
-        val dabColor = lerp(ribbonPrimary, bloomColor, t * 0.72f)
-
-        val outerRad = (h * (0.40f + 0.12f * env)).coerceAtLeast(1f)
-        paint.shader = RadialGradient(
-            cx, cy, outerRad,
-            intArrayOf(
-                dabColor.copy(alpha = (0.14f * env * strength).coerceAtMost(0.22f)).toArgb(),
-                dabColor.copy(alpha = (0.06f * env * strength).coerceAtMost(0.11f)).toArgb(),
-                android.graphics.Color.TRANSPARENT
-            ),
-            floatArrayOf(0f, 0.45f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawCircle(cx, cy, outerRad, paint)
-
-        val innerRad = (h * (0.13f + 0.05f * env)).coerceAtLeast(1f)
-        paint.shader = RadialGradient(
-            cx, cy, innerRad,
-            intArrayOf(
-                coreColor.copy(alpha = (0.14f * env * strength).coerceAtMost(0.22f)).toArgb(),
-                dabColor.copy(alpha = (0.05f * env * strength).coerceAtMost(0.09f)).toArgb(),
-                android.graphics.Color.TRANSPARENT
-            ),
-            floatArrayOf(0f, 0.50f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawCircle(cx, cy, innerRad, paint)
-    }
-
-    val c0x = -w * 0.10f; val c0y = h * 0.86f
-    val c1x = w * 0.32f;  val c1y = h * 0.56f
-    val c2x = w * 0.72f;  val c2y = h * 0.90f
-    val c3x = w * 1.12f;  val c3y = h * 0.48f
-    val counterSteps = 14
-    for (i in 0..counterSteps) {
-        val t = i.toFloat() / counterSteps.toFloat()
-        val cx = cubicX(t, c0x, c1x, c2x, c3x)
-        val cy = cubicY(t, c0y, c1y, c2y, c3y)
-        val env = (4f * t * (1f - t)).coerceIn(0.16f, 1f)
-        val dabColor = lerp(ribbonSecondary, ribbonPrimary, t * 0.55f)
-        val rad = (h * 0.32f).coerceAtLeast(1f)
-        paint.shader = RadialGradient(
-            cx, cy, rad,
-            intArrayOf(
-                dabColor.copy(alpha = (0.12f * env * strength).coerceAtMost(0.18f)).toArgb(),
-                dabColor.copy(alpha = (0.045f * env * strength).coerceAtMost(0.08f)).toArgb(),
-                android.graphics.Color.TRANSPARENT
-            ),
-            floatArrayOf(0f, 0.52f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawCircle(cx, cy, rad, paint)
-    }
-    canvas.restore()
-
-    // 4. Focal cinema bloom orb (upper-left highlight)
-    val bloomCx = w * 0.20f
-    val bloomCy = h * 0.22f
-    val bloomRad = (maxDim * 0.52f).coerceAtLeast(1f)
-    paint.shader = RadialGradient(
-        bloomCx, bloomCy, bloomRad,
-        intArrayOf(
-            bloomColor.copy(alpha = (0.28f * strength).coerceAtMost(0.38f)).toArgb(),
-            ribbonPrimary.copy(alpha = (0.10f * strength).coerceAtMost(0.16f)).toArgb(),
-            android.graphics.Color.TRANSPARENT
-        ),
-        floatArrayOf(0f, 0.48f, 1f),
-        Shader.TileMode.CLAMP
-    )
-    canvas.drawCircle(bloomCx, bloomCy, bloomRad, paint)
-
-    // 5. Subtle deterministic micro-grain / starlight texture baked ONCE (breaks banding)
-    paint.shader = null
-    var rng = preset.grainSeed.toLong() * 6364136223846793005L + 1442695040888963407L
-    val dotCount = if (isTile) 48 else 110
-    val brightGrain = lerp(bloomColor, Color.White, 0.72f)
-    repeat(dotCount) {
-        rng = rng * 6364136223846793005L + 1442695040888963407L
-        val fx = ((rng ushr 33) and 0x7FFFFFFFL).toFloat() / 0x7FFFFFFFL.toFloat()
-        rng = rng * 6364136223846793005L + 1442695040888963407L
-        val fy = ((rng ushr 33) and 0x7FFFFFFFL).toFloat() / 0x7FFFFFFFL.toFloat()
-        rng = rng * 6364136223846793005L + 1442695040888963407L
-        val fSize = ((rng ushr 33) and 0xFFL).toFloat() / 255f
-        val radius = 0.45f + fSize * (if (preset.key == "nebula") 0.95f else 0.55f)
-        val alpha = preset.grainAlpha * (0.45f + fSize * 0.85f)
-        paint.color = brightGrain.copy(alpha = alpha.coerceAtMost(0.20f)).toArgb()
-        canvas.drawCircle(fx * w, fy * h, radius, paint)
-    }
-
-    // 6. Soft cinema readability veil + outer vignette
-    paint.shader = null
-    paint.color = Color.Black.copy(alpha = if (isTile) 0.14f else 0.22f).toArgb()
-    canvas.drawRect(0f, 0f, w, h, paint)
-
-    val vigRad = (maxDim * 0.78f).coerceAtLeast(1f)
-    paint.shader = RadialGradient(
-        w * 0.50f, h * 0.44f, vigRad,
-        intArrayOf(
-            android.graphics.Color.TRANSPARENT,
-            Color.Black.copy(alpha = if (isTile) 0.44f else 0.58f).toArgb()
-        ),
-        floatArrayOf(0f, 1f),
-        Shader.TileMode.CLAMP
-    )
-    canvas.drawRect(0f, 0f, w, h, paint)
-
-    bitmap.setHasAlpha(false)
-    return bitmap.asImageBitmap()
-}
-
-/**
- * Draws Quern's "light painting" composition without blocking Frame 1:
- * - Frame 1 draws only the plain base vertical gradient (< 0.1 ms, zero bitmap work on main thread).
- * - Bakes the compact ImageBitmap once off the main thread (Dispatchers.Default), cached and
- *   shared across identical tiles/presets, then fades in once (~200 ms) with zero recompositions.
- */
-@Composable
-private fun LightPaintingCanvas(
-    preset: ProfileBackgroundPreset,
-    palette: QuernPalette,
-    isTile: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val baseTop = if (preset.followsTheme) {
-        if (palette.isGlossy) Color(preset.baseTop) else lerp(Color(0xFF0A0C12), palette.background, 0.72f)
-    } else {
-        Color(preset.baseTop)
-    }
-    val baseBottom = if (preset.followsTheme) {
-        if (palette.isGlossy) Color(preset.baseBottom) else lerp(Color.Black, palette.background, 0.45f)
-    } else {
-        Color(preset.baseBottom)
-    }
-    val ribbonPrimary = if (preset.followsTheme && !palette.isGlossy) palette.accent else Color(preset.ribbonPrimary)
-    val ribbonSecondary = if (preset.followsTheme && !palette.isGlossy) palette.ambientGlow else Color(preset.ribbonSecondary)
-    val bloomColor = if (preset.followsTheme && !palette.isGlossy) lerp(palette.accent, Color.White, 0.25f) else Color(preset.bloomColor)
-
-    val baseBrush = remember(baseTop, baseBottom) {
-        Brush.verticalGradient(colors = listOf(baseTop, baseBottom))
-    }
-
-    var targetSize by remember { mutableStateOf(IntSize.Zero) }
-    val cacheKey = remember(
-        preset.key,
-        baseTop,
-        baseBottom,
-        ribbonPrimary,
-        ribbonSecondary,
-        bloomColor,
-        targetSize,
-        isTile
-    ) {
-        if (targetSize.width <= 0 || targetSize.height <= 0) {
-            null
-        } else {
-            val maxW = if (isTile) 144 else 224
-            val maxH = if (isTile) 108 else 126
-            val scale = if (isTile) 3.0f else 8.0f
-            val bw = (targetSize.width / scale).roundToInt().coerceIn(36, maxW)
-            val bh = (targetSize.height / scale).roundToInt().coerceIn(36, maxH)
-            LightPaintingCacheKey(
-                presetKey = preset.key,
-                baseTopArgb = baseTop.toArgb(),
-                baseBottomArgb = baseBottom.toArgb(),
-                primaryArgb = ribbonPrimary.toArgb(),
-                secondaryArgb = ribbonSecondary.toArgb(),
-                bloomArgb = bloomColor.toArgb(),
-                width = bw,
-                height = bh,
-                isTile = isTile
-            )
-        }
-    }
-
-    var bakedBitmap by remember(cacheKey) {
-        mutableStateOf(cacheKey?.let { LightPaintingBitmapCache.getCached(it) })
-    }
-    val fadeAlpha = remember(cacheKey) {
-        Animatable(if (bakedBitmap != null) 1f else 0f)
-    }
-
-    LaunchedEffect(cacheKey) {
-        val key = cacheKey ?: return@LaunchedEffect
-        if (bakedBitmap != null) {
-            if (fadeAlpha.value < 1f) fadeAlpha.snapTo(1f)
-            return@LaunchedEffect
-        }
-        // Let Frame 1 commit cleanly before starting CPU work on Dispatchers.Default
-        withFrameNanos { }
-        val ready = LightPaintingBitmapCache.getOrBake(
-            key = key,
-            preset = preset,
-            baseTop = baseTop,
-            baseBottom = baseBottom,
-            ribbonPrimary = ribbonPrimary,
-            ribbonSecondary = ribbonSecondary,
-            bloomColor = bloomColor
-        )
-        bakedBitmap = ready
-        fadeAlpha.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
-        )
-    }
-
-    Box(
-        modifier = modifier
-            .onSizeChanged { measured ->
-                if (measured.width > 0 && measured.height > 0 && measured != targetSize) {
-                    targetSize = measured
-                }
-            }
-            .drawBehind {
-                // Always draw plain base gradient on frame 1 (and underneath during the 200 ms fade-in).
-                drawRect(brush = baseBrush)
-                val bmp = bakedBitmap
-                val a = fadeAlpha.value
-                if (bmp != null && a > 0.005f) {
-                    drawImage(
-                        image = bmp,
-                        srcOffset = IntOffset.Zero,
-                        srcSize = IntSize(bmp.width, bmp.height),
-                        dstOffset = IntOffset.Zero,
-                        dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
-                        alpha = a,
-                        filterQuality = FilterQuality.Medium
-                    )
-                }
-            }
-    )
 }
 
 /**
@@ -851,8 +362,8 @@ private fun applyBackgroundVeil(bitmap: Bitmap, dimAlpha: Float) {
 }
 
 /**
- * D-pad friendly horizontal background picker with live light-painting cards, preset names,
- * check badge on the active choice, and a Custom HTTPS background image URL section below.
+ * D-pad friendly horizontal wallpaper picker showing the 6 Split Arc theme wallpapers and
+ * 4 serene landscape wallpapers, plus a Custom HTTPS background image URL section below.
  */
 @Composable
 fun ProfileBackgroundPicker(
@@ -866,7 +377,14 @@ fun ProfileBackgroundPicker(
     val isCompact = LocalQuernLayout.current == QuernLayoutClass.COMPACT
     val isTv = remember(context) { isTvHardware(context) }
 
-    val activeKey = remember(selectedKey) { profileBackgroundFor(selectedKey).key }
+    val activeKey = remember(selectedKey, palette.crystalBackgroundKey) {
+        val migrated = AppThemePreset.migrateBackgroundKey(selectedKey)
+        if (migrated != null && ProfileBackgroundByKey.containsKey(migrated)) {
+            migrated
+        } else {
+            palette.crystalBackgroundKey
+        }
+    }
     val validCustomUrl = remember(customUrl) { normalizeCustomAvatarUrl(customUrl) }
     val listState = rememberLazyListState()
 

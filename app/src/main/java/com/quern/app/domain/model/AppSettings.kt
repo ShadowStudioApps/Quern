@@ -326,7 +326,7 @@ data class UserProfile(
     val avatarKey: String? = null,
     /** Optional custom HTTPS avatar image URL; takes precedence over avatarKey when valid. */
     val avatarUrl: String? = null,
-    /** Built-in light-painting background key (see ui/components/ProfileBackgrounds.kt); null = Midnight (theme default). */
+    /** Bundled wallpaper key (see ui/components/ProfileBackgrounds.kt); null = the theme wallpaper. */
     val backgroundKey: String? = null,
     /** Optional custom HTTPS background image URL; dimmed for readability, falls back to backgroundKey on error. */
     val backgroundUrl: String? = null

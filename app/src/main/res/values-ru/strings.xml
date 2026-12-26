@@ -257,15 +257,6 @@
     <string name="profile_avatar_custom_url_invalid">Ссылка должна начинаться с https:// и содержать корректный хост</string>
     <string name="profile_background_label">Фон</string>
     <string name="profile_choose_background">Выбрать фон</string>
-    <string name="profile_bg_midnight">Полночь</string>
-    <string name="profile_bg_ember">Угли</string>
-    <string name="profile_bg_aurora">Aurora</string>
-    <string name="profile_bg_orchid">Орхидея</string>
-    <string name="profile_bg_tide">Прилив</string>
-    <string name="profile_bg_dune">Дюна</string>
-    <string name="profile_bg_nebula">Туманность</string>
-    <string name="profile_bg_monsoon">Муссон</string>
-    <string name="profile_bg_obsidian">Обсидиан</string>
     <string name="profile_bg_crystal_onyx">Onyx</string>
     <string name="profile_bg_crystal_silver">Silver</string>
     <string name="profile_bg_crystal_slate">Slate</string>
@@ -276,6 +267,10 @@
     <string name="profile_bg_crystal_amethyst">Amethyst</string>
     <string name="profile_bg_crystal_emerald">Emerald</string>
     <string name="profile_bg_crystal_rosegold">Rose Gold</string>
+    <string name="profile_bg_land_emerald_lake">Изумрудное озеро</string>
+    <string name="profile_bg_land_amber_dunes">Янтарные дюны</string>
+    <string name="profile_bg_land_indigo_fjord">Синий фьорд</string>
+    <string name="profile_bg_land_rose_violet_peaks">Туманные пики</string>
     <string name="profile_bg_custom_url_title">Свой URL фона (HTTPS)</string>
     <string name="profile_bg_custom_url_placeholder">https://example.com/backdrop.jpg</string>
     <string name="profile_pin_optional">4-значный PIN (необязательно)</string>

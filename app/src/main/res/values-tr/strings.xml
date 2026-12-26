@@ -257,15 +257,6 @@
     <string name="profile_avatar_custom_url_invalid">Bağlantı https:// ile başlamalı ve geçerli bir sunucu içermelidir</string>
     <string name="profile_background_label">Arka Plan</string>
     <string name="profile_choose_background">Arka plan seçin</string>
-    <string name="profile_bg_midnight">Gece Yarısı</string>
-    <string name="profile_bg_ember">Köz</string>
-    <string name="profile_bg_aurora">Aurora</string>
-    <string name="profile_bg_orchid">Orkide</string>
-    <string name="profile_bg_tide">Gelgit</string>
-    <string name="profile_bg_dune">Kumul</string>
-    <string name="profile_bg_nebula">Nebula</string>
-    <string name="profile_bg_monsoon">Muson</string>
-    <string name="profile_bg_obsidian">Obsidyen</string>
     <string name="profile_bg_crystal_onyx">Onyx</string>
     <string name="profile_bg_crystal_silver">Silver</string>
     <string name="profile_bg_crystal_slate">Slate</string>
@@ -276,6 +267,10 @@
     <string name="profile_bg_crystal_amethyst">Amethyst</string>
     <string name="profile_bg_crystal_emerald">Emerald</string>
     <string name="profile_bg_crystal_rosegold">Rose Gold</string>
+    <string name="profile_bg_land_emerald_lake">Zümrüt Göl</string>
+    <string name="profile_bg_land_amber_dunes">Kehribar Kum</string>
+    <string name="profile_bg_land_indigo_fjord">Çivit Fiyort</string>
+    <string name="profile_bg_land_rose_violet_peaks">Sisli Zirveler</string>
     <string name="profile_bg_custom_url_title">Özel görsel URL\'si (HTTPS)</string>
     <string name="profile_bg_custom_url_placeholder">https://example.com/backdrop.jpg</string>
     <string name="profile_pin_optional">4 Haneli Kilit PIN\'i (İsteğe Bağlı)</string>

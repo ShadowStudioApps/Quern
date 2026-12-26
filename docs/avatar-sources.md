@@ -1,25 +1,26 @@
 # Bundled Profile Avatar & Background Sources
 
-All built-in profile avatars in Quern are bundled offline as `256×256` lossy WebP drawables in `app/src/main/res/drawable-nodpi/av_<key>.webp` (66 files, 798.4 KB total). Nothing is downloaded at runtime unless the user explicitly enters a custom `https://` avatar or background image URL.
+All built-in profile avatars in Quern are bundled offline as `256×256` lossy WebP drawables in `app/src/main/res/drawable-nodpi/av_<key>.webp` (62 files, 991.8 KB total). Nothing is downloaded at runtime unless the user explicitly enters a custom `https://` avatar or background image URL.
 
 ---
 
-## 1. Quern Crystal Profile Avatar Set (66 avatars)
-- **Owner**: Shadow Studio (original artwork created for Quern)
-- **Format**: Centred square crop, Lanczos resize to `256×256`, lossy WebP (`quality=85`), full-bleed circular crop (`ContentScale.Crop`, decoded at displayed size).
-- **Compatibility**: Reused keys (`cat`, `fox`, `bear`, `lion`, `unicorn`, `owl`, `penguin`, `dragon`, `koala`, `frog`, `dog`, `panda`, `elephant`, `cow`, `pig`, `wolf`, `robot`, `astronaut`, `elf`, `ghost`, `alien`, `vampire`, `detective`, `ninja`, `viking`, `artist`) switch existing profiles seamlessly; removed keys and older aliases are mapped in `LegacyAvatarKeyMap` inside `ProfileAvatars.kt`. The old aliases `panda`, `ninja` and `gamer` became real avatars in the 66-avatar set.
+## 1. Quern Crystal Profile Avatar Set (62 avatars)
+- **Owner**: Shadow Studio (artwork supplied by the owner for Quern)
+- **Format**: `256×256` lossy WebP, cropped inside the medallion rim, drawn full-bleed in a circle (`ContentScale.Crop`, decoded at displayed size).
+- **Compatibility**: every key a released version could save is either still present or mapped in `LegacyAvatarKeyMap` (`ProfileAvatars.kt`), covered by `ProfileArtworkTest`.
 
-### Animals (22)
-`panther`, `eagle`, `dragon`, `penguin`, `cat`, `fox`, `bear`, `pegasus`, `lion`, `unicorn`, `bunny`, `owl`, `eagle_blue`, `wolf`, `phoenix`, `koala`, `frog`, `dog`, `panda`, `elephant`, `cow`, `pig`
+### Animals (5)
+`red_panda`, `arctic_fox`, `owl_mascot`, `penguin_chick`, `tabby_cat`
 
-### Characters (19)
-`king`, `ruby`, `robot`, `star`, `crystal_head`, `mask_aurora`, `mask_jade`, `lamassu`, `head_crimson`, `astronaut`, `mask_ruby`, `elf`, `wizard`, `ghost`, `alien`, `vampire`, `detective`, `ninja`, `viking`
+### Characters (20)
+`gold_robot`, `green_alien`, `hooded_assassin`, `gold_king`, `red_diamond`, `blue_crystal_star`, `diamond_man`, `iridescent_mask`, `green_orc`, `blue_winged_assyrian`, `dark_red_robot`, `blue_astronaut`, `red_gem_ring`, `green_elf`, `blue_wizard`, `ghost`, `vampire`, `detective`, `viking`, `crowned_purple_royal`
 
-### People (25)
-`girl_lilac`, `woman_amethyst`, `boy_mint`, `elder`, `woman_rose`, `man_navy`, `family`, `woman_blue`, `chef`, `artist`, `woman_hijab`, `man_beard`, `girl_apricot`, `man_paprika`, `woman_afro`, `man_flaxen`, `woman_scarlet`, `teen_glasses`, `woman_orchid`, `baseball_cap`, `woman_peacock`, `gamer`, `woman_vanilla`, `punk`, `queen`
+### People (37)
+`teal_bob_girl`, `silver_curls_boy`, `auburn_braid_woman`, `cyan_streak_boy`, `curly_varsity_boy`, `pink_buns_girl`, `silver_beard_man`, `black_hair_star_girl`, `ginger_boy`, `box_braids_woman`, `blue_hair_headphones_boy`, `blonde_ponytail_girl`, `bearded_man`, `curly_gold_headband_girl`, `side_part_boy`, `silver_bun_woman`, `mint_twintails_girl`, `blond_blazer_boy`, `teal_hijab_woman`, `blue_hijab_woman`, `crystal_family`, `blue_ponytail_woman`, `chef`, `artist_woman`, `gold_bearded_man`, `peach_longhair_woman`, `red_beard_man`, `bronze_afro_woman`, `gold_man`, `red_bob_woman`, `silver_glasses_boy`, `purple_curly_woman`, `worker_cap_man`, `teal_hair_woman`, `purple_headphones_boy`, `blonde_crystal_woman`, `flame_hair_man`
 
 ---
 
 ## 2. Quern Serif Monogram & Profile Backgrounds
 - **Owner**: Shadow Studio / Quern
-- **Usage**: Obsidian glass medallion serif Monogram renderer (12 curated glass tints) and built-in profile backgrounds.
+- **Usage**: Obsidian glass medallion serif Monogram renderer (12 curated glass tints).
+- **Backgrounds**: ten bundled WebP wallpapers (six theme wallpapers `crystal_*` and four landscapes `land_*`), each with a `1280×720` and a `720×1280` file (`bg_*.webp`).

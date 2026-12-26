@@ -257,15 +257,6 @@
     <string name="profile_avatar_custom_url_invalid">Link muss mit https:// beginnen und einen gültigen Host enthalten</string>
     <string name="profile_background_label">Hintergrund</string>
     <string name="profile_choose_background">Hintergrund wählen</string>
-    <string name="profile_bg_midnight">Mitternacht</string>
-    <string name="profile_bg_ember">Glut</string>
-    <string name="profile_bg_aurora">Aurora</string>
-    <string name="profile_bg_orchid">Orchidee</string>
-    <string name="profile_bg_tide">Gezeiten</string>
-    <string name="profile_bg_dune">Düne</string>
-    <string name="profile_bg_nebula">Nebula</string>
-    <string name="profile_bg_monsoon">Monsun</string>
-    <string name="profile_bg_obsidian">Obsidian</string>
     <string name="profile_bg_crystal_onyx">Onyx</string>
     <string name="profile_bg_crystal_silver">Silver</string>
     <string name="profile_bg_crystal_slate">Slate</string>
@@ -276,6 +267,10 @@
     <string name="profile_bg_crystal_amethyst">Amethyst</string>
     <string name="profile_bg_crystal_emerald">Emerald</string>
     <string name="profile_bg_crystal_rosegold">Rose Gold</string>
+    <string name="profile_bg_land_emerald_lake">Smaragdsee</string>
+    <string name="profile_bg_land_amber_dunes">Bernsteindünen</string>
+    <string name="profile_bg_land_indigo_fjord">Indigofjord</string>
+    <string name="profile_bg_land_rose_violet_peaks">Nebelgipfel</string>
     <string name="profile_bg_custom_url_title">Eigene Bild-URL (HTTPS)</string>
     <string name="profile_bg_custom_url_placeholder">https://example.com/backdrop.jpg</string>
     <string name="profile_pin_optional">4-stellige Sperr-PIN (optional)</string>

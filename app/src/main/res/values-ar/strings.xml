@@ -257,15 +257,6 @@
     <string name="profile_avatar_custom_url_invalid">يجب أن يبدأ الرابط بـ https:// ويحتوي على نطاق صالح</string>
     <string name="profile_background_label">الخلفية</string>
     <string name="profile_choose_background">اختر خلفية</string>
-    <string name="profile_bg_midnight">منتصف الليل</string>
-    <string name="profile_bg_ember">جمر</string>
-    <string name="profile_bg_aurora">الشفق</string>
-    <string name="profile_bg_orchid">أوركيد</string>
-    <string name="profile_bg_tide">الموج العميق</string>
-    <string name="profile_bg_dune">كثبان</string>
-    <string name="profile_bg_nebula">سديم</string>
-    <string name="profile_bg_monsoon">عاصفة مطر</string>
-    <string name="profile_bg_obsidian">أوبسيديان</string>
     <string name="profile_bg_crystal_onyx">أونيكس</string>
     <string name="profile_bg_crystal_silver">فضي</string>
     <string name="profile_bg_crystal_slate">سليت</string>
@@ -276,6 +267,10 @@
     <string name="profile_bg_crystal_amethyst">جمشت</string>
     <string name="profile_bg_crystal_emerald">زمرد</string>
     <string name="profile_bg_crystal_rosegold">ذهبي وردي</string>
+    <string name="profile_bg_land_emerald_lake">بحيرة زمردية</string>
+    <string name="profile_bg_land_amber_dunes">كثبان العنبر</string>
+    <string name="profile_bg_land_indigo_fjord">مضيق نيلي</string>
+    <string name="profile_bg_land_rose_violet_peaks">قمم ضبابية</string>
     <string name="profile_bg_custom_url_title">رابط خلفية مخصّصة (HTTPS)</string>
     <string name="profile_bg_custom_url_placeholder">https://example.com/backdrop.jpg</string>
     <string name="profile_pin_optional">رمز قفل 4 أرقام (اختياري)</string>
