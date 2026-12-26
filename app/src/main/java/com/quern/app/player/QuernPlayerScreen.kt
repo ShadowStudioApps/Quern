@@ -814,6 +814,7 @@ fun QuernPlayerScreen(
             }
     }
 
+    val nextRefusedText = qString(R.string.toast_playback_failed)
     fun switchEpisode(id: String?, reason: EpisodeReason): Boolean =
         onPlayEpisode(id, reason) {
             exoPlayer.currentPosition.coerceAtLeast(0L) to
@@ -1034,6 +1035,10 @@ fun QuernPlayerScreen(
         }
     }
 
+    // The player listener keeps the first composition's functions, so read the request live.
+    val liveRequest by rememberUpdatedState(request)
+    val liveEpisodeSwitch by rememberUpdatedState(episodeSwitch)
+
     fun handleSourceFailure(
         failingSource: StreamSource,
         errText: String,
@@ -1045,7 +1050,7 @@ fun QuernPlayerScreen(
         }
         failedSourceIds = failedSourceIds + failingSource.id
 
-        if (allowAutoFailover && !isSwitchingSource && request.failoverQueue.isNotEmpty()) {
+        if (allowAutoFailover && !isSwitchingSource && liveRequest.failoverQueue.isNotEmpty()) {
             failoverJob?.cancel()
             failoverJob = scope.launch {
                 isSwitchingSource = true
@@ -1053,9 +1058,9 @@ fun QuernPlayerScreen(
                 errorMessage = null
 
                 while (autoAttemptsUsed < MAX_AUTO_FAILOVER_ATTEMPTS &&
-                    failoverCursor < request.failoverQueue.size
+                    failoverCursor < liveRequest.failoverQueue.size
                 ) {
-                    val candidate = request.failoverQueue[failoverCursor++]
+                    val candidate = liveRequest.failoverQueue[failoverCursor++]
                     if (candidate.id in failedSourceIds || candidate.id == activeStream.id) continue
                     autoAttemptsUsed++
 
@@ -1272,20 +1277,30 @@ fun QuernPlayerScreen(
                             onProgressUpdate(dur, dur, false)
                         }
                         onPlaybackStop(dur, dur)
-                        if (finishEpisodeAndStop) {
-                            exitPlayer(overridePosMs = dur, overrideDurMs = dur)
-                        } else if (!showEpisodes && HomeFeaturesPolicy.shouldAutoPlayNextEpisode(
-                                autoPlaySettingEnabled = settings.autoPlayNext,
-                                hasNextEpisode = !currentReq.nextEpisodeTitle.isNullOrBlank(),
-                                nextEpisodeCancelled = nextEpisodeCancelled,
-                                finishEpisodeAndStop = finishEpisodeAndStop
-                            ) && !nextEpisodeTriggered
+                        val hasNext = !currentReq.nextEpisodeTitle.isNullOrBlank()
+                        when (
+                            EpisodeEndPolicy.decide(
+                                switchingSource = isSwitchingSource || shortDurationRejectedForAttempt,
+                                finishEpisodeAndStop = finishEpisodeAndStop,
+                                episodesPanelOpen = showEpisodes,
+                                switchPending = nextEpisodeTriggered || liveEpisodeSwitch.loadingId != null,
+                                canAutoPlayNext = HomeFeaturesPolicy.shouldAutoPlayNextEpisode(
+                                    autoPlaySettingEnabled = settings.autoPlayNext,
+                                    hasNextEpisode = hasNext,
+                                    nextEpisodeCancelled = nextEpisodeCancelled,
+                                    finishEpisodeAndStop = finishEpisodeAndStop
+                                ),
+                                hasNextEpisode = hasNext
+                            )
                         ) {
-                            nextEpisodeTriggered = switchEpisode(null, EpisodeReason.ENDED)
-                            // A refused switch must not leave a finished player on screen.
-                            if (!nextEpisodeTriggered) exitPlayer(overridePosMs = dur, overrideDurMs = dur)
-                        } else if (!showEpisodes && currentReq.nextEpisodeTitle.isNullOrBlank()) {
-                            showEndOfSeasonCard = true
+                            EpisodeEndAction.WAIT -> Unit
+                            EpisodeEndAction.SEASON_CARD -> showEndOfSeasonCard = true
+                            EpisodeEndAction.EXIT -> exitPlayer(overridePosMs = dur, overrideDurMs = dur)
+                            EpisodeEndAction.PLAY_NEXT -> {
+                                nextEpisodeTriggered = switchEpisode(null, EpisodeReason.ENDED)
+                                // A refused switch must not leave a finished player on screen.
+                                if (!nextEpisodeTriggered) exitPlayer(overridePosMs = dur, overrideDurMs = dur)
+                            }
                         }
                     } else if (!isSwitchingSource && !shortDurationRejectedForAttempt) {
                         exitPlayer(overridePosMs = dur, overrideDurMs = dur)
@@ -2133,6 +2148,7 @@ fun QuernPlayerScreen(
                                 if (episodeSwitch.loadingId == null) {
                                     onUserInteraction()
                                     nextEpisodeTriggered = switchEpisode(null, EpisodeReason.MANUAL)
+                                    if (!nextEpisodeTriggered) seekToast = nextRefusedText
                                 }
                             }
                         )
@@ -2471,6 +2487,8 @@ fun QuernPlayerScreen(
                 LaunchedEffect(ep.id) {
                     delay(4500)
                     onCancelEpisode()
+                    // Next failed after the video had already ended: nothing is left to watch here.
+                    if (exoPlayer.playbackState == Player.STATE_ENDED) exitPlayer()
                 }
             }
         }
@@ -2752,6 +2770,7 @@ fun QuernPlayerScreen(
                                     if (episodeSwitch.loadingId == null) {
                                         onUserInteraction()
                                         nextEpisodeTriggered = switchEpisode(null, EpisodeReason.MANUAL)
+                                    if (!nextEpisodeTriggered) seekToast = nextRefusedText
                                     }
                                 }
                             )

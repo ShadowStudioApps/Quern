@@ -1246,7 +1246,8 @@ class QuernRepository(
         detail: MediaDetail,
         episodeId: String? = null,
         onStreamsUpdated: (List<StreamSource>) -> Unit,
-        onSubtitlesUpdated: (List<SubtitleTrack>) -> Unit
+        onSubtitlesUpdated: (List<SubtitleTrack>) -> Unit,
+        onSubtitlesSettled: () -> Unit = {}
     ) = coroutineScope {
         val item = detail.item
         val mutex = Mutex()
@@ -1308,6 +1309,7 @@ class QuernRepository(
                     onSubtitlesUpdated(mergedSubs)
                 }
             }
+            onSubtitlesSettled()
         }
 
         serverJob.join()
