@@ -1,16 +1,16 @@
 # Bundled Profile Avatar & Background Sources
 
-All built-in profile avatars in Quern are bundled offline as `256×256` lossy WebP drawables in `app/src/main/res/drawable-nodpi/av_<key>.webp` (62 files, 991.8 KB total). Nothing is downloaded at runtime unless the user explicitly enters a custom `https://` avatar or background image URL.
+All built-in profile avatars in Quern are bundled offline as `256×256` lossy WebP drawables in `app/src/main/res/drawable-nodpi/av_<key>.webp` (84 files, 1255.0 KB total). Nothing is downloaded at runtime unless the user explicitly enters a custom `https://` avatar or background image URL.
 
 ---
 
-## 1. Quern Crystal Profile Avatar Set (62 avatars)
+## 1. Quern Crystal Profile Avatar Set (84 avatars)
 - **Owner**: Shadow Studio (artwork supplied by the owner for Quern)
 - **Format**: `256×256` lossy WebP, cropped inside the medallion rim, drawn full-bleed in a circle (`ContentScale.Crop`, decoded at displayed size).
 - **Compatibility**: every key a released version could save is either still present or mapped in `LegacyAvatarKeyMap` (`ProfileAvatars.kt`), covered by `ProfileArtworkTest`.
 
-### Animals (5)
-`red_panda`, `arctic_fox`, `owl_mascot`, `penguin_chick`, `tabby_cat`
+### Animals (27)
+`red_panda`, `arctic_fox`, `owl_mascot`, `penguin_chick`, `tabby_cat`, `panther`, `eagle`, `dragon`, `penguin`, `cat`, `fox`, `bear`, `pegasus`, `lion`, `unicorn`, `bunny`, `owl`, `eagle_blue`, `wolf`, `phoenix`, `koala`, `frog`, `dog`, `panda`, `elephant`, `cow`, `pig`
 
 ### Characters (20)
 `gold_robot`, `green_alien`, `hooded_assassin`, `gold_king`, `red_diamond`, `blue_crystal_star`, `diamond_man`, `iridescent_mask`, `green_orc`, `blue_winged_assyrian`, `dark_red_robot`, `blue_astronaut`, `red_gem_ring`, `green_elf`, `blue_wizard`, `ghost`, `vampire`, `detective`, `viking`, `crowned_purple_royal`

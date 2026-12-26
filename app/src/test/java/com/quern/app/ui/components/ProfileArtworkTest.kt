@@ -24,6 +24,13 @@ class ProfileArtworkTest {
     }
 
     @Test
+    fun animalKeysFromEarlierVersionsShowTheirOwnAnimalAgain() {
+        listOf("panther", "eagle", "dragon", "penguin", "cat", "fox", "bear", "pegasus", "lion", "unicorn", "bunny", "owl", "eagle_blue", "wolf", "phoenix", "koala", "frog", "dog", "panda", "elephant", "cow", "pig").forEach { key ->
+            assertEquals(key, profileAvatarFor(key)?.key)
+        }
+    }
+
+    @Test
     fun anyChosenWallpaperCountsAsCustom() {
         ProfileBackgroundSet.forEach { preset ->
             assertTrue(preset.key, profile(preset.key).hasCustomBackground())
