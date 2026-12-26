@@ -304,7 +304,9 @@ private class OffsetSubtitleParserFactory(
                 output: Consumer<CuesWithTiming>
             ) {
                 val shiftUs = offsetMsRef.get() * 1000L
-                inner.parse(data, offset, length, outputOptions) { cues ->
+                val utf8 = SubtitleCharset.toUtf8(data, offset, length, format.language)
+                val bytes = utf8 ?: data
+                inner.parse(bytes, if (utf8 == null) offset else 0, utf8?.size ?: length, outputOptions) { cues ->
                     val shiftedStart = if (cues.startTimeUs == C.TIME_UNSET) {
                         C.TIME_UNSET
                     } else {
@@ -1170,6 +1172,20 @@ fun QuernPlayerScreen(
         exoPlayer.trackSelectionParameters = savedParams
         exoPlayer.prepare()
         exoPlayer.playWhenReady = wasPlaying
+    }
+
+    // Subtitles can arrive after playback started (direct resume); attach them at the same position.
+    var attachedSubtitles by remember(request.sessionId) { mutableStateOf(request.externalSubtitles) }
+    LaunchedEffect(request.sessionId, request.externalSubtitles) {
+        if (request.externalSubtitles == attachedSubtitles) return@LaunchedEffect
+        attachedSubtitles = request.externalSubtitles
+        val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val playWhenReady = exoPlayer.playWhenReady
+        val savedParams = exoPlayer.trackSelectionParameters
+        exoPlayer.setMediaItem(buildExoMediaItemFor(activeStream), resumePos)
+        exoPlayer.trackSelectionParameters = savedParams
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = playWhenReady
     }
 
     // Dedicated LoudnessEnhancer lifecycle: released on every audioSessionId change AND when player exits

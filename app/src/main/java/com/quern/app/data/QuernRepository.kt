@@ -1238,6 +1238,18 @@ class QuernRepository(
         addonRepository::fetchAggregatedStreams, addonRepository::fetchAggregatedSubtitles
     )
 
+    /** Subtitles for a title played straight from its saved link, which carries none. */
+    suspend fun resumeSubtitles(progress: WatchProgress): List<SubtitleTrack> {
+        val id = progress.episodeId ?: progress.contentId
+        return when {
+            id.startsWith("dav:") -> emptyList()
+            id.startsWith("srv:") -> withTimeoutOrNull(6_000L) {
+                serverManager.getStreams(id.split(':')[1], id).flatMap { it.subtitles }
+            }.orEmpty()
+            else -> addonRepository.fetchAggregatedSubtitles(progress.type, id, rawType = progress.rawType)
+        }.distinctBy { it.url }
+    }
+
     /**
      * Loads streams progressively as each server/addon responds without blocking on subtitles
      * or the slowest addon.

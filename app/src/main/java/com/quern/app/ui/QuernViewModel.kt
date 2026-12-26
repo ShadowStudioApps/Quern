@@ -1044,6 +1044,7 @@ class QuernViewModel(
     private var pluginStreamsJob: Job? = null
     private var bestSourceJob: Job? = null
     private var resumeMetaJob: Job? = null
+    private var resumeSubtitlesJob: Job? = null
     private var playStreamJob: Job? = null
     private var playNextJob: Job? = null
     private var closePlayerRefreshJob: Job? = null
@@ -2831,6 +2832,17 @@ class QuernViewModel(
             seriesPreference = savedSeriesPref
         )
         _activePlayback.value = request
+
+        // The saved link carries no subtitles; fetch them without delaying playback.
+        resumeSubtitlesJob?.cancel()
+        resumeSubtitlesJob = viewModelScope.launch {
+            val subtitles = runSuspendCatching { repository.resumeSubtitles(progress) }.getOrDefault(emptyList())
+            val active = _activePlayback.value ?: return@launch
+            if (subtitles.isEmpty() || active.sessionId != request.sessionId) return@launch
+            _activePlayback.value = active.copy(
+                externalSubtitles = (active.externalSubtitles + subtitles).distinctBy { it.url }
+            )
+        }
 
         // For direct-resume, hydrate series metadata (and missing title logo) in the background
         // without delaying playback start.
