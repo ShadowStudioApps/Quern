@@ -183,10 +183,13 @@ class SourceStreamGuardTest {
 
     @Test
     fun shortDurationRuleRejectsPlaceholderClipsFor20PlusMinTitles() {
-        // 120-minute movie: 25% is 30 minutes (1,800,000 ms)
+        // 120-minute movie: 25% is 30 minutes, capped at 10 minutes
         assertTrue(SourceStreamGuard.isStreamDurationTooShort(30_000L, expectedRuntimeMinutes = 120))
-        assertTrue(SourceStreamGuard.isStreamDurationTooShort(29 * 60_000L, expectedRuntimeMinutes = 120))
-        assertFalse(SourceStreamGuard.isStreamDurationTooShort(30 * 60_000L, expectedRuntimeMinutes = 120))
+        assertTrue(SourceStreamGuard.isStreamDurationTooShort(10 * 60_000L - 1, expectedRuntimeMinutes = 120))
+        assertFalse(SourceStreamGuard.isStreamDurationTooShort(10 * 60_000L, expectedRuntimeMinutes = 120))
+        // One part of a 140-minute episode split into several files
+        assertFalse(SourceStreamGuard.isStreamDurationTooShort(30 * 60_000L, expectedRuntimeMinutes = 140))
+        assertTrue(SourceStreamGuard.isStreamDurationTooShort(2 * 60_000L, expectedRuntimeMinutes = 140))
         assertFalse(SourceStreamGuard.isStreamDurationTooShort(118 * 60_000L, expectedRuntimeMinutes = 120))
 
         // 20-minute episode: 25% is 5 minutes (300,000 ms)

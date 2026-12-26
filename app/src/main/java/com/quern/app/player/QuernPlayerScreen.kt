@@ -1110,6 +1110,10 @@ fun QuernPlayerScreen(
             return false
         }
         shortDurationRejectedForAttempt = true
+        android.util.Log.w(
+            "QuernPlayer",
+            "Rejected short stream: ${rawDurationMs / 1000}s, expected ${request.expectedRuntimeMinutes} min"
+        )
         exoPlayer.playWhenReady = false
         exoPlayer.stop()
         onPlaybackFailure("SHORT_DURATION_PLACEHOLDER")

@@ -9,6 +9,7 @@ import com.quern.app.domain.model.StreamSource
 object SourceStreamGuard {
     const val MIN_RUNTIME_FOR_DURATION_CHECK_MINUTES = 20
     const val MIN_VALID_DURATION_RATIO = 0.25
+    private const val MAX_PLACEHOLDER_DURATION_MS = 10 * 60_000L
     const val MIN_SUCCESS_PLAYBACK_MS = 60_000L
     const val MIN_SUCCESS_RUNTIME_RATIO = 0.10
     const val MIN_SUCCESS_FLOOR_MS = 15_000L
@@ -123,7 +124,8 @@ object SourceStreamGuard {
 
     /**
      * Returns true when a known runtime is at least 20 minutes and the stream duration is strictly
-     * under 25% of that expected runtime (indicating a short placeholder/error clip).
+     * under 25% of that expected runtime and under 10 minutes (a short placeholder/error clip).
+     * The absolute cap keeps real parts of long episodes that were split into several files.
      */
     fun isStreamDurationTooShort(
         streamDurationMs: Long,
@@ -134,7 +136,8 @@ object SourceStreamGuard {
             return false
         }
         val expectedMs = expectedRuntimeMinutes * 60_000L
-        return streamDurationMs < (expectedMs * MIN_VALID_DURATION_RATIO).toLong()
+        val ratioLimitMs = (expectedMs * MIN_VALID_DURATION_RATIO).toLong()
+        return streamDurationMs < minOf(ratioLimitMs, MAX_PLACEHOLDER_DURATION_MS)
     }
 
     /**
