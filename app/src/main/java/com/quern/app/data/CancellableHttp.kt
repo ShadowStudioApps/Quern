@@ -1,5 +1,11 @@
 package com.quern.app.data
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
@@ -22,4 +28,27 @@ internal suspend fun Call.awaitBodyString(): String? = suspendCancellableCorouti
             continuation.resume(body)
         }
     })
+}
+
+/**
+ * Runs a blocking use of this call so that cancelling the coroutine also cancels the call.
+ * Without it a `withTimeout` around `execute()` waits for OkHttp's own, much longer, timeouts.
+ * Unlike `enqueue`, it adds no per-host queue that would eat into the caller's time budget.
+ */
+internal suspend fun <T> Call.cancellable(block: Call.() -> T): T = coroutineScope {
+    val canceller = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+        try {
+            awaitCancellation()
+        } finally {
+            cancel()
+        }
+    }
+    try {
+        block()
+    } catch (e: IOException) {
+        ensureActive()
+        throw e
+    } finally {
+        canceller.cancel()
+    }
 }

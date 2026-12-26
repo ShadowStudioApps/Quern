@@ -1,5 +1,6 @@
 package com.quern.app.data.debrid
 
+import com.quern.app.data.cancellable
 import com.quern.app.data.runSuspendCatching
 import com.quern.app.domain.model.DebridAccountStatus
 import com.quern.app.domain.model.DebridCloudItem
@@ -58,14 +59,14 @@ class PremiumizeClient(
                     .addQueryParameter("apikey", apiKey)
                 val target = hashes.take(40)
                 target.forEach { urlBuilder.addQueryParameter("items[]", "magnet:?xt=urn:btih:$it") }
-                httpClient.newCall(Request.Builder().url(urlBuilder.build()).build()).execute().use { resp ->
-                    if (!resp.isSuccessful) return@withContext emptySet()
-                    val obj = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
-                    val flags = obj["response"]?.jsonArray ?: return@withContext emptySet()
-                    target.filterIndexed { index, _ ->
-                        flags.getOrNull(index)?.jsonPrimitive?.booleanOrNull == true
-                    }.map { it.lowercase() }.toSet()
-                }
+                val text = httpClient.newCall(Request.Builder().url(urlBuilder.build()).build()).cancellable {
+                    execute().use { resp -> if (resp.isSuccessful) resp.body?.string().orEmpty() else null }
+                } ?: return@withContext emptySet()
+                val obj = json.parseToJsonElement(text).jsonObject
+                val flags = obj["response"]?.jsonArray ?: return@withContext emptySet()
+                target.filterIndexed { index, _ ->
+                    flags.getOrNull(index)?.jsonPrimitive?.booleanOrNull == true
+                }.map { it.lowercase() }.toSet()
             }.getOrDefault(emptySet())
         }
 

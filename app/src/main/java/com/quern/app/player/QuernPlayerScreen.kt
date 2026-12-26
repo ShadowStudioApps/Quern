@@ -337,7 +337,7 @@ fun QuernPlayerScreen(
     watchedEpisodes: Set<String> = emptySet(),
     episodeProgress: Map<String, Float> = emptyMap(),
     episodeSwitch: EpisodeSwitchState = EpisodeSwitchState(),
-    onPlayEpisode: (String?, EpisodeReason, () -> Pair<Long, Long>) -> Unit = { _, _, _ -> },
+    onPlayEpisode: (String?, EpisodeReason, () -> Pair<Long, Long>) -> Boolean = { _, _, _ -> false },
     onCancelEpisode: () -> Unit = {},
     onPreloadNextEpisode: () -> Unit = {},
     onUserInteraction: () -> Unit = {},
@@ -814,12 +814,11 @@ fun QuernPlayerScreen(
             }
     }
 
-    fun switchEpisode(id: String?, reason: EpisodeReason) {
+    fun switchEpisode(id: String?, reason: EpisodeReason): Boolean =
         onPlayEpisode(id, reason) {
             exoPlayer.currentPosition.coerceAtLeast(0L) to
                 (exoPlayer.duration.takeIf { it > 0 } ?: clock.durationMs)
         }
-    }
 
     LaunchedEffect(episodeSwitch.missing) {
         if (episodeSwitch.missing != null) {
@@ -846,8 +845,7 @@ fun QuernPlayerScreen(
                     countdownRemaining = countdownRemaining
                 )
             ) {
-                nextEpisodeTriggered = true
-                switchEpisode(null, EpisodeReason.COUNTDOWN)
+                nextEpisodeTriggered = switchEpisode(null, EpisodeReason.COUNTDOWN)
             }
         }
     }
@@ -1283,8 +1281,9 @@ fun QuernPlayerScreen(
                                 finishEpisodeAndStop = finishEpisodeAndStop
                             ) && !nextEpisodeTriggered
                         ) {
-                            nextEpisodeTriggered = true
-                            switchEpisode(null, EpisodeReason.ENDED)
+                            nextEpisodeTriggered = switchEpisode(null, EpisodeReason.ENDED)
+                            // A refused switch must not leave a finished player on screen.
+                            if (!nextEpisodeTriggered) exitPlayer(overridePosMs = dur, overrideDurMs = dur)
                         } else if (!showEpisodes && currentReq.nextEpisodeTitle.isNullOrBlank()) {
                             showEndOfSeasonCard = true
                         }
@@ -2131,10 +2130,9 @@ fun QuernPlayerScreen(
                             isPrimary = true,
                             modifier = Modifier.focusRequester(nextEpisodePlayFocusRequester),
                             onClick = {
-                                if (!nextEpisodeTriggered) {
+                                if (episodeSwitch.loadingId == null) {
                                     onUserInteraction()
-                                    nextEpisodeTriggered = true
-                                    switchEpisode(null, EpisodeReason.MANUAL)
+                                    nextEpisodeTriggered = switchEpisode(null, EpisodeReason.MANUAL)
                                 }
                             }
                         )
@@ -2445,6 +2443,25 @@ fun QuernPlayerScreen(
             }
         }
 
+        // Sources can take seconds; without this, pressing Next looks like it did nothing.
+        val switchingTo = episodeSwitch.loadingId
+        if (!showEpisodes && switchingTo != null) {
+            Row(
+                modifier = Modifier.align(Alignment.TopCenter).padding(24.dp)
+                    .background(Color.Black.copy(.88f), RoundedCornerShape(12.dp)).padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                val target = episodes.firstOrNull { it.id == switchingTo }
+                Text(
+                    target?.let { "S${it.seasonNumber} E${it.episodeNumber}" }
+                        ?: qString(R.string.a11y_next_episode),
+                    color = Color.White
+                )
+            }
+        }
+
         if (!showEpisodes) {
             episodeSwitch.missing?.let { ep ->
                 Text(qString(R.string.toast_next_episode_missing, ep.seasonNumber, ep.episodeNumber),
@@ -2732,10 +2749,9 @@ fun QuernPlayerScreen(
                                 icon = Icons.Default.SkipNext,
                                 contentDescription = qString(R.string.a11y_next_episode),
                                 onClick = {
-                                    if (!nextEpisodeTriggered) {
+                                    if (episodeSwitch.loadingId == null) {
                                         onUserInteraction()
-                                        nextEpisodeTriggered = true
-                                        switchEpisode(null, EpisodeReason.MANUAL)
+                                        nextEpisodeTriggered = switchEpisode(null, EpisodeReason.MANUAL)
                                     }
                                 }
                             )

@@ -2,6 +2,7 @@ package com.quern.app.data.addons
 
 import com.quern.app.data.PosterArtworkResolver
 import com.quern.app.data.awaitDiscoverPage
+import com.quern.app.data.cancellable
 import com.quern.app.data.runSuspendCatching
 import com.quern.app.domain.model.AddonManifest
 import com.quern.app.domain.model.Episode
@@ -118,9 +119,14 @@ class StremioAddonClient(
 
         runSuspendCatching {
             val call = httpClient.newCall(Request.Builder().url(url).build())
-            val body = if (discover || !search.isNullOrBlank()) call.awaitDiscoverPage() else call.execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext CatalogFetchResult.Failure("HTTP ${resp.code}")
-                resp.body?.string()
+            val body = if (discover || !search.isNullOrBlank()) call.awaitDiscoverPage() else {
+                val (code, text) = call.cancellable {
+                    execute().use { resp ->
+                        resp.code to if (resp.isSuccessful) resp.body?.string() else null
+                    }
+                }
+                if (code !in 200..299) return@withContext CatalogFetchResult.Failure("HTTP $code")
+                text
             }
             if (body == null) return@withContext CatalogFetchResult.Failure("catalog")
             run {
@@ -238,9 +244,11 @@ class StremioAddonClient(
             val encodedId = URLEncoder.encode(id, "UTF-8")
             val url = "${addon.baseUrl}/stream/$stremioType/$encodedId.json"
             runSuspendCatching {
-                httpClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-                    if (!resp.isSuccessful) return@withContext emptyList()
-                    val parsed = json.decodeFromString<StremioStreamResponse>(resp.body?.string().orEmpty())
+                val body = httpClient.newCall(Request.Builder().url(url).build()).cancellable {
+                    execute().use { resp -> if (resp.isSuccessful) resp.body?.string().orEmpty() else null }
+                }
+                body?.let { text ->
+                    val parsed = json.decodeFromString<StremioStreamResponse>(text)
                     parsed.streams.mapIndexedNotNull { idx, dto ->
                         val playableUrl = dto.url?.takeIf { it.isNotBlank() }
                         val hash = dto.infoHash?.takeIf { it.isNotBlank() }
@@ -275,7 +283,7 @@ class StremioAddonClient(
                             addonId = addon.manifest.id
                         )
                     }
-                }
+                }.orEmpty()
             }.getOrDefault(emptyList())
         }
 
@@ -291,9 +299,11 @@ class StremioAddonClient(
             val encodedId = URLEncoder.encode(id, "UTF-8")
             val url = "${addon.baseUrl}/subtitles/$stremioType/$encodedId.json"
             runSuspendCatching {
-                httpClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-                    if (!resp.isSuccessful) return@withContext emptyList()
-                    val parsed = json.decodeFromString<StremioSubtitlesResponse>(resp.body?.string().orEmpty())
+                val body = httpClient.newCall(Request.Builder().url(url).build()).cancellable {
+                    execute().use { resp -> if (resp.isSuccessful) resp.body?.string().orEmpty() else null }
+                }
+                body?.let { text ->
+                    val parsed = json.decodeFromString<StremioSubtitlesResponse>(text)
                     parsed.subtitles.mapIndexed { idx, sub ->
                         SubtitleTrack(
                             id = sub.id ?: "${addon.manifest.id}_extsub_$idx",
@@ -302,7 +312,7 @@ class StremioAddonClient(
                             label = "${sub.lang.uppercase()} • ${addon.manifest.name}"
                         )
                     }
-                }
+                }.orEmpty()
             }.getOrDefault(emptyList())
         }
 

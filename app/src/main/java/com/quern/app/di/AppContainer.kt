@@ -58,15 +58,20 @@ class AppContainer(
         .callTimeout(30, TimeUnit.SECONDS)
         .build()
 
+    /** Debrid calls block while resolving a source, so each one needs its own deadline. */
+    private val debridHttpClient: OkHttpClient = httpClient.newBuilder()
+        .callTimeout(15, TimeUnit.SECONDS)
+        .build()
+
     val vault: SecureVault = SecureVault(context)
     val settingsStore: SettingsStore = SettingsStore(context)
     // Rows saved before profiles were separated move to the profile that is active at upgrade time.
     val database: QuernDatabase = QuernDatabase.build(context, settingsStore.settings.value.activeProfileId)
 
-    val torBoxClient = TorBoxClient(httpClient, json)
-    val realDebridClient = RealDebridClient(httpClient, json)
-    val allDebridClient = AllDebridClient(httpClient, json)
-    val premiumizeClient = PremiumizeClient(httpClient, json)
+    val torBoxClient = TorBoxClient(debridHttpClient, json)
+    val realDebridClient = RealDebridClient(debridHttpClient, json)
+    val allDebridClient = AllDebridClient(debridHttpClient, json)
+    val premiumizeClient = PremiumizeClient(debridHttpClient, json)
 
     val debridManager = DebridManager(
         vault = vault,

@@ -1111,7 +1111,8 @@ class QuernViewModel(
         val failoverQueue: List<StreamSource>
     )
 
-    private var nextEpisodePreloadJob: Job? = null
+    private var nextEpisodePreloadJob: kotlinx.coroutines.Deferred<PreparedNextEpisode?>? = null
+    private var preloadingEpisodes: Pair<String, String>? = null
     private var preparedNextEpisode: PreparedNextEpisode? = null
     private var consecutiveAutoPlayedEpisodes: Int = 0
     private val seriesSkipStore: SeriesSkipStore? by lazy { appContext?.let(::SeriesSkipStore) }
@@ -1203,6 +1204,7 @@ class QuernViewModel(
     private fun cancelNextEpisodePreload() {
         nextEpisodePreloadJob?.cancel()
         nextEpisodePreloadJob = null
+        preloadingEpisodes = null
         preparedNextEpisode = null
     }
 
@@ -1225,9 +1227,11 @@ class QuernViewModel(
             return
         }
 
-        nextEpisodePreloadJob = viewModelScope.launch {
-            val prepared = prepareEpisode(detail, currentEp, nextEp)
-            if (kotlinx.coroutines.currentCoroutineContext().isActive) preparedNextEpisode = prepared
+        preloadingEpisodes = currentEp.id to nextEp.id
+        nextEpisodePreloadJob = viewModelScope.async {
+            prepareEpisode(detail, currentEp, nextEp).also {
+                if (kotlinx.coroutines.currentCoroutineContext().isActive && preloadingEpisodes == (currentEp.id to nextEp.id)) preparedNextEpisode = it
+            }
         }
     }
 
@@ -2428,27 +2432,41 @@ class QuernViewModel(
         _episodeSwitch.value = EpisodeSwitchState()
     }
 
-    fun playEpisode(targetId: String?, reason: EpisodeReason, position: () -> Pair<Long, Long>) {
-        val original = _activePlayback.value ?: return
-        val state = _detailState.value
-        val detail = state.detail ?: return
-        val current = state.selectedEpisode?.takeIf { it.id == original.episodeId } ?: return
+    /** False when nothing was started, so the player can keep its Next controls usable. */
+    fun playEpisode(targetId: String?, reason: EpisodeReason, position: () -> Pair<Long, Long>): Boolean {
+        val original = _activePlayback.value ?: return false
+        // A refused manual press must say so instead of looking dead.
+        fun refuse(): Boolean {
+            if (reason == EpisodeReason.MANUAL) _toastMessage.value = localizedMessage(R.string.toast_playback_failed)
+            return false
+        }
+        val detail = _detailState.value.detail ?: return refuse()
+        val current = detail.episodes.firstOrNull { it.id == original.episodeId } ?: return refuse()
         val target = if (targetId == null) findNextEpisode(detail, current)
             else detail.episodes.firstOrNull { it.id == targetId }
-        if (target == null || !PlayerEpisodes.playable(target, WatchedPolicy.todayIso())) return
-        if (target.id == current.id) return cancelEpisodeChoice()
+        if (target == null || !PlayerEpisodes.playable(target, WatchedPolicy.todayIso())) return refuse()
+        if (target.id == current.id) {
+            cancelEpisodeChoice()
+            return false
+        }
 
         val prepared = preparedNextEpisode?.takeIf {
             it.forEpisodeId == current.id && it.nextEpisode.id == target.id && it.playable.isDirectlyPlayable
         }
+        // A preload already running for this target is finished, not restarted from zero.
+        val inFlight = nextEpisodePreloadJob?.takeIf { it.isActive && preloadingEpisodes == (current.id to target.id) }
+        if (inFlight != null) nextEpisodePreloadJob = null
         cancelNextEpisodePreload()
         val ticket = episodeChoices.advance()
         playNextJob?.cancel()
         _episodeSwitch.value = EpisodeSwitchState(loadingId = target.id)
         fun valid() = episodeChoices.accepts(ticket, original.sessionId, _activePlayback.value?.sessionId)
-        playNextJob = viewModelScope.launch {
+        val job = viewModelScope.launch {
             val ready = runSuspendCatching {
-                val source = prepared ?: prepareEpisode(detail, current, target) ?: return@runSuspendCatching null
+                val source = prepared
+                    ?: inFlight?.let { job -> runSuspendCatching { job.await() }.getOrNull() }
+                    ?: prepareEpisode(detail, current, target)
+                    ?: return@runSuspendCatching null
                 val start = repository.getSavedPositionMs(target.id)
                 if (!valid()) return@runSuspendCatching null
                 val (pos, dur) = position()
@@ -2491,6 +2509,15 @@ class QuernViewModel(
             _episodeSwitch.value = EpisodeSwitchState()
             _activePlayback.value = request
         }
+        playNextJob = job
+        job.invokeOnCompletion {
+            inFlight?.cancel()
+            // Never leave the loading indicator up, which would also keep Next disabled.
+            if (playNextJob === job && _episodeSwitch.value.loadingId != null) {
+                _episodeSwitch.value = EpisodeSwitchState()
+            }
+        }
+        return true
     }
 
     suspend fun resolveStreamForPlayer(stream: StreamSource): StreamSource? =

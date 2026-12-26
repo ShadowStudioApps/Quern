@@ -3,6 +3,7 @@ package com.quern.app.data.debrid
 import com.quern.app.data.arrOrNull
 import com.quern.app.data.asJsonObjectOrNull
 import com.quern.app.data.boolOrNull
+import com.quern.app.data.cancellable
 import com.quern.app.data.intOrNull
 import com.quern.app.data.longOrNull
 import com.quern.app.data.objOrNull
@@ -90,18 +91,17 @@ class TorBoxClient(
                     .url("$BASE_URL/torrents/checkcached?hash=$joined&format=list&list_files=false")
                     .header("Authorization", "Bearer $apiKey")
                     .build()
-                httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@withContext emptySet()
-                    val root = json.parseToJsonElement(resp.body?.string().orEmpty()).asJsonObjectOrNull()
-                        ?: return@withContext emptySet()
-                    val data = root["data"]
-                    when (data) {
-                        is JsonArray -> data.mapNotNull {
-                            it.asJsonObjectOrNull()?.strOrNull("hash")?.lowercase()
-                        }.toSet()
-                        is JsonObject -> data.keys.map { it.lowercase() }.toSet()
-                        else -> emptySet()
-                    }
+                val text = httpClient.newCall(req).cancellable {
+                    execute().use { resp -> if (resp.isSuccessful) resp.body?.string().orEmpty() else null }
+                } ?: return@withContext emptySet()
+                val root = json.parseToJsonElement(text).asJsonObjectOrNull()
+                    ?: return@withContext emptySet()
+                when (val data = root["data"]) {
+                    is JsonArray -> data.mapNotNull {
+                        it.asJsonObjectOrNull()?.strOrNull("hash")?.lowercase()
+                    }.toSet()
+                    is JsonObject -> data.keys.map { it.lowercase() }.toSet()
+                    else -> emptySet()
                 }
             }.getOrDefault(emptySet())
         }
