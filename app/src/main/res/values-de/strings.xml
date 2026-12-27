@@ -839,6 +839,15 @@
     <string name="player_episode_number">Folge %1$d</string>
     <string name="player_now_playing">Läuft gerade</string>
     <string name="player_episode_loading">Folge wird geladen…</string>
+    <string name="player_line_sync">Nach Zeile synchronisieren</string>
+    <string name="player_line_sync_prompt">Drücke die Taste, sobald ein Satz beginnt</string>
+    <string name="player_line_sync_heard">Gehört</string>
+    <string name="player_line_sync_loading">Zeilen werden geladen…</string>
+    <string name="player_line_sync_unavailable">Untertiteldatei konnte nicht gelesen werden</string>
+    <string name="player_line_sync_pick">Welchen Satz hast du gehört?</string>
+    <string name="player_line_sync_none_near">Keine Zeilen in der Nähe dieses Moments</string>
+    <string name="player_line_sync_needs_subtitles">Aktiviere zuerst Untertitel</string>
+    <string name="player_line_sync_addon_only">Funktioniert nur mit Addon-Untertiteln</string>
     <string name="player_watch_credits">Abspann ansehen</string>
     <string name="player_up_next_in">Nächste Folge (%1$d)</string>
     <string name="player_up_next">Nächste Folge</string>

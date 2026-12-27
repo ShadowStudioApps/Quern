@@ -839,6 +839,15 @@
     <string name="player_episode_number">Épisode %1$d</string>
     <string name="player_now_playing">En cours</string>
     <string name="player_episode_loading">Chargement de l’épisode…</string>
+    <string name="player_line_sync">Synchroniser par réplique</string>
+    <string name="player_line_sync_prompt">Appuyez dès qu\'une phrase commence</string>
+    <string name="player_line_sync_heard">Entendue</string>
+    <string name="player_line_sync_loading">Chargement des répliques…</string>
+    <string name="player_line_sync_unavailable">Impossible de lire ce fichier de sous-titres</string>
+    <string name="player_line_sync_pick">Quelle phrase avez-vous entendue ?</string>
+    <string name="player_line_sync_none_near">Aucune réplique proche de ce moment</string>
+    <string name="player_line_sync_needs_subtitles">Activez d\'abord les sous-titres</string>
+    <string name="player_line_sync_addon_only">Fonctionne uniquement avec les sous-titres d\'extensions</string>
     <string name="player_watch_credits">Voir le générique</string>
     <string name="player_up_next_in">Épisode suivant (%1$d)</string>
     <string name="player_up_next">Épisode suivant</string>

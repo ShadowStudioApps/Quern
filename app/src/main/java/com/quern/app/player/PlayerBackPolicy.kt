@@ -5,6 +5,7 @@ enum class PlayerBackAction {
     CANCEL_SEEK_PREVIEW,
     EXIT_FROM_STILL_WATCHING,
     CLOSE_SUBTITLE_SYNC_BAR,
+    CLOSE_LINE_SYNC,
     CLOSE_WATCH_TOGETHER_DIALOG,
     CLOSE_SWITCH_SOURCE_DIALOG,
     CLOSE_ENGINE_DIALOG,
@@ -24,6 +25,7 @@ data class PlayerBackState(
     val showStillWatchingDialog: Boolean = false,
     val showEndOfSeasonCard: Boolean = false,
     val showSubtitleSyncBar: Boolean = false,
+    val showLineSync: Boolean = false,
     val showWatchTogetherDialog: Boolean = false,
     val showSwitchSourceDialog: Boolean = false,
     val showEngineDialog: Boolean = false,
@@ -46,6 +48,7 @@ object PlayerBackPolicy {
         state.isSeekPreviewActive -> PlayerBackAction.CANCEL_SEEK_PREVIEW
         state.showStillWatchingDialog -> PlayerBackAction.EXIT_FROM_STILL_WATCHING
         state.showSubtitleSyncBar -> PlayerBackAction.CLOSE_SUBTITLE_SYNC_BAR
+        state.showLineSync -> PlayerBackAction.CLOSE_LINE_SYNC
         state.showWatchTogetherDialog -> PlayerBackAction.CLOSE_WATCH_TOGETHER_DIALOG
         state.showSwitchSourceDialog -> PlayerBackAction.CLOSE_SWITCH_SOURCE_DIALOG
         state.showEngineDialog -> PlayerBackAction.CLOSE_ENGINE_DIALOG
@@ -97,8 +100,11 @@ object PlayerBackPolicy {
     fun subtitleBottomPaddingFraction(
         controlsVisible: Boolean,
         hasVisibleSkipOverlay: Boolean,
-        defaultFraction: Float
+        defaultFraction: Float,
+        timingBarVisible: Boolean = false
     ): Float = when {
+        // The line being timed must stay readable above the timing bar.
+        timingBarVisible -> 0.35f
         !controlsVisible -> defaultFraction
         hasVisibleSkipOverlay -> 0.35f
         else -> 0.25f

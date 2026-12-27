@@ -851,6 +851,15 @@
     <string name="player_episode_number">الحلقة %1$d</string>
     <string name="player_now_playing">قيد التشغيل الآن</string>
     <string name="player_episode_loading">جاري تحميل الحلقة…</string>
+    <string name="player_line_sync">مزامنة بالسطر</string>
+    <string name="player_line_sync_prompt">اضغط الزر أول ما تبدأ جملة تسمعها</string>
+    <string name="player_line_sync_heard">سمعتها</string>
+    <string name="player_line_sync_loading">جاري تحميل الأسطر…</string>
+    <string name="player_line_sync_unavailable">تعذّرت قراءة ملف الترجمة</string>
+    <string name="player_line_sync_pick">أي جملة سمعت؟</string>
+    <string name="player_line_sync_none_near">لا توجد أسطر قريبة من هذا الوقت</string>
+    <string name="player_line_sync_needs_subtitles">شغّل الترجمة أولاً</string>
+    <string name="player_line_sync_addon_only">تعمل مع ترجمة الإضافات فقط</string>
     <string name="player_watch_credits">مشاهدة الشارة</string>
     <string name="player_up_next_in">الحلقة التالية (%1$d)</string>
     <string name="player_up_next">الحلقة التالية</string>

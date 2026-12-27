@@ -489,6 +489,27 @@ class AddonRepository(
         }.awaitAll().flatten().distinctBy { it.url }
     }
 
+    /** Subtitles for the exact file being played; addons that ignore the hint answer as usual. */
+    suspend fun fetchMatchedSubtitles(
+        type: MediaType,
+        id: String,
+        stream: StreamSource,
+        rawType: String? = null
+    ): List<SubtitleTrack> = coroutineScope {
+        val stremioType = rawType?.takeIf { it.isNotBlank() } ?: type.stremioValue
+        val addons = getEnabledAddons().filter { it.manifest.supportsResource("subtitles", stremioType, id) }
+        if (addons.isEmpty()) return@coroutineScope emptyList()
+        val hint = client.subtitleFileHint(stream)
+        if (hint.extraSegment().isEmpty()) return@coroutineScope emptyList()
+        addons.map { addon ->
+            async {
+                withTimeoutOrNull(6_000L) {
+                    client.fetchSubtitles(addon, type, id, rawType = rawType, hint = hint)
+                }.orEmpty()
+            }
+        }.awaitAll().flatten().distinctBy { it.url }
+    }
+
     private fun AddonEntity.toInstalledAddon(): InstalledAddon? = runCatching {
         InstalledAddon(
             manifestUrl = manifestUrl,

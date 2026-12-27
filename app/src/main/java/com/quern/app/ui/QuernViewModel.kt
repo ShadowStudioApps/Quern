@@ -53,6 +53,10 @@ import com.quern.app.data.SourceStreamGuard
 import com.quern.app.data.WatchedPolicy
 import com.quern.app.data.runSuspendCatching
 import com.quern.app.data.addons.AddonHealthResult
+import com.quern.app.data.addons.MatchedSubtitlePolicy
+import com.quern.app.data.addons.SubtitleFileMatch
+import com.quern.app.domain.model.SubtitleLanguage
+import kotlinx.coroutines.Deferred
 import com.quern.app.data.companion.CompanionApprovalRequest
 import com.quern.app.data.companion.CompanionSessionState
 import com.quern.app.data.companion.DeviceLinkSessionState
@@ -62,6 +66,7 @@ import com.quern.app.data.local.SeriesPreference
 import com.quern.app.data.local.SeriesPreferenceStore
 import com.quern.app.data.local.SeriesSkipStore
 import com.quern.app.data.local.SeriesSkipTimings
+import com.quern.app.data.local.SubtitleDelayStore
 import com.quern.app.data.local.SettingsStore
 import com.quern.app.data.plugins.PendingPluginRepoPreview
 import com.quern.app.data.plugins.PluginRefreshOutcome
@@ -160,6 +165,9 @@ data class DetailUiState(
     val recommendationsLoaded: Boolean = false,
     val episodesSource: String = ""
 )
+
+/** How long starting playback may wait for file-matched subtitles. */
+private const val MATCHED_SUBTITLE_WAIT_MS = 2_000L
 
 class QuernViewModel(
     val repository: QuernRepository,
@@ -446,6 +454,7 @@ class QuernViewModel(
         searchCoordinator.resetAll()
         seriesPreferenceStore?.clearAll()
         seriesSkipStore?.clearAll()
+        subtitleDelayStore?.clearAll()
         repository.clearCodecMemory()
         releaseNotifier?.clearDedupState()
         _cloudItems.value = emptyList()
@@ -1122,6 +1131,13 @@ class QuernViewModel(
     private var consecutiveAutoPlayedEpisodes: Int = 0
     private val seriesSkipStore: SeriesSkipStore? by lazy { appContext?.let(::SeriesSkipStore) }
     private val seriesPreferenceStore: SeriesPreferenceStore? by lazy { appContext?.let(::SeriesPreferenceStore) }
+    private val subtitleDelayStore: SubtitleDelayStore? by lazy { appContext?.let(::SubtitleDelayStore) }
+
+    /** Keeps the timing picked in the player for this movie or episode. */
+    fun saveSubtitleOffset(contentId: String, offsetMs: Long) {
+        val default = settingsStore.settings.value.defaultSubtitleOffsetMs
+        subtitleDelayStore?.save(activeProfileId(), contentId, offsetMs.takeIf { it != default })
+    }
 
     private fun activeProfileId(): String =
         settingsStore.settings.value.activeProfileId.ifBlank { "default" }
@@ -1235,7 +1251,15 @@ class QuernViewModel(
         preloadingEpisodes = currentEp.id to nextEp.id
         nextEpisodePreloadJob = viewModelScope.async {
             prepareEpisode(detail, currentEp, nextEp).also {
-                if (kotlinx.coroutines.currentCoroutineContext().isActive && preloadingEpisodes == (currentEp.id to nextEp.id)) preparedNextEpisode = it
+                if (kotlinx.coroutines.currentCoroutineContext().isActive && preloadingEpisodes == (currentEp.id to nextEp.id)) {
+                    preparedNextEpisode = it
+                    // Ask for this file's subtitles now, so switching does not wait for them.
+                    it?.takeIf { next -> next.playable.isDirectlyPlayable }?.let { next ->
+                        matchedSubtitles(
+                            buildPlaybackRequest(detail, nextEp, next.playable, next.streams, next.failoverQueue, next.subtitles, 0L)
+                        )
+                    }
+                }
             }
         }
     }
@@ -1363,6 +1387,7 @@ class QuernViewModel(
             viewModelScope.launch {
                 removed.forEach { pid ->
                     seriesPreferenceStore?.clearProfile(pid)
+                    subtitleDelayStore?.clearProfile(pid)
                     runSuspendCatching { repository.deleteProfileData(pid) }
                 }
             }
@@ -2222,7 +2247,8 @@ class QuernViewModel(
             pauseForStillWatching = pauseForStillWatching,
             episodeIntroTimings = savedIntroTimings,
             seriesIntroTimings = savedSeriesIntroTimings,
-            seriesPreference = savedSeriesPref
+            seriesPreference = savedSeriesPref,
+            savedSubtitleOffsetMs = subtitleDelayStore?.get(activeProfileId(), contentKey)
         )
     }
 
@@ -2267,17 +2293,23 @@ class QuernViewModel(
                     addonId = stream.addonId
                 )
 
-                _activePlayback.value = buildPlaybackRequest(
-                    detail = detail,
-                    ep = ep,
-                    stream = playable,
-                    availableSources = state.streams,
-                    failoverQueue = failoverQueue,
-                    externalSubtitles = state.subtitles,
-                    startPositionMs = savedPos
+                _detailState.value = _detailState.value.copy(resolvingStreamId = stream.id)
+                val request = withMatchedSubtitles(
+                    buildPlaybackRequest(
+                        detail = detail,
+                        ep = ep,
+                        stream = playable,
+                        availableSources = state.streams,
+                        failoverQueue = failoverQueue,
+                        externalSubtitles = state.subtitles,
+                        startPositionMs = savedPos
+                    )
                 )
+                _detailState.value = _detailState.value.copy(resolvingStreamId = null)
+                _activePlayback.value = request
                 // A source can be picked before the subtitle addons have answered.
                 addLateSubtitles(state.sessionId, ep?.id)
+                attachMatchedSubtitlesLate()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -2398,15 +2430,18 @@ class QuernViewModel(
                 val contentKey = ep?.id ?: detail.item.id
                 val startPos = if (startOver) 0L else repository.getSavedPositionMs(contentKey)
 
-                _activePlayback.value = buildPlaybackRequest(
-                    detail = detail,
-                    ep = ep,
-                    stream = playable,
-                    availableSources = state.streams,
-                    failoverQueue = failoverQueue,
-                    externalSubtitles = state.subtitles,
-                    startPositionMs = startPos
+                _activePlayback.value = withMatchedSubtitles(
+                    buildPlaybackRequest(
+                        detail = detail,
+                        ep = ep,
+                        stream = playable,
+                        availableSources = state.streams,
+                        failoverQueue = failoverQueue,
+                        externalSubtitles = state.subtitles,
+                        startPositionMs = startPos
+                    )
                 )
+                attachMatchedSubtitlesLate()
                 if (streamsJob?.isActive == true) addLateSources(detail, chosenOriginal, failedDuringSelection)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -2419,6 +2454,62 @@ class QuernViewModel(
                         resolvingStreamId = null
                     )
                 }
+            }
+        }
+    }
+
+    /** File-matched subtitle requests, one per title and stream link. */
+    private val matchedSubtitleRequests = LinkedHashMap<String, Deferred<List<SubtitleTrack>>>()
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun matchedSubtitles(request: PlaybackRequest, retryEmpty: Boolean = true): Deferred<List<SubtitleTrack>>? {
+        if (settingsStore.settings.value.subtitleLanguage == SubtitleLanguage.OFF) return null
+        if (!SubtitleFileMatch.isEligible(request.stream, request.contentId)) return null
+        val id = request.episodeId ?: request.imdbId?.takeIf { it.isNotBlank() } ?: request.contentId
+        val key = "$id|${request.stream.url}"
+        matchedSubtitleRequests[key]?.let { cached ->
+            // An empty answer may have been a failure, so a new playback asks again.
+            if (!retryEmpty || !cached.isCompleted || cached.getCompleted().isNotEmpty()) return cached
+            matchedSubtitleRequests.remove(key)
+        }
+        while (matchedSubtitleRequests.size >= 8) {
+            matchedSubtitleRequests.remove(matchedSubtitleRequests.keys.first())
+        }
+        return viewModelScope.async {
+            runSuspendCatching {
+                // A saved link to the user's own server carries no origin, so check the address too.
+                val serverUrls = repository.serverManager.servers.first().map { it.baseUrl }
+                if (SubtitleFileMatch.isServedBy(request.stream.url.orEmpty(), serverUrls)) {
+                    emptyList()
+                } else {
+                    repository.addonRepository.fetchMatchedSubtitles(
+                        request.mediaType, id, request.stream, rawType = request.rawType
+                    )
+                }
+            }.getOrDefault(emptyList())
+        }.also { matchedSubtitleRequests[key] = it }
+    }
+
+    /**
+     * Waits briefly so the matched subtitles are there when playback starts, because adding them
+     * later re-attaches the stream. Slower answers are added by [attachMatchedSubtitlesLate].
+     */
+    private suspend fun withMatchedSubtitles(request: PlaybackRequest): PlaybackRequest {
+        val pending = matchedSubtitles(request) ?: return request
+        val matched = withTimeoutOrNull(MATCHED_SUBTITLE_WAIT_MS) { pending.await() } ?: return request
+        return request.copy(externalSubtitles = MatchedSubtitlePolicy.merge(request.externalSubtitles, matched))
+    }
+
+    private fun attachMatchedSubtitlesLate() {
+        val started = _activePlayback.value ?: return
+        val pending = matchedSubtitles(started, retryEmpty = false) ?: return
+        viewModelScope.launch {
+            val matched = pending.await()
+            val active = _activePlayback.value ?: return@launch
+            if (active.sessionId != started.sessionId || active.stream.url != started.stream.url) return@launch
+            val merged = MatchedSubtitlePolicy.merge(active.externalSubtitles, matched)
+            if (MatchedSubtitlePolicy.changesFirstChoice(active.externalSubtitles, merged)) {
+                _activePlayback.value = active.copy(externalSubtitles = merged)
             }
         }
     }
@@ -2591,10 +2682,13 @@ class QuernViewModel(
                 consecutiveAutoPlayedEpisodes, reason != EpisodeReason.MANUAL,
                 settings.stillWatchingEnabled, settings.stillWatchingEpisodes
             )
-            val request = buildPlaybackRequest(
-                detail, target, source.playable, source.streams, source.failoverQueue,
-                source.subtitles, start, transition.shouldPauseAndPrompt
-            ).copy(switchedEpisode = true)
+            val request = withMatchedSubtitles(
+                buildPlaybackRequest(
+                    detail, target, source.playable, source.streams, source.failoverQueue,
+                    source.subtitles, start, transition.shouldPauseAndPrompt
+                ).copy(switchedEpisode = true)
+            )
+            if (!valid()) return@launch
             consecutiveAutoPlayedEpisodes = transition.nextConsecutiveAutoPlays
             streamsJob?.cancel()
             pluginStreamsJob?.cancel()
@@ -2607,6 +2701,7 @@ class QuernViewModel(
             )
             _episodeSwitch.value = EpisodeSwitchState()
             _activePlayback.value = request
+            attachMatchedSubtitlesLate()
         }
         playNextJob = job
         job.invokeOnCompletion {
@@ -2633,6 +2728,7 @@ class QuernViewModel(
             addonId = stream.addonId
         )
         _activePlayback.value = current.copy(stream = stream)
+        attachMatchedSubtitlesLate()
     }
 
     fun recordPlaybackSourceResult(stream: StreamSource, succeeded: Boolean) {
@@ -2862,19 +2958,26 @@ class QuernViewModel(
             startPositionMs = SourceStreamGuard.effectiveStartPositionMs(progress.positionMs, progress.durationMs),
             episodeIntroTimings = savedIntroTimings,
             seriesIntroTimings = savedSeriesIntroTimings,
-            seriesPreference = savedSeriesPref
+            seriesPreference = savedSeriesPref,
+            savedSubtitleOffsetMs = subtitleDelayStore?.get(activeProfileId(), progress.episodeId ?: progress.contentId)
         )
         _activePlayback.value = request
 
         // The saved link carries no subtitles; fetch them without delaying playback.
         resumeSubtitlesJob?.cancel()
         resumeSubtitlesJob = viewModelScope.launch {
+            val pending = matchedSubtitles(request)
             val subtitles = runSuspendCatching { repository.resumeSubtitles(progress) }.getOrDefault(emptyList())
+            // Both lists in one update, so the stream is re-attached once.
+            val matched = pending?.let { withTimeoutOrNull(MATCHED_SUBTITLE_WAIT_MS) { it.await() } }
             val active = _activePlayback.value ?: return@launch
-            if (subtitles.isEmpty() || active.sessionId != request.sessionId) return@launch
-            _activePlayback.value = active.copy(
-                externalSubtitles = (active.externalSubtitles + subtitles).distinctBy { it.url }
+            if (active.sessionId != request.sessionId) return@launch
+            val merged = MatchedSubtitlePolicy.merge(
+                (active.externalSubtitles + subtitles).distinctBy { it.url },
+                matched.orEmpty()
             )
+            if (merged != active.externalSubtitles) _activePlayback.value = active.copy(externalSubtitles = merged)
+            if (matched == null) attachMatchedSubtitlesLate()
         }
 
         // For direct-resume, hydrate series metadata (and missing title logo) in the background

@@ -839,6 +839,15 @@
     <string name="player_episode_number">Episodio %1$d</string>
     <string name="player_now_playing">En reproducción</string>
     <string name="player_episode_loading">Cargando episodio…</string>
+    <string name="player_line_sync">Sincronizar por línea</string>
+    <string name="player_line_sync_prompt">Pulsa el botón justo cuando empiece una frase</string>
+    <string name="player_line_sync_heard">La oí</string>
+    <string name="player_line_sync_loading">Cargando líneas…</string>
+    <string name="player_line_sync_unavailable">No se pudo leer el archivo de subtítulos</string>
+    <string name="player_line_sync_pick">¿Qué frase oíste?</string>
+    <string name="player_line_sync_none_near">No hay líneas cerca de este momento</string>
+    <string name="player_line_sync_needs_subtitles">Activa primero los subtítulos</string>
+    <string name="player_line_sync_addon_only">Solo funciona con subtítulos de complementos</string>
     <string name="player_watch_credits">Ver créditos</string>
     <string name="player_up_next_in">Siguiente episodio (%1$d)</string>
     <string name="player_up_next">Siguiente episodio</string>

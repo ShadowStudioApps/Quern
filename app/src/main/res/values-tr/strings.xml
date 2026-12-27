@@ -839,6 +839,15 @@
     <string name="player_episode_number">Bölüm %1$d</string>
     <string name="player_now_playing">Şimdi oynatılıyor</string>
     <string name="player_episode_loading">Bölüm yükleniyor…</string>
+    <string name="player_line_sync">Satıra göre eşitle</string>
+    <string name="player_line_sync_prompt">Bir cümle başladığı anda düğmeye basın</string>
+    <string name="player_line_sync_heard">Duydum</string>
+    <string name="player_line_sync_loading">Satırlar yükleniyor…</string>
+    <string name="player_line_sync_unavailable">Altyazı dosyası okunamadı</string>
+    <string name="player_line_sync_pick">Hangi cümleyi duydunuz?</string>
+    <string name="player_line_sync_none_near">Bu ana yakın satır yok</string>
+    <string name="player_line_sync_needs_subtitles">Önce altyazıları açın</string>
+    <string name="player_line_sync_addon_only">Yalnızca eklenti altyazılarıyla çalışır</string>
     <string name="player_watch_credits">Jeneriği izle</string>
     <string name="player_up_next_in">Sonraki bölüm (%1$d)</string>
     <string name="player_up_next">Sonraki bölüm</string>

@@ -280,7 +280,9 @@ class StremioAddonClient(
                             isCached = playableUrl != null,
                             sizeBytes = dto.behaviorHints?.videoSize,
                             subtitles = subs,
-                            addonId = addon.manifest.id
+                            addonId = addon.manifest.id,
+                            fileName = dto.behaviorHints?.filename,
+                            videoHash = dto.behaviorHints?.videoHash
                         )
                     }
                 }.orEmpty()
@@ -291,13 +293,14 @@ class StremioAddonClient(
         addon: InstalledAddon,
         type: MediaType,
         id: String,
-        rawType: String? = null
+        rawType: String? = null,
+        hint: SubtitleFileHint? = null
     ): List<SubtitleTrack> =
         withContext(Dispatchers.IO) {
             val stremioType = rawType?.takeIf { it.isNotBlank() } ?: type.stremioValue
             if (!addon.manifest.supportsResource("subtitles", stremioType, id)) return@withContext emptyList()
             val encodedId = URLEncoder.encode(id, "UTF-8")
-            val url = "${addon.baseUrl}/subtitles/$stremioType/$encodedId.json"
+            val url = "${addon.baseUrl}/subtitles/$stremioType/$encodedId${hint?.extraSegment().orEmpty()}.json"
             runSuspendCatching {
                 val body = httpClient.newCall(Request.Builder().url(url).build()).cancellable {
                     execute().use { resp -> if (resp.isSuccessful) resp.body?.string().orEmpty() else null }
@@ -315,6 +318,10 @@ class StremioAddonClient(
                 }.orEmpty()
             }.getOrDefault(emptyList())
         }
+
+    /** Reads what identifies this stream's file, for a subtitles request. */
+    suspend fun subtitleFileHint(stream: StreamSource): SubtitleFileHint =
+        SubtitleFileMatch.hintFor(httpClient, stream)
 
     private fun extractQualityBadges(text: String): List<String> {
         val badges = mutableListOf<String>()

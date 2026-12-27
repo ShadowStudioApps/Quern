@@ -128,7 +128,10 @@ data class StreamSource(
     val isCached: Boolean = false,
     val sizeBytes: Long? = null,
     val subtitles: List<SubtitleTrack> = emptyList(),
-    val addonId: String? = null
+    val addonId: String? = null,
+    /** File name and video hash the addon reported, used to match subtitles. */
+    val fileName: String? = null,
+    val videoHash: String? = null
 ) {
     val isDirectlyPlayable: Boolean
         get() = !url.isNullOrBlank()

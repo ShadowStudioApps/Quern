@@ -190,6 +190,7 @@ import com.quern.app.domain.model.PlayerEngine
 import com.quern.app.domain.model.StreamSource
 import com.quern.app.domain.model.SubtitleLanguage
 import com.quern.app.domain.model.SubtitleTrack
+import com.quern.app.data.runSuspendCatching
 import com.quern.app.ui.components.QuernBrandMark
 import com.quern.app.ui.components.tvClickable
 import com.quern.app.ui.components.bidiIsolate
@@ -236,7 +237,9 @@ data class PlaybackRequest(
     val pauseForStillWatching: Boolean = false,
     val episodeIntroTimings: SeriesSkipTimings? = null,
     val seriesIntroTimings: SeriesSkipTimings? = null,
-    val seriesPreference: SeriesPreference? = null
+    val seriesPreference: SeriesPreference? = null,
+    /** Subtitle timing chosen earlier for this movie or episode; null follows the default. */
+    val savedSubtitleOffsetMs: Long? = null
 )
 
 @Stable
@@ -363,6 +366,7 @@ fun QuernPlayerScreen(
     onFetchAutoSkipSegments: suspend () -> DetectedSkipSegments? = { null },
     onResolveStream: suspend (StreamSource) -> StreamSource? = { it.takeIf { s -> s.isDirectlyPlayable } },
     onActiveStreamChanged: (StreamSource) -> Unit = {},
+    onSubtitleOffsetChanged: (contentId: String, offsetMs: Long) -> Unit = { _, _ -> },
     onRecordSourceResult: (StreamSource, Boolean) -> Unit = { _, _ -> },
     onFirstFrameRendered: () -> Unit = {},
     onSourceSwitched: (isAutoFailover: Boolean) -> Unit = {},
@@ -378,6 +382,8 @@ fun QuernPlayerScreen(
     var engineNotice by remember { mutableStateOf<String?>(null) }
     var seekToast by remember(request.sessionId) { mutableStateOf<String?>(null) }
 
+    val lineSyncNeedsSubtitlesText = qString(R.string.player_line_sync_needs_subtitles)
+    val lineSyncAddonOnlyText = qString(R.string.player_line_sync_addon_only)
     val switchedSourceText = qString(R.string.player_switched_source)
     val switchingSourceText = qString(R.string.player_switching_source)
     val failoverExhaustedText = qString(R.string.player_failover_exhausted)
@@ -496,6 +502,13 @@ fun QuernPlayerScreen(
     var switchDialogNotice by remember(request.sessionId) { mutableStateOf<String?>(null) }
     var resolvingManualSourceId by remember(request.sessionId) { mutableStateOf<String?>(null) }
     var showSubtitleSyncBar by remember { mutableStateOf(false) }
+    // Sync by line: mark a heard sentence, then pick it from the loaded subtitle.
+    var lineSyncStep by remember { mutableStateOf<LineSyncStep?>(null) }
+    var lineSyncTrack by remember { mutableStateOf<SubtitleTrack?>(null) }
+    var lineSyncLines by remember { mutableStateOf<SubtitleLines>(SubtitleLines.Loading) }
+    var lineSyncHeardMs by remember { mutableLongStateOf(0L) }
+    var lineSyncResume by remember { mutableStateOf(true) }
+    val lineSyncFocusRequester = remember { FocusRequester() }
     var showPlaybackInfo by remember(request.sessionId) { mutableStateOf(false) }
     var exitBackPromptAtMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
     var seekPreview by remember(request.sessionId, activeStream.url) { mutableStateOf(SeekPreviewState()) }
@@ -540,8 +553,21 @@ fun QuernPlayerScreen(
         }
     }
 
-    LaunchedEffect(controlsVisible, showSubtitleSyncBar, showPlaybackInfo, errorMessage) {
-        if (controlsVisible || showSubtitleSyncBar || showPlaybackInfo || errorMessage != null) {
+    LaunchedEffect(request.sessionId) {
+        lineSyncStep = null
+        lineSyncTrack = null
+    }
+    LaunchedEffect(lineSyncTrack) {
+        val track = lineSyncTrack ?: return@LaunchedEffect
+        lineSyncLines = SubtitleLines.Loading
+        val lines = runSuspendCatching {
+            loadSubtitleLines(createStreamDataSource(okHttpClient, activeStream), track)
+        }.getOrNull()
+        lineSyncLines = if (lines.isNullOrEmpty()) SubtitleLines.Unavailable else SubtitleLines.Ready(lines)
+    }
+
+    LaunchedEffect(controlsVisible, showSubtitleSyncBar, lineSyncStep, showPlaybackInfo, errorMessage) {
+        if (controlsVisible || showSubtitleSyncBar || lineSyncStep != null || showPlaybackInfo || errorMessage != null) {
             exitBackPromptAtMs = null
         }
     }
@@ -561,9 +587,10 @@ fun QuernPlayerScreen(
     }
     var pendingTrackReapply by remember(request.sessionId) { mutableStateOf(false) }
     val seekStepMs = settings.seekStepSeconds.coerceIn(5, 30) * 1000L
-    val subtitleOffsetRef = remember(request.sessionId) { AtomicLong(settings.defaultSubtitleOffsetMs) }
-    var subtitleOffsetMs by remember(request.sessionId) { mutableLongStateOf(settings.defaultSubtitleOffsetMs) }
-    var appliedSubtitleOffsetMs by remember(request.sessionId) { mutableLongStateOf(settings.defaultSubtitleOffsetMs) }
+    val startingSubtitleOffsetMs = request.savedSubtitleOffsetMs ?: settings.defaultSubtitleOffsetMs
+    val subtitleOffsetRef = remember(request.sessionId) { AtomicLong(startingSubtitleOffsetMs) }
+    var subtitleOffsetMs by remember(request.sessionId) { mutableLongStateOf(startingSubtitleOffsetMs) }
+    var appliedSubtitleOffsetMs by remember(request.sessionId) { mutableLongStateOf(startingSubtitleOffsetMs) }
 
     var recapDismissed by remember(request.sessionId) { mutableStateOf(false) }
     var introDismissed by remember(request.sessionId) { mutableStateOf(false) }
@@ -578,7 +605,7 @@ fun QuernPlayerScreen(
     val anyDialogOpen = showEpisodes || showAudioDialog || showSubtitleDialog || showSpeedDialog ||
         showEngineDialog || showSwitchSourceDialog ||
         showStillWatchingDialog || showWatchTogetherDialog || showEndOfSeasonCard
-    val anyModalOpen = anyDialogOpen || showSubtitleSyncBar
+    val anyModalOpen = anyDialogOpen || showSubtitleSyncBar || lineSyncStep != null
 
     var detectedRecapStartMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
     var detectedRecapEndMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
@@ -664,7 +691,8 @@ fun QuernPlayerScreen(
     val effectiveRecapEndMs = effectiveSegments.recapEndMs
     val showSkipRecap by remember(settings.skipIntroEnabled, effectiveRecapStartMs, effectiveRecapEndMs) {
         derivedStateOf {
-            val blocking = showEpisodes || showSubtitleSyncBar || showWatchTogetherDialog || showStillWatchingDialog
+            val blocking = showEpisodes || showSubtitleSyncBar || lineSyncStep != null ||
+                showWatchTogetherDialog || showStillWatchingDialog
             SkipSegmentPolicy.shouldShowSkipRecap(
                 skipIntroEnabled = settings.skipIntroEnabled,
                 isPlaying = isPlaying,
@@ -679,7 +707,8 @@ fun QuernPlayerScreen(
     val effectiveIntroEndMs = effectiveSegments.introEndMs
     val showSkipIntro by remember(settings.skipIntroEnabled, effectiveIntroStartMs, effectiveIntroEndMs) {
         derivedStateOf {
-            val blocking = showEpisodes || showSubtitleSyncBar || showWatchTogetherDialog || showStillWatchingDialog
+            val blocking = showEpisodes || showSubtitleSyncBar || lineSyncStep != null ||
+                showWatchTogetherDialog || showStillWatchingDialog
             SkipSegmentPolicy.shouldShowSkipIntro(
                 skipIntroEnabled = settings.skipIntroEnabled,
                 isPlaying = isPlaying,
@@ -700,7 +729,8 @@ fun QuernPlayerScreen(
         effectiveOutroEndMs
     ) {
         derivedStateOf {
-            val blocking = showEpisodes || showSubtitleSyncBar || showWatchTogetherDialog || showStillWatchingDialog
+            val blocking = showEpisodes || showSubtitleSyncBar || lineSyncStep != null ||
+                showWatchTogetherDialog || showStillWatchingDialog
             SkipSegmentPolicy.shouldShowSkipOutroCard(
                 hasNextEpisode = !request.nextEpisodeTitle.isNullOrBlank(),
                 skipOutroEnabled = settings.skipOutroEnabled,
@@ -738,6 +768,7 @@ fun QuernPlayerScreen(
             .distinctBy { it.url }
             .map { sub ->
                 ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+                    .setId(SubtitleLineSyncPolicy.sidecarId(sub.url))
                     .setMimeType(sub.mimeType)
                     .setLanguage(sub.language)
                     .setLabel(sub.label)
@@ -899,6 +930,54 @@ fun QuernPlayerScreen(
         onBack()
     }
 
+    fun startLineSync() {
+        val selectedId = exoPlayer.currentTracks.groups
+            .filter { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
+            .firstNotNullOfOrNull { group ->
+                (0 until group.length).firstOrNull { group.isTrackSelected(it) }
+                    ?.let { group.getTrackFormat(it).id.orEmpty() }
+            }
+        val sidecar = selectedId?.let { id ->
+            (activeStream.subtitles + request.externalSubtitles)
+                .firstOrNull { SubtitleLineSyncPolicy.sidecarId(it.url) == id.substringAfterLast(':') }
+        }
+        when {
+            selectedId == null -> engineNotice = lineSyncNeedsSubtitlesText
+            sidecar == null -> engineNotice = lineSyncAddonOnlyText
+            else -> {
+                lineSyncTrack = sidecar
+                showSubtitleSyncBar = false
+                controlsVisible = false
+                lineSyncStep = LineSyncStep.LISTEN
+                exoPlayer.play()
+            }
+        }
+    }
+
+    fun cancelLineSync() {
+        val resume = lineSyncStep == LineSyncStep.PICK && lineSyncResume
+        lineSyncStep = null
+        lineSyncTrack = null
+        if (resume) exoPlayer.play()
+    }
+
+    fun markHeardLine() {
+        lineSyncHeardMs = SubtitleLineSyncPolicy.heardAtMs(exoPlayer.currentPosition)
+        lineSyncResume = exoPlayer.playWhenReady
+        exoPlayer.pause()
+        lineSyncStep = LineSyncStep.PICK
+    }
+
+    fun applyHeardLine(line: SubtitleLine) {
+        subtitleOffsetMs = SubtitleLineSyncPolicy.offsetFor(lineSyncHeardMs, line.startMs)
+        lineSyncStep = null
+        lineSyncTrack = null
+        // Replay the same moment so the new timing can be checked right away.
+        exoPlayer.seekTo((lineSyncHeardMs - 3_000L).coerceAtLeast(0L))
+        exoPlayer.play()
+        seekToast = String.format(Locale.US, "\u200E%+.1fs", subtitleOffsetMs / 1000.0)
+    }
+
     fun handleBackAction() {
         val nowMs = SystemClock.elapsedRealtime()
         val action = PlayerBackPolicy.resolveBackAction(
@@ -909,6 +988,7 @@ fun QuernPlayerScreen(
                 showStillWatchingDialog = showStillWatchingDialog,
                 showEndOfSeasonCard = showEndOfSeasonCard,
                 showSubtitleSyncBar = showSubtitleSyncBar,
+                showLineSync = lineSyncStep != null,
                 showWatchTogetherDialog = showWatchTogetherDialog,
                 showSwitchSourceDialog = showSwitchSourceDialog,
                 showEngineDialog = showEngineDialog,
@@ -939,6 +1019,7 @@ fun QuernPlayerScreen(
                 exitPlayer()
             }
             PlayerBackAction.CLOSE_SUBTITLE_SYNC_BAR -> showSubtitleSyncBar = false
+            PlayerBackAction.CLOSE_LINE_SYNC -> cancelLineSync()
             PlayerBackAction.CLOSE_WATCH_TOGETHER_DIALOG -> showWatchTogetherDialog = false
             PlayerBackAction.CLOSE_SWITCH_SOURCE_DIALOG -> showSwitchSourceDialog = false
             PlayerBackAction.CLOSE_ENGINE_DIALOG -> showEngineDialog = false
@@ -1181,11 +1262,13 @@ fun QuernPlayerScreen(
     // Debounced live application of Subtitle Timing Shift (shifts both external & embedded subtitles!)
     LaunchedEffect(subtitleOffsetMs) {
         if (subtitleOffsetMs == appliedSubtitleOffsetMs) return@LaunchedEffect
-        delay(350L)
+        // Applying reloads the stream, so let repeated remote presses settle first.
+        delay(600L)
         subtitleOffsetRef.set(subtitleOffsetMs)
         appliedSubtitleOffsetMs = subtitleOffsetMs
+        onSubtitleOffsetChanged(request.episodeId ?: request.contentId, subtitleOffsetMs)
         val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
-        val wasPlaying = exoPlayer.isPlaying
+        val wasPlaying = exoPlayer.playWhenReady
         val savedParams = exoPlayer.trackSelectionParameters
         exoPlayer.setMediaItem(buildExoMediaItemFor(activeStream), resumePos)
         exoPlayer.trackSelectionParameters = savedParams
@@ -1571,6 +1654,7 @@ fun QuernPlayerScreen(
     LaunchedEffect(
         controlsVisible,
         showSubtitleSyncBar,
+        lineSyncStep,
         showSkipRecap,
         showSkipIntro,
         showNextEpisodeCard,
@@ -1585,6 +1669,9 @@ fun QuernPlayerScreen(
         when {
             errorMessage != null -> runCatching { errorPrimaryFocusRequester.requestFocus() }
             showSubtitleSyncBar -> runCatching { syncBarFocusRequester.requestFocus() }
+            // The line picker is its own window and focuses its own list.
+            lineSyncStep == LineSyncStep.LISTEN -> runCatching { lineSyncFocusRequester.requestFocus() }
+            lineSyncStep == LineSyncStep.PICK -> Unit
             controlsVisible && seekPreview.active -> runCatching { seekBarFocusRequester.requestFocus() }
             controlsVisible -> runCatching { playPauseFocusRequester.requestFocus() }
             showSkipRecap -> runCatching { skipRecapFocusRequester.requestFocus() }
@@ -1879,6 +1966,8 @@ fun QuernPlayerScreen(
                 if (!showStillWatchingDialog) onUserInteraction()
                 if (showSubtitleSyncBar) {
                     showSubtitleSyncBar = false
+                } else if (lineSyncStep != null) {
+                    cancelLineSync()
                 } else {
                     controlsVisible = !controlsVisible
                 }
@@ -1926,6 +2015,7 @@ fun QuernPlayerScreen(
                     PlayerBackPolicy.subtitleBottomPaddingFraction(
                         controlsVisible = controlsVisible && !showSubtitleSyncBar,
                         hasVisibleSkipOverlay = hasVisibleSkipOverlay,
+                        timingBarVisible = showSubtitleSyncBar || lineSyncStep == LineSyncStep.LISTEN,
                         defaultFraction = androidx.media3.ui.SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION
                     )
                 )
@@ -2326,7 +2416,7 @@ fun QuernPlayerScreen(
         ) {
             val formattedOffset = String.format(
                 Locale.US,
-                "%+.2fs",
+                "\u200E%+.2fs", // LRM keeps the sign in front in right-to-left layouts
                 subtitleOffsetMs / 1000.0
             )
             Surface(
@@ -2382,18 +2472,19 @@ fun QuernPlayerScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        PlayerPillButton(label = "-2.0s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs - 2000L).coerceIn(-30_000L, 30_000L) })
-                        PlayerPillButton(label = "-0.5s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs - 500L).coerceIn(-30_000L, 30_000L) })
                         PlayerPillButton(
-                            label = "-0.25s",
+                            label = qString(R.string.player_line_sync),
                             isPrimary = false,
                             modifier = Modifier.focusRequester(syncBarFocusRequester),
-                            onClick = { subtitleOffsetMs = (subtitleOffsetMs - 250L).coerceIn(-30_000L, 30_000L) }
+                            onClick = { startLineSync() }
                         )
+                        PlayerPillButton(label = "\u200E-2.0s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs - 2000L).coerceIn(-30_000L, 30_000L) })
+                        PlayerPillButton(label = "\u200E-0.5s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs - 500L).coerceIn(-30_000L, 30_000L) })
+                        PlayerPillButton(label = "\u200E-0.1s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs - 100L).coerceIn(-30_000L, 30_000L) })
                         PlayerPillButton(label = "0.0s", isPrimary = subtitleOffsetMs == 0L, onClick = { subtitleOffsetMs = 0L })
-                        PlayerPillButton(label = "+0.25s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs + 250L).coerceIn(-30_000L, 30_000L) })
-                        PlayerPillButton(label = "+0.5s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs + 500L).coerceIn(-30_000L, 30_000L) })
-                        PlayerPillButton(label = "+2.0s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs + 2000L).coerceIn(-30_000L, 30_000L) })
+                        PlayerPillButton(label = "\u200E+0.1s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs + 100L).coerceIn(-30_000L, 30_000L) })
+                        PlayerPillButton(label = "\u200E+0.5s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs + 500L).coerceIn(-30_000L, 30_000L) })
+                        PlayerPillButton(label = "\u200E+2.0s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs + 2000L).coerceIn(-30_000L, 30_000L) })
                         PlayerPillButton(
                             label = if (isAr) "تم" else "Done",
                             isPrimary = true,
@@ -2402,6 +2493,33 @@ fun QuernPlayerScreen(
                     }
                 }
             }
+        }
+
+        if (lineSyncStep == LineSyncStep.LISTEN) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 24.dp, vertical = 24.dp)
+            ) {
+                LineSyncListenBar(
+                    lines = lineSyncLines,
+                    focusRequester = lineSyncFocusRequester,
+                    onHeard = { markHeardLine() },
+                    onCancel = { cancelLineSync() }
+                ) { label, primary, modifier, onClick ->
+                    PlayerPillButton(label = label, isPrimary = primary, modifier = modifier, onClick = onClick)
+                }
+            }
+        }
+        val pickable = lineSyncLines as? SubtitleLines.Ready
+        if (lineSyncStep == LineSyncStep.PICK && pickable != null) {
+            LineSyncPicker(
+                lines = pickable.lines,
+                heardMs = lineSyncHeardMs,
+                currentOffsetMs = subtitleOffsetMs,
+                onPick = { applyHeardLine(it) },
+                onDismiss = { cancelLineSync() }
+            )
         }
 
         if (errorMessage != null) {
@@ -2687,7 +2805,33 @@ fun QuernPlayerScreen(
                         .padding(horizontal = 26.dp, vertical = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    // Row 1: Progress bar + elapsed/total time at the end of the bar row
+                    // Fixed-height slot above the seek bar (so the buttons sit close under it): shows the
+                    // preview hint or chapter/segment label without changing the bottom column's height.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(16.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (seekPreview.active && !compactControls) {
+                            Text(
+                                text = qString(R.string.player_seek_preview_hint),
+                                color = PlayerEpisodeLabelTint.copy(alpha = 0.85f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            PlayerSegmentLabel(
+                                clock = clock,
+                                effectiveSegments = effectiveSegments,
+                                effectiveChapters = effectiveChapters
+                            )
+                        }
+                    }
+
+                    // Progress bar + elapsed/total time at the end of the bar row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -2746,32 +2890,6 @@ fun QuernPlayerScreen(
                         )
                         Spacer(Modifier.width(14.dp))
                         PlayerTimeLabel(clock = clock)
-                    }
-
-                    // Fixed-height slot between seek bar and buttons: shows preview hint or chapter/segment label
-                    // without ever changing the bottom column's height.
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(16.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        if (seekPreview.active && !compactControls) {
-                            Text(
-                                text = qString(R.string.player_seek_preview_hint),
-                                color = PlayerEpisodeLabelTint.copy(alpha = 0.85f),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        } else {
-                            PlayerSegmentLabel(
-                                clock = clock,
-                                effectiveSegments = effectiveSegments,
-                                effectiveChapters = effectiveChapters
-                            )
-                        }
                     }
 
                     val zoomLabel = qString(R.string.playback_aspect_zoom)

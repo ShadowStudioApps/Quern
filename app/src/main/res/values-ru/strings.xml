@@ -845,6 +845,15 @@
     <string name="player_episode_number">Серия %1$d</string>
     <string name="player_now_playing">Сейчас играет</string>
     <string name="player_episode_loading">Загрузка серии…</string>
+    <string name="player_line_sync">Синхронизация по реплике</string>
+    <string name="player_line_sync_prompt">Нажмите кнопку, как только начнётся фраза</string>
+    <string name="player_line_sync_heard">Услышал</string>
+    <string name="player_line_sync_loading">Загрузка реплик…</string>
+    <string name="player_line_sync_unavailable">Не удалось прочитать файл субтитров</string>
+    <string name="player_line_sync_pick">Какую фразу вы услышали?</string>
+    <string name="player_line_sync_none_near">Рядом с этим моментом нет реплик</string>
+    <string name="player_line_sync_needs_subtitles">Сначала включите субтитры</string>
+    <string name="player_line_sync_addon_only">Работает только с субтитрами из дополнений</string>
     <string name="player_watch_credits">Смотреть титры</string>
     <string name="player_up_next_in">Следующая серия (%1$d)</string>
     <string name="player_up_next">Следующая серия</string>

@@ -226,6 +226,7 @@ data class StremioBehaviorHints(
     val notWebReady: Boolean? = null,
     val bingeGroup: String? = null,
     val videoSize: Long? = null,
+    val videoHash: String? = null,
     val filename: String? = null,
     val proxyHeaders: StremioProxyHeaders? = null
 )

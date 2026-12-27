@@ -839,6 +839,15 @@
     <string name="player_episode_number">Episode %1$d</string>
     <string name="player_now_playing">Now playing</string>
     <string name="player_episode_loading">Loading episode…</string>
+    <string name="player_line_sync">Sync by line</string>
+    <string name="player_line_sync_prompt">Press the button the moment a sentence starts</string>
+    <string name="player_line_sync_heard">I heard it</string>
+    <string name="player_line_sync_loading">Loading lines…</string>
+    <string name="player_line_sync_unavailable">Couldn\'t read this subtitle file</string>
+    <string name="player_line_sync_pick">Which sentence did you hear?</string>
+    <string name="player_line_sync_none_near">No lines near this moment</string>
+    <string name="player_line_sync_needs_subtitles">Turn on subtitles first</string>
+    <string name="player_line_sync_addon_only">Works with addon subtitles only</string>
     <string name="player_watch_credits">Watch credits</string>
     <string name="player_up_next_in">Next episode (%1$d)</string>
     <string name="player_up_next">Next episode</string>

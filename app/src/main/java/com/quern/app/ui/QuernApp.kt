@@ -748,6 +748,7 @@ fun QuernApp(
                     },
                     onResolveStream = { stream -> viewModel.resolveStreamForPlayer(stream) },
                     onActiveStreamChanged = { stream -> viewModel.onPlayerActiveStreamChanged(stream) },
+                    onSubtitleOffsetChanged = { contentId, offsetMs -> viewModel.saveSubtitleOffset(contentId, offsetMs) },
                     onRecordSourceResult = { stream, ok -> viewModel.recordPlaybackSourceResult(stream, ok) },
                     onFirstFrameRendered = { viewModel.onPlayerFirstFrameRendered(playback.sessionId) },
                     onSourceSwitched = { isAuto -> viewModel.onPlayerSourceSwitched(isAuto) },

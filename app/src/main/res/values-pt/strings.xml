@@ -839,6 +839,15 @@
     <string name="player_episode_number">Episódio %1$d</string>
     <string name="player_now_playing">Em reprodução</string>
     <string name="player_episode_loading">Carregando episódio…</string>
+    <string name="player_line_sync">Sincronizar por linha</string>
+    <string name="player_line_sync_prompt">Pressione o botão assim que uma frase começar</string>
+    <string name="player_line_sync_heard">Ouvi</string>
+    <string name="player_line_sync_loading">Carregando linhas…</string>
+    <string name="player_line_sync_unavailable">Não foi possível ler o arquivo de legendas</string>
+    <string name="player_line_sync_pick">Qual frase você ouviu?</string>
+    <string name="player_line_sync_none_near">Nenhuma linha perto deste momento</string>
+    <string name="player_line_sync_needs_subtitles">Ative as legendas primeiro</string>
+    <string name="player_line_sync_addon_only">Funciona apenas com legendas de complementos</string>
     <string name="player_watch_credits">Ver créditos</string>
     <string name="player_up_next_in">Próximo episódio (%1$d)</string>
     <string name="player_up_next">Próximo episódio</string>
