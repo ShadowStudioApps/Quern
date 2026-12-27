@@ -26,6 +26,18 @@ class AppIconOptionTest {
     @Test
     fun onlyTheDefaultIconStartsEnabled() {
         assertEquals(setOf(AppSettings().appIcon.aliasName), aliases.filterValues { it }.keys)
+        assertEquals("Amethyst", AppSettings().appIcon.displayNameEn)
+    }
+
+    @Test
+    fun oldLocalAndSyncedChoicesKeepTheirColors() {
+        assertEquals("Ruby", AppIconOption.fromStorageKey("AMOLED")?.displayNameEn)
+        assertEquals("Amethyst", AppIconOption.fromStorageKey("LIGHT_GRAY")?.displayNameEn)
+        AppIconOption.entries.forEach { option ->
+            assertEquals(option, AppIconOption.fromStorageKey(option.storageKey))
+        }
+        assertEquals(null, AppIconOption.fromStorageKey(null))
+        assertEquals(null, AppIconOption.fromStorageKey("unknown"))
     }
 
     /** A renamed or removed alias makes the app disappear from the launcher of anyone using it. */

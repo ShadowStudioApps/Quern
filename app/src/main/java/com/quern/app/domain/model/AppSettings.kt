@@ -189,13 +189,25 @@ enum class AppIconOption(
     val displayNameAr: String
 ) {
     SLATE_BLUE("com.quern.app.IconSlateBlue", "Slate", "سليت"),
-    LIGHT_GRAY("com.quern.app.IconLightGray", "Amethyst", "جمشت"),
-    AMOLED("com.quern.app.IconAmoled", "Ruby", "ياقوت أحمر"),
+    AMOLED("com.quern.app.IconAmoled", "Amethyst", "جمشت"),
+    LIGHT_GRAY("com.quern.app.IconLightGray", "Ruby", "ياقوت أحمر"),
     OCEAN_BLUE("com.quern.app.IconOceanBlue", "Topaz", "توباز"),
     AURORA_GRADIENT("com.quern.app.IconAuroraGradient", "Aurora", "الشفق"),
     SUNSET_GRADIENT("com.quern.app.IconSunsetGradient", "Sunset", "الغروب"),
     EMERALD("com.quern.app.IconEmerald", "Emerald", "زمرد"),
-    ROSE_GOLD("com.quern.app.IconRoseGold", "Rose Gold", "ذهبي وردي")
+    ROSE_GOLD("com.quern.app.IconRoseGold", "Rose Gold", "ذهبي وردي");
+
+    // Keep the released default alias enabled. Preferences and sync identify the original colors.
+    val storageKey: String
+        get() = when (this) {
+            AMOLED -> "LIGHT_GRAY"
+            LIGHT_GRAY -> "AMOLED"
+            else -> name
+        }
+
+    companion object {
+        fun fromStorageKey(key: String?): AppIconOption? = entries.firstOrNull { it.storageKey == key }
+    }
 }
 
 enum class NavigationStyle(val labelEn: String, val labelAr: String) {

@@ -392,7 +392,7 @@ class SettingsStore(context: Context) {
             put("bufferProfile", s.bufferProfile.name)
             put("playerEngine", s.playerEngine.name)
             put("preferredExternalPlayerPackage", s.preferredExternalPlayerPackage)
-            put("appIcon", s.appIcon.name)
+            put("appIcon", s.appIcon.storageKey)
             put("uiModeOverride", s.uiModeOverride.name)
             put("screenScalePercent", s.screenScalePercent)
             put("pluginsEnabled", s.pluginsEnabled)
@@ -449,9 +449,7 @@ class SettingsStore(context: Context) {
                     ?: curr.bufferProfile,
                 playerEngine = nextEngine,
                 preferredExternalPlayerPackage = nextPkg,
-                appIcon = str("appIcon")
-                    ?.let { runCatching { AppIconOption.valueOf(it) }.getOrNull() }
-                    ?: curr.appIcon,
+                appIcon = AppIconOption.fromStorageKey(str("appIcon")) ?: curr.appIcon,
                 uiModeOverride = str("uiModeOverride")
                     ?.let { runCatching { UiModeOverride.valueOf(it) }.getOrNull() }
                     ?: curr.uiModeOverride,
@@ -639,8 +637,7 @@ class SettingsStore(context: Context) {
             ?.let { runCatching { AppFontChoice.valueOf(it) }.getOrNull() } ?: defaults.fontChoice
         val fontScale = prefs.getString("font_scale", defaults.fontScale.name)
             ?.let { runCatching { FontScalePreset.valueOf(it) }.getOrNull() } ?: defaults.fontScale
-        val icon = prefs.getString("app_icon", defaults.appIcon.name)
-            ?.let { runCatching { AppIconOption.valueOf(it) }.getOrNull() } ?: defaults.appIcon
+        val icon = AppIconOption.fromStorageKey(prefs.getString("app_icon", null)) ?: defaults.appIcon
         val navStyle = prefs.getString("nav_style", defaults.navigationStyle.name)
             ?.let { runCatching { NavigationStyle.valueOf(it) }.getOrNull() } ?: defaults.navigationStyle
         val subLang = prefs.getString("sub_lang", defaults.subtitleLanguage.name)
@@ -795,7 +792,7 @@ class SettingsStore(context: Context) {
             .putString("accent_color", s.accentColor.name)
             .putString("font_choice", s.fontChoice.name)
             .putString("font_scale", s.fontScale.name)
-            .putString("app_icon", s.appIcon.name)
+            .putString("app_icon", s.appIcon.storageKey)
             .putString("nav_style", s.navigationStyle.name)
             .putBoolean("sidebar_auto_hide", s.sidebarAutoHide)
             .putString("sub_lang", s.subtitleLanguage.name)

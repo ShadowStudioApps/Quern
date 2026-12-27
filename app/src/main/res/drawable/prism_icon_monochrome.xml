@@ -2,20 +2,16 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- Split Arc Q open rounded arc centered strictly at (54, 54) inside 66dp safe zone -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="11.5"
-        android:strokeLineCap="round"
-        android:pathData="M53.75,73.75 A20.0,20.0 0 1,1 73.75,53.75" />
-    <!-- Detached floating diagonal pill tail -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="11.5"
-        android:strokeLineCap="round"
-        android:pathData="M59.25,59.25 L74.25,74.25" />
+    android:viewportWidth="768"
+    android:viewportHeight="768">
+    <!-- The same 512-unit Flow mark as the color foreground, inside the 72 dp viewport. -->
+    <group android:translateX="128" android:translateY="128">
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M418 248A164 164 0 1 0 90 248A164 164 0 1 0 418 248ZM347 248A93 93 0 1 1 161 248A93 93 0 1 1 347 248Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M92.5 276.5C116 404 318 403 267 275C260 253 275 245 293 255L418 327Q443 342 418 358L291 427C275 435 262 429 266 411A164 164 0 0 1 92.5 276.5Z" />
+    </group>
 </vector>

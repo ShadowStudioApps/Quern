@@ -89,7 +89,8 @@ class QuernApplication : Application(), ImageLoaderFactory {
                 }
             }
         }
-        applySavedLauncherIcon()
+        // The launcher icon is applied only when the user leaves (MainActivity.onStop): disabling
+        // the alias that launched the current task closes the app.
         appScope.launch {
             cacheDir.resolve("backups").listFiles()?.forEach { file ->
                 if (file.isFile && file.name.startsWith("quern-backup-") && file.extension == "json") file.delete()

@@ -148,10 +148,9 @@ internal fun appIconArtwork(option: AppIconOption): IconArtwork = when (option) 
 }
 
 // The mark inside the app follows the theme; the launcher icon stays the user's own choice.
-// Themes with a dark ring use a light copy, which stays readable without a tile behind it.
 internal fun themeBrandMarkRes(theme: AppThemePreset): Int = when (theme) {
-    AppThemePreset.RUBY -> R.mipmap.prism_icon_glossy_foreground
-    AppThemePreset.AMETHYST -> R.mipmap.prism_icon_platinum_foreground
+    AppThemePreset.RUBY -> R.mipmap.prism_icon_platinum_foreground
+    AppThemePreset.AMETHYST -> R.mipmap.prism_icon_glossy_foreground
     AppThemePreset.AURORA -> R.mipmap.prism_icon_aurora_foreground
     AppThemePreset.AMBER -> R.drawable.brand_mark_sunset
     AppThemePreset.EMERALD -> R.drawable.brand_mark_emerald
