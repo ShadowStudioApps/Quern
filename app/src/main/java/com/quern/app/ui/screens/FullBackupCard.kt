@@ -21,6 +21,7 @@ import com.quern.app.data.sync.BackupPlan
 import com.quern.app.data.sync.backupFilename
 import com.quern.app.data.sync.readBackup
 import com.quern.app.ui.components.QuernAlertDialog
+import com.quern.app.ui.theme.LumaTextSecondary
 import com.quern.app.ui.theme.qString
 import java.io.File
 import kotlinx.coroutines.*
@@ -83,8 +84,8 @@ internal fun PhoneBackupCard() {
         }
     }
     SettingSectionCard(qString(R.string.backup_full)) {
-        Text(qString(R.string.backup_hint))
-        Text(qString(R.string.backup_link_warning))
+        Text(qString(R.string.backup_hint), color = LumaTextSecondary)
+        Text(qString(R.string.backup_link_warning), color = LumaTextSecondary)
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             SelectablePillOption(qString(R.string.backup_export), false, enabled = !busy) { export = true }
@@ -93,7 +94,7 @@ internal fun PhoneBackupCard() {
             }
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (status.isNotEmpty()) Text(status, modifier = Modifier.padding(top = 10.dp))
+        if (status.isNotEmpty()) Text(status, color = LumaTextSecondary, modifier = Modifier.padding(top = 10.dp))
     }
 
     val plan = preview
