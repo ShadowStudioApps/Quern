@@ -3,6 +3,7 @@ package com.quern.app.data
 import com.quern.app.data.local.CodecLearning
 import com.quern.app.data.local.CodecStat
 import com.quern.app.domain.model.MaxResolutionCap
+import com.quern.app.domain.model.PreferredQuality
 import com.quern.app.domain.model.SourceOrigin
 import com.quern.app.domain.model.StreamSource
 import java.util.Locale
@@ -20,7 +21,9 @@ data class DeviceSourceFilter(
     val maxResolutionCap: MaxResolutionCap = MaxResolutionCap.UNLIMITED,
     val hideDolbyVision: Boolean = false,
     val hideRemux: Boolean = false,
-    val cachedOnly: Boolean = false
+    val cachedOnly: Boolean = false,
+    /** Orders sources by resolution. Never filters, so it does not count towards [isActive]. */
+    val preferredQuality: PreferredQuality? = null
 ) {
     val isActive: Boolean
         get() = maxResolutionCap != MaxResolutionCap.UNLIMITED ||
@@ -44,10 +47,20 @@ enum class SourceSelectionReason {
  * - Explains why the #1 ranked source was chosen.
  */
 object HonestSourceInfo {
-    private val res4kPattern = Regex("""\b(?:4k|2160p|uhd)\b""", RegexOption.IGNORE_CASE)
+    private val res2160Pattern = Regex("""\b2160p\b""", RegexOption.IGNORE_CASE)
     private val res1080Pattern = Regex("""\b1080p\b""", RegexOption.IGNORE_CASE)
     private val res720Pattern = Regex("""\b720p\b""", RegexOption.IGNORE_CASE)
-    private val res480Pattern = Regex("""\b(?:480p|sd)\b""", RegexOption.IGNORE_CASE)
+    private val res480Pattern = Regex("""\b480p\b""", RegexOption.IGNORE_CASE)
+    private val res4kNamePattern = Regex("""\b(?:4k|uhd)\b""", RegexOption.IGNORE_CASE)
+    private val resSdPattern = Regex("""\bsd\b""", RegexOption.IGNORE_CASE)
+    private val notReadyPattern = Regex(
+        """⏳|\buncached\b|\bnot[\s-]+cached\b|\[\s*[a-z]{2,3}\+?[\s-]+download\s*\]""",
+        RegexOption.IGNORE_CASE
+    )
+    internal val serverOrigins = setOf(
+        SourceOrigin.JELLYFIN, SourceOrigin.EMBY, SourceOrigin.PLEX, SourceOrigin.WEBDAV
+    )
+    private const val ABOVE_TARGET_RANK = 10_000
 
     private val atmosPattern = Regex("""\batmos\b""", RegexOption.IGNORE_CASE)
     private val trueHdPattern = Regex("""\btruehd\b""", RegexOption.IGNORE_CASE)
@@ -60,25 +73,32 @@ object HonestSourceInfo {
 
     private val sizeTextPattern = Regex("""\b(\d+(?:\.\d+)?)\s*(TB|GB|MB|TiB|GiB|MiB)\b""", RegexOption.IGNORE_CASE)
 
-    fun extractBadges(source: StreamSource): HonestSourceBadges {
-        val combined = buildString {
-            append(source.qualityBadges.joinToString(" "))
+    private fun searchableText(source: StreamSource): String = buildString {
+        append(source.qualityBadges.joinToString(" "))
+        append(' ')
+        append(source.title)
+        if (!source.subtitle.isNullOrBlank()) {
             append(' ')
-            append(source.title)
-            if (!source.subtitle.isNullOrBlank()) {
-                append(' ')
-                append(source.subtitle)
-            }
+            append(source.subtitle)
         }
+    }
+
+    /** A stated pixel count wins: "4K" or "UHD" often describes the master a 1080p file came from. */
+    private fun resolutionLabel(text: String): String? = when {
+        res2160Pattern.containsMatchIn(text) -> "4K"
+        res1080Pattern.containsMatchIn(text) -> "1080p"
+        res720Pattern.containsMatchIn(text) -> "720p"
+        res480Pattern.containsMatchIn(text) -> "480p"
+        res4kNamePattern.containsMatchIn(text) -> "4K"
+        resSdPattern.containsMatchIn(text) -> "480p"
+        else -> null
+    }
+
+    fun extractBadges(source: StreamSource): HonestSourceBadges {
+        val combined = searchableText(source)
         val codecTags = CodecLearning.extractCodecTags(source)
 
-        val resolution = when {
-            res4kPattern.containsMatchIn(combined) -> "4K"
-            res1080Pattern.containsMatchIn(combined) -> "1080p"
-            res720Pattern.containsMatchIn(combined) -> "720p"
-            res480Pattern.containsMatchIn(combined) -> "480p"
-            else -> null
-        }
+        val resolution = resolutionLabel(combined)
 
         val hdr = when {
             "DV" in codecTags -> "Dolby Vision"
@@ -118,16 +138,39 @@ object HonestSourceInfo {
         )
     }
 
-    fun resolutionHeight(source: StreamSource): Int {
-        val badges = extractBadges(source)
-        return when (badges.resolution) {
+    fun resolutionHeight(source: StreamSource): Int =
+        when (resolutionLabel(searchableText(source))) {
             "4K" -> 2160
             "1080p" -> 1080
             "720p" -> 720
             "480p" -> 480
             else -> 0
         }
+
+    /**
+     * False for hash sources not confirmed cached, and for links whose own text says the file
+     * still has to be downloaded (a link alone does not prove it is ready).
+     */
+    fun isReady(source: StreamSource): Boolean =
+        source.isCached && (source.url.isNullOrBlank() || !notReadyPattern.containsMatchIn(searchableText(source)))
+
+    /**
+     * Sort key for [DeviceSourceFilter.preferredQuality], lower first: 0 is the wanted
+     * resolution, then lower ones (nearest first), then higher ones, then unknown. The device
+     * cap limits the wanted resolution. A personal server that does not state a resolution is
+     * not demoted.
+     */
+    fun qualityRank(source: StreamSource, filter: DeviceSourceFilter): Int {
+        val preference = filter.preferredQuality ?: return 0
+        val height = resolutionHeight(source)
+        if (height == 0) return if (source.origin in serverOrigins) 0 else Int.MAX_VALUE
+        val target = minOf(preference.height, filter.maxResolutionCap.maxHeight)
+        return if (height <= target) target - height else ABOVE_TARGET_RANK + height - target
     }
+
+    /** True when nothing that is still loading could be a better quality than [source]. */
+    fun isAtPreferredQuality(source: StreamSource, filter: DeviceSourceFilter): Boolean =
+        filter.preferredQuality == null || (isReady(source) && qualityRank(source, filter) == 0)
 
     fun matchesDeviceFilter(source: StreamSource, filter: DeviceSourceFilter): Boolean {
         if (!filter.isActive) return true
@@ -161,10 +204,13 @@ object HonestSourceInfo {
         ) {
             return SourceSelectionReason.DEVICE_COMPATIBLE
         }
-        if (chosen.isCached && preferredService != null && chosen.origin == preferredService) {
+        if (isReady(chosen) && preferredService != null && chosen.origin == preferredService) {
             return SourceSelectionReason.PREFERRED_CACHED
         }
-        if (chosen.isCached) return SourceSelectionReason.CACHED_BEST_QUALITY
+        // "Best quality" is only true when the highest resolution is what was asked for.
+        val wantsLower = deviceFilter.preferredQuality != null &&
+            deviceFilter.preferredQuality != PreferredQuality.HIGHEST
+        if (isReady(chosen) && !wantsLower) return SourceSelectionReason.CACHED_BEST_QUALITY
         return SourceSelectionReason.BEST_AVAILABLE
     }
 

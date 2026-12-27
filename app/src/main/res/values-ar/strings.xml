@@ -443,6 +443,9 @@
     <string name="stream_reason_device_compatible">الأفضل · متوافق مع هذا الجهاز</string>
     <string name="stream_reason_cached_best">الأفضل · أعلى جودة كاش</string>
     <string name="stream_reason_best_available">الأفضل · أفضل مصدر متاح</string>
+    <string name="playback_quality_title">الجودة المفضلة</string>
+    <string name="playback_quality_highest">أعلى جودة</string>
+    <string name="playback_quality_help">تظهر وتُشغَّل أولاً. إذا لم تتوفر، تُستخدم الجودة الأقل التالية. ويبقى حد أقصى دقة أدناه سارياً.</string>
     <string name="playback_device_filter_title">فلتر المصادر (لهذا الجهاز)</string>
     <string name="playback_device_filter_help">يُنزّل المصادر غير المتوافقة أو الضخمة في الترتيب على هذا الجهاز مع إبقائها متاحة للاختيار عند الحاجة.</string>
     <string name="playback_device_filter_max_res">أقصى دقة</string>

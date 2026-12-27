@@ -341,6 +341,15 @@ enum class MaxResolutionCap(val maxHeight: Int, val labelEn: String, val labelAr
     P720(720, "Up to 720p", "حتى 720p")
 }
 
+/** Which resolution is listed and played first. [HIGHEST] puts the largest one first. */
+@Serializable
+enum class PreferredQuality(val height: Int) {
+    HIGHEST(2160),
+    P1080(1080),
+    P720(720),
+    P480(480)
+}
+
 data class AppSettings(
     val language: AppLanguage = AppLanguage.SYSTEM,
     val theme: AppThemePreset = AppThemePreset.RUBY,
@@ -367,6 +376,7 @@ data class AppSettings(
     val nextEpisodeCountdownSec: Int = 10,
     val stillWatchingEnabled: Boolean = true,
     val stillWatchingEpisodes: Int = 3,
+    val preferredQuality: PreferredQuality = PreferredQuality.HIGHEST,
     val maxResolutionCap: MaxResolutionCap = MaxResolutionCap.UNLIMITED,
     val hideDolbyVision: Boolean = false,
     val hideRemux: Boolean = false,

@@ -33,7 +33,7 @@ One row per `(user_id, section)`. `payload` is JSON (or an encrypted payload whe
 | `secrets` | yes | Debrid API keys, media servers (with passwords and tokens), TMDB key, Trakt tokens, profile PIN hashes. |
 | `collections` | no | Account-wide ordered collection sets, folders, pin state, and source IDs. Shared by all profiles and hardware classes. |
 | `settings` | no | Shared entries of `AppSettings` across all devices (excludes `profiles`, `activeProfileId`, `hiddenCatalogKeys`, `homeRowOrder`, and the per-device-class keys in `settings_tv` / `settings_phone`). `hiddenCatalogKeys` and `homeRowOrder` travel in `addons`. |
-| `settings_tv` | no | Per-device-class settings shared across Android TV devices only (`navigationStyle`, `sidebarAutoHide`, `cardSize`, `fontScale`, `bufferProfile`, `playerEngine`, `preferredExternalPlayerPackage`, `appIcon`, `uiModeOverride`, `screenScalePercent`, `matchFrameRate`, `amoledPureBlack`, `amoledModeVersion`). Read and written only by TV hardware. |
+| `settings_tv` | no | Per-device-class settings shared across Android TV devices only (`navigationStyle`, `sidebarAutoHide`, `cardSize`, `fontScale`, `bufferProfile`, `playerEngine`, `preferredExternalPlayerPackage`, `appIcon`, `uiModeOverride`, `screenScalePercent`, `matchFrameRate`, `amoledPureBlack`, `amoledModeVersion`, `preferredQuality`). Read and written only by TV hardware. |
 | `settings_phone` | no | Same keys and schema as `settings_tv`, shared across phones/tablets only. Read and written only by non-TV hardware so a phone never overwrites a TV's layout. |
 | `profiles` | no | Profile ids, names, avatar colours (no PINs). `activeProfileId` stays local per device. |
 | `favorites` | no | Library/favorites list, with deletions kept as tombstones. |

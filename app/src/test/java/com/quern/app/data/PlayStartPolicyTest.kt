@@ -29,6 +29,13 @@ class PlayStartPolicyTest {
     }
 
     @Test
+    fun theSeriesAddonOnlyHoldsTheStartUntilItAnswers() {
+        val other = source(addon = "b")
+        assertFalse(PlayStartPolicy.canStartEarly(other, PlayStartPolicy.pendingAddon("a", listOf(other))))
+        assertTrue(PlayStartPolicy.canStartEarly(other, PlayStartPolicy.pendingAddon("a", listOf(other, source()))))
+    }
+
+    @Test
     fun startsAfterTheGracePeriodWithoutWaitingForSlowSources() = runBlocking {
         var clock = 0L
         var checks = 0
@@ -39,6 +46,21 @@ class PlayStartPolicyTest {
             now = { clock.also { clock += 100L } }
         )
         assertTrue("checked $checks times", checks < 10)
+    }
+
+    @Test
+    fun waitsLongerWhileTheBestSourceIsBelowThePreferredQuality() = runBlocking {
+        var clock = 0L
+        var checks = 0
+        PlayStartPolicy.await(
+            finished = { ++checks > 1_000 },
+            readyEarly = { true },
+            graceMs = 300L,
+            atPreferredQuality = { false },
+            lowerQualityGraceMs = 1_000L,
+            now = { clock.also { clock += 100L } }
+        )
+        assertTrue("checked $checks times", checks in 10..20)
     }
 
     @Test

@@ -431,6 +431,9 @@
     <string name="stream_reason_device_compatible">Önerilen · Bu cihaz için en uygun</string>
     <string name="stream_reason_cached_best">Önerilen · Önbellekli en iyi kalite</string>
     <string name="stream_reason_best_available">Önerilen · Mevcut en iyi</string>
+    <string name="playback_quality_title">Tercih edilen kalite</string>
+    <string name="playback_quality_highest">En yüksek</string>
+    <string name="playback_quality_help">Önce listelenir ve oynatılır. Yoksa bir alt kalite kullanılır. Aşağıdaki maksimum çözünürlük yine geçerlidir.</string>
     <string name="playback_device_filter_title">Kaynak Filtresi (Bu Cihaz)</string>
     <string name="playback_device_filter_help">Bu cihazda uyumsuz veya aşırı büyük kaynakları alta taşır ancak gerektiğinde seçilebilir bırakır.</string>
     <string name="playback_device_filter_max_res">Maksimum çözünürlük</string>

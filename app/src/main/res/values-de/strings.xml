@@ -431,6 +431,9 @@
     <string name="stream_reason_device_compatible">Empfohlen · Ideal fürs Gerät</string>
     <string name="stream_reason_cached_best">Empfohlen · Beste Cache-Qualität</string>
     <string name="stream_reason_best_available">Empfohlen · Beste verfügbare</string>
+    <string name="playback_quality_title">Bevorzugte Qualität</string>
+    <string name="playback_quality_highest">Höchste</string>
+    <string name="playback_quality_help">Wird zuerst angezeigt und abgespielt. Ist sie nicht verfügbar, folgt die nächstniedrigere. Die maximale Auflösung unten gilt weiterhin.</string>
     <string name="playback_device_filter_title">Quellenfilter (dieses Gerät)</string>
     <string name="playback_device_filter_help">Stuft inkompatible oder zu große Quellen auf diesem Gerät herab, lässt sie aber bei Bedarf wählbar.</string>
     <string name="playback_device_filter_max_res">Max. Auflösung</string>

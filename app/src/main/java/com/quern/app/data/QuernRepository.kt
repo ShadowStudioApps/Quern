@@ -86,22 +86,24 @@ class QuernRepository(
     suspend fun rankPlaybackSources(
         title: MediaItem,
         sources: List<StreamSource>,
-        preferredQuality: String? = null,
         preferredService: SourceOrigin? = null,
         deviceFilter: DeviceSourceFilter = DeviceSourceFilter(),
         preferredAddonId: String? = null
     ): List<StreamSource> {
         val memory = sourceMemoryDao.forTitle(sourceMemoryTitleId(title))
             .associateBy { Triple(it.addonId, it.quality, it.service) }
-        return rankPlaybackSourcesWithMemory(
-            sources = sources,
-            memory = memory,
-            preferredQuality = preferredQuality,
-            preferredService = preferredService,
-            codecStats = codecMemoryStore?.snapshot().orEmpty(),
-            deviceFilter = deviceFilter,
-            preferredAddonId = preferredAddonId
-        )
+        val codecStats = codecMemoryStore?.snapshot().orEmpty()
+        // Hundreds of sources are matched against several patterns: keep that off the UI thread.
+        return withContext(Dispatchers.Default) {
+            rankPlaybackSourcesWithMemory(
+                sources = sources,
+                memory = memory,
+                preferredService = preferredService,
+                codecStats = codecStats,
+                deviceFilter = deviceFilter,
+                preferredAddonId = preferredAddonId
+            )
+        }
     }
 
     suspend fun explainBestSourceReason(
@@ -1351,13 +1353,28 @@ private data class RankedStreamCandidate(
     val source: StreamSource,
     val isSuspect: Boolean,
     val matchesDeviceFilter: Boolean,
-    val score: Double
+    val score: Double,
+    val isKnownBad: Boolean,
+    val isReady: Boolean,
+    val qualityRank: Int
 )
 
+/**
+ * History this bad puts a source behind every quality that still works. Title history is kept
+ * per addon, quality and service rather than per link, so one failure is not enough: the title
+ * score only reaches this after two failures without a success.
+ */
+private const val KNOWN_BAD_CODEC_SCORE = -0.1
+private const val KNOWN_BAD_TITLE_SCORE = -0.5
+
+/**
+ * Order: placeholders last, then sources outside the device filter. With a preferred quality set,
+ * sources known to fail come next, then sources that are not ready, then resolution. Playback
+ * history, the series' addon and the debrid service decide between sources that are still equal.
+ */
 internal fun rankPlaybackSourcesWithMemory(
     sources: List<StreamSource>,
     memory: Map<Triple<String, String, String>, SourceMemoryEntity>,
-    preferredQuality: String? = null,
     preferredService: SourceOrigin? = null,
     codecStats: Map<String, CodecStat> = emptyMap(),
     deviceFilter: DeviceSourceFilter = DeviceSourceFilter(),
@@ -1377,19 +1394,26 @@ internal fun rankPlaybackSourcesWithMemory(
                 source.addonId == preferredAddonId &&
                 codecScore >= 0.0
             ) 0.35 else 0.0
+            val byQuality = deviceFilter.preferredQuality != null
             RankedStreamCandidate(
                 source = source,
                 isSuspect = source.id in suspectIds,
                 matchesDeviceFilter = HonestSourceInfo.matchesDeviceFilter(source, deviceFilter),
-                score = titleScore + codecScore + addonBoost
+                score = titleScore + codecScore + addonBoost,
+                isKnownBad = byQuality &&
+                    (codecScore < KNOWN_BAD_CODEC_SCORE || titleScore <= KNOWN_BAD_TITLE_SCORE),
+                isReady = !byQuality || HonestSourceInfo.isReady(source),
+                qualityRank = HonestSourceInfo.qualityRank(source, deviceFilter)
             )
         }
         .sortedWith(
             compareBy<RankedStreamCandidate> { it.isSuspect }
                 .thenBy { !it.matchesDeviceFilter }
+                .thenBy { it.isKnownBad }
+                .thenBy { !it.isReady }
+                .thenBy { it.qualityRank }
                 .thenByDescending { it.score }
                 .thenByDescending { !preferredAddonId.isNullOrBlank() && it.source.addonId == preferredAddonId }
-                .thenByDescending { preferredQuality != null && sourceQuality(it.source) == preferredQuality }
                 .thenByDescending { it.source.origin == preferredService }
                 .thenByDescending { it.source.isCached }
         )

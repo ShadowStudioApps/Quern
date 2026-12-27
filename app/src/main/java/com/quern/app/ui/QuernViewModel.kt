@@ -25,6 +25,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.quern.app.data.ContinueWatchingOverlay
 import com.quern.app.data.DeviceSourceFilter
+import com.quern.app.data.HonestSourceInfo
 import com.quern.app.data.OutTodayEpisodeEntry
 import com.quern.app.data.OutTodayPolicy
 import com.quern.app.data.ReleaseAlertHelper
@@ -2148,7 +2149,8 @@ class QuernViewModel(
             maxResolutionCap = s.maxResolutionCap,
             hideDolbyVision = s.hideDolbyVision,
             hideRemux = s.hideRemux,
-            cachedOnly = s.cachedOnlySources
+            cachedOnly = s.cachedOnlySources,
+            preferredQuality = s.preferredQuality
         )
     }
 
@@ -2308,8 +2310,17 @@ class QuernViewModel(
                         item != null && !cur.isLoading && cur.subtitlesSettled &&
                             PlayStartPolicy.canStartEarly(
                                 best = cur.streams.firstOrNull { it.id == cur.bestSourceId },
-                                preferredAddonId = preferredAddonIdFor(item)
+                                preferredAddonId = PlayStartPolicy.pendingAddon(
+                                    preferredAddonIdFor(item),
+                                    cur.streams
+                                )
                             )
+                    },
+                    atPreferredQuality = {
+                        val cur = _detailState.value
+                        val best = cur.streams.firstOrNull { it.id == cur.bestSourceId }
+                        best != null &&
+                            HonestSourceInfo.isAtPreferredQuality(best, currentDeviceSourceFilter())
                     }
                 )
                 activeStreamFlush?.invoke()

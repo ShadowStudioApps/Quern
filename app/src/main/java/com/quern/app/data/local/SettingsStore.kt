@@ -21,6 +21,7 @@ import com.quern.app.domain.model.ContinueWatchingSort
 import com.quern.app.domain.model.DefaultAspectMode
 import com.quern.app.domain.model.FontScalePreset
 import com.quern.app.domain.model.MaxResolutionCap
+import com.quern.app.domain.model.PreferredQuality
 import com.quern.app.domain.model.NavigationStyle
 import com.quern.app.domain.model.PlayerEngine
 import com.quern.app.domain.model.QuernDevicePreset
@@ -399,6 +400,7 @@ class SettingsStore(context: Context) {
             put("introDbLookupEnabled", s.introDbLookupEnabled)
             put("stillWatchingEnabled", s.stillWatchingEnabled)
             put("stillWatchingEpisodes", s.stillWatchingEpisodes)
+            put("preferredQuality", s.preferredQuality.name)
             put("maxResolutionCap", s.maxResolutionCap.name)
             put("hideDolbyVision", s.hideDolbyVision)
             put("hideRemux", s.hideRemux)
@@ -466,6 +468,9 @@ class SettingsStore(context: Context) {
                 stillWatchingEpisodes = (values["stillWatchingEpisodes"] as? JsonPrimitive)?.intOrNull
                     ?.takeIf { it in listOf(2, 3, 4) }
                     ?: curr.stillWatchingEpisodes,
+                preferredQuality = str("preferredQuality")
+                    ?.let { runCatching { PreferredQuality.valueOf(it) }.getOrNull() }
+                    ?: curr.preferredQuality,
                 maxResolutionCap = str("maxResolutionCap")
                     ?.let { runCatching { MaxResolutionCap.valueOf(it) }.getOrNull() }
                     ?: curr.maxResolutionCap,
@@ -653,6 +658,8 @@ class SettingsStore(context: Context) {
         val stillWatchingEnabled = prefs.getBoolean("still_watching_enabled", defaults.stillWatchingEnabled)
         val stillWatchingEpisodes = prefs.getInt("still_watching_episodes", defaults.stillWatchingEpisodes)
             .takeIf { it in listOf(2, 3, 4) } ?: defaults.stillWatchingEpisodes
+        val preferredQuality = prefs.getString("preferred_quality", defaults.preferredQuality.name)
+            ?.let { runCatching { PreferredQuality.valueOf(it) }.getOrNull() } ?: defaults.preferredQuality
         val maxResolutionCap = prefs.getString("max_resolution_cap", defaults.maxResolutionCap.name)
             ?.let { runCatching { MaxResolutionCap.valueOf(it) }.getOrNull() } ?: defaults.maxResolutionCap
         val hideDolbyVision = prefs.getBoolean("hide_dolby_vision", defaults.hideDolbyVision)
@@ -740,6 +747,7 @@ class SettingsStore(context: Context) {
             nextEpisodeCountdownSec = countdown,
             stillWatchingEnabled = stillWatchingEnabled,
             stillWatchingEpisodes = stillWatchingEpisodes,
+            preferredQuality = preferredQuality,
             maxResolutionCap = maxResolutionCap,
             hideDolbyVision = hideDolbyVision,
             hideRemux = hideRemux,
@@ -806,6 +814,7 @@ class SettingsStore(context: Context) {
             .putInt("next_countdown", s.nextEpisodeCountdownSec)
             .putBoolean("still_watching_enabled", s.stillWatchingEnabled)
             .putInt("still_watching_episodes", s.stillWatchingEpisodes)
+            .putString("preferred_quality", s.preferredQuality.name)
             .putString("max_resolution_cap", s.maxResolutionCap.name)
             .putBoolean("hide_dolby_vision", s.hideDolbyVision)
             .putBoolean("hide_remux", s.hideRemux)

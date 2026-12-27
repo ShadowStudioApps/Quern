@@ -437,6 +437,9 @@
     <string name="stream_reason_device_compatible">Рекомендуем · Лучше для устройства</string>
     <string name="stream_reason_cached_best">Рекомендуем · Лучший в кэше</string>
     <string name="stream_reason_best_available">Рекомендуем · Лучший доступный</string>
+    <string name="playback_quality_title">Предпочитаемое качество</string>
+    <string name="playback_quality_highest">Максимальное</string>
+    <string name="playback_quality_help">Показывается и воспроизводится первым. Если его нет, берётся ближайшее более низкое. Ограничение разрешения ниже продолжает действовать.</string>
     <string name="playback_device_filter_title">Фильтр источников (это устройство)</string>
     <string name="playback_device_filter_help">Понижает несовместимые или слишком тяжёлые источники, оставляя их доступными для выбора.</string>
     <string name="playback_device_filter_max_res">Макс. разрешение</string>

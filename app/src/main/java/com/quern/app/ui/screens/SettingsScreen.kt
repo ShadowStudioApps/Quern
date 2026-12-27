@@ -157,6 +157,7 @@ import androidx.compose.ui.unit.sp
 import com.quern.app.BuildConfig
 import com.quern.app.R
 import com.quern.app.domain.model.MaxResolutionCap
+import com.quern.app.domain.model.PreferredQuality
 import com.quern.app.ui.components.QuernAlertDialog
 import com.quern.app.ui.components.TvMultilineOutlinedTextField
 import com.quern.app.ui.components.tvTextFieldFocusEscape
@@ -332,6 +333,7 @@ private fun isGroupModified(
             settings.nextEpisodeCountdownSec != d.nextEpisodeCountdownSec ||
             settings.stillWatchingEnabled != d.stillWatchingEnabled ||
             settings.stillWatchingEpisodes != d.stillWatchingEpisodes ||
+            settings.preferredQuality != d.preferredQuality ||
             settings.maxResolutionCap != d.maxResolutionCap ||
             settings.hideDolbyVision != d.hideDolbyVision ||
             settings.hideRemux != d.hideRemux ||
@@ -637,7 +639,7 @@ fun SettingsScreen(
         entry(qString(R.string.playback_introdb_lookup_label), "introdb introdb.app online intro timings skip intro credits privacy توقيتات المقدمة عبر الإنترنت الخصوصية", SettingsGroup.PLAYBACK, 6)
         entry(qString(R.string.playback_sub_lang_title), "caption language لغة الترجمة", SettingsGroup.PLAYBACK, 5)
         entry(qString(R.string.playback_sub_style_title), "preview subtitle appearance معاينة مظهر الترجمة", SettingsGroup.PLAYBACK, 5)
-        entry(qString(R.string.playback_device_filter_title), "source filter device 4k 1080p 720p dolby vision remux cached فلتر مصادر دقة كاش دولبي", SettingsGroup.PLAYBACK, 7)
+        entry(qString(R.string.playback_device_filter_title), "source filter device preferred quality highest 4k 1080p 720p 480p dolby vision remux cached فلتر مصادر جودة مفضلة دقة كاش دولبي", SettingsGroup.PLAYBACK, 7)
         entry(qString(R.string.playback_buffer_title), "buffer network ram cache 4k تخزين مؤقت", SettingsGroup.PLAYBACK, 8)
 
         entry(qString(R.string.services_debrid_title), "debrid services خدمات ديبريد", SettingsGroup.INTEGRATIONS, subPage = SettingsSubPage.INTEGRATIONS)
@@ -835,6 +837,7 @@ fun SettingsScreen(
                                 nextEpisodeCountdownSec = d.nextEpisodeCountdownSec,
                                 stillWatchingEnabled = d.stillWatchingEnabled,
                                 stillWatchingEpisodes = d.stillWatchingEpisodes,
+                                preferredQuality = d.preferredQuality,
                                 maxResolutionCap = d.maxResolutionCap,
                                 hideDolbyVision = d.hideDolbyVision,
                                 hideRemux = d.hideRemux,
@@ -2401,7 +2404,34 @@ private fun PlaybackSectionPane(
         // 6. Per-device Source Filter (Honest Source)
         rememberedSettingsItem(screenMemory, SettingsGroup.PLAYBACK, "device_source_filter", 7) {
             val dvToggleFocus = remember { FocusRequester() }
+            val maxResFocus = remember { FocusRequester() }
             SettingSectionCard(title = qString(R.string.playback_device_filter_title)) {
+                Text(
+                    text = qString(R.string.playback_quality_title),
+                    color = LumaTextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                HelpTextLine(qString(R.string.playback_quality_help))
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PreferredQuality.entries.forEach { quality ->
+                        SelectablePillOption(
+                            label = if (quality == PreferredQuality.HIGHEST) {
+                                qString(R.string.playback_quality_highest)
+                            } else {
+                                "${quality.height}p"
+                            },
+                            selected = settings.preferredQuality == quality,
+                            modifier = Modifier.focusProperties { down = maxResFocus },
+                            onClick = { onUpdateSettings { it.copy(preferredQuality = quality) } }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
                 HelpTextLine(qString(R.string.playback_device_filter_help))
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -2419,7 +2449,15 @@ private fun PlaybackSectionPane(
                         SelectablePillOption(
                             label = if (isAr) cap.labelAr else cap.labelEn,
                             selected = settings.maxResolutionCap == cap,
-                            modifier = Modifier.focusProperties { down = dvToggleFocus },
+                            modifier = Modifier
+                                .then(
+                                    if (cap == MaxResolutionCap.UNLIMITED) {
+                                        Modifier.focusRequester(maxResFocus)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .focusProperties { down = dvToggleFocus },
                             onClick = { onUpdateSettings { it.copy(maxResolutionCap = cap) } }
                         )
                     }
