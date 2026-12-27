@@ -1045,6 +1045,7 @@ class QuernViewModel(
     private var bestSourceJob: Job? = null
     private var resumeMetaJob: Job? = null
     private var resumeSubtitlesJob: Job? = null
+    private var lateSubtitlesJob: Job? = null
     private var playStreamJob: Job? = null
     private var playNextJob: Job? = null
     private var closePlayerRefreshJob: Job? = null
@@ -1908,7 +1909,7 @@ class QuernViewModel(
         bestSourceJob?.cancel()
         _detailState.value = current.copy(
             selectedSeason = season, selectedEpisode = ep, isLoadingStreams = true,
-            streams = emptyList(), bestSourceId = null, subtitlesSettled = false
+            streams = emptyList(), subtitles = emptyList(), bestSourceId = null, subtitlesSettled = false
         )
         streamsJob = viewModelScope.launch {
             val saved = ep?.let { runSuspendCatching { repository.getSavedWatchProgress(it.id) }.getOrNull() }
@@ -1938,7 +1939,7 @@ class QuernViewModel(
         bestSourceJob?.cancel()
         _detailState.value = current.copy(
             selectedSeason = episode.seasonNumber, selectedEpisode = episode, isLoadingStreams = true,
-            streams = emptyList(), bestSourceId = null, subtitlesSettled = false
+            streams = emptyList(), subtitles = emptyList(), bestSourceId = null, subtitlesSettled = false
         )
         streamsJob = viewModelScope.launch {
             val saved = runSuspendCatching { repository.getSavedWatchProgress(episode.id) }.getOrNull()
@@ -2273,6 +2274,8 @@ class QuernViewModel(
                     externalSubtitles = state.subtitles,
                     startPositionMs = savedPos
                 )
+                // A source can be picked before the subtitle addons have answered.
+                addLateSubtitles(state.sessionId, ep?.id)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -2405,6 +2408,25 @@ class QuernViewModel(
                         resolvingStreamId = null
                     )
                 }
+            }
+        }
+    }
+
+    /** Merges subtitles that arrive after playback started, for the same title and episode only. */
+    private fun addLateSubtitles(detailSession: Long, episodeId: String?) {
+        val playbackSession = _activePlayback.value?.sessionId ?: return
+        lateSubtitlesJob?.cancel()
+        lateSubtitlesJob = viewModelScope.launch {
+            fun sameTarget(state: DetailUiState) =
+                state.sessionId == detailSession && state.selectedEpisode?.id == episodeId
+            val state = withTimeoutOrNull(15_000L) {
+                _detailState.first { !sameTarget(it) || it.subtitlesSettled }
+            } ?: return@launch
+            val active = _activePlayback.value ?: return@launch
+            if (!sameTarget(state) || active.sessionId != playbackSession) return@launch
+            val merged = (active.externalSubtitles + state.subtitles).distinctBy { it.url }
+            if (merged.size > active.externalSubtitles.size) {
+                _activePlayback.value = active.copy(externalSubtitles = merged)
             }
         }
     }

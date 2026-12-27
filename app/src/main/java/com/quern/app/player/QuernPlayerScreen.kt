@@ -11,6 +11,7 @@ import android.graphics.Typeface
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.SystemClock
+import android.text.SpannableStringBuilder
 import android.util.Log
 import android.util.TypedValue
 import android.view.KeyEvent
@@ -149,6 +150,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.MediaItem as ExoMediaItem
 import androidx.media3.common.Metadata
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.text.Cue
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -255,7 +257,8 @@ private data class TrackOption(
     val label: String,
     val group: Tracks.Group?,
     val trackIndex: Int,
-    val selected: Boolean
+    val selected: Boolean,
+    val language: String? = null
 )
 
 private data class TrackPreferenceState(
@@ -282,6 +285,17 @@ private val PlayerHudBottomGradient = Brush.verticalGradient(
         1.0f to Color.Black.copy(alpha = 0.94f)
     )
 )
+
+/** Image cues have no text and are left alone; styling spans survive the edits. */
+@UnstableApi
+private fun fixRtlCue(cue: Cue, language: String?): Cue {
+    val text = cue.text ?: return cue
+    val edits = RtlSubtitleText.edits(text.toString(), language)
+    if (edits.isEmpty()) return cue
+    val builder = SpannableStringBuilder(text)
+    edits.forEach { builder.replace(it.start, it.end, it.replacement) }
+    return cue.buildUpon().setText(builder).build()
+}
 
 @UnstableApi
 private class OffsetSubtitleParserFactory(
@@ -312,7 +326,8 @@ private class OffsetSubtitleParserFactory(
                     } else {
                         (cues.startTimeUs + shiftUs).coerceAtLeast(0L)
                     }
-                    output.accept(CuesWithTiming(cues.cues, shiftedStart, cues.durationUs))
+                    val fixed = cues.cues.map { fixRtlCue(it, format.language) }
+                    output.accept(CuesWithTiming(fixed, shiftedStart, cues.durationUs))
                 }
             }
 
@@ -3177,10 +3192,15 @@ fun QuernPlayerScreen(
 
     if (showSubtitleDialog) {
         val options = remember(exoPlayer.currentTracks) {
-            listOf(TrackOption(if (isAr) "إيقاف الترجمة (Off)" else "Off (Disable Subtitles)", null, -1, false)) +
+            val tracks = SubtitleTrackNames.preferredFirst(
                 extractTrackOptions(exoPlayer.currentTracks, C.TRACK_TYPE_TEXT) {
                     context.getString(R.string.player_track_numbered, it)
-                }
+                },
+                settings.subtitleLanguage.isoCode.ifBlank { trackPref.subtitleLanguage }
+            ) { it.language }
+            val names = SubtitleTrackNames.displayLabels(tracks.map { it.label to it.language })
+            listOf(TrackOption(if (isAr) "إيقاف الترجمة (Off)" else "Off (Disable Subtitles)", null, -1, false)) +
+                tracks.mapIndexed { index, track -> track.copy(label = names[index]) }
         }
         TrackPickerDialog(
             title = if (isAr) "الترجمة (Subtitles)" else "Subtitles",
@@ -3854,7 +3874,8 @@ private fun extractTrackOptions(
                 label = label,
                 group = group,
                 trackIndex = i,
-                selected = group.isTrackSelected(i)
+                selected = group.isTrackSelected(i),
+                language = format.language
             )
         }
     }
