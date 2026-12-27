@@ -330,7 +330,8 @@ function renderTopbar() {
 function renderFooter() {
   return el("footer",{class:"end"},[el("div",{class:"bound"},[
     el("span",{text:t("studio")}),el("a",{href:"/privacy",text:t("navPrivacy")}),
-    el("a",{href:"/news",text:t("news")}),el("a",{href:repo,text:t("github")}),switchLanguage()
+    el("a",{href:"/news",text:t("news")}),el("a",{href:repo,text:t("github")}),
+    el("a",{href:"https://x.com/QuernTV",dir:"ltr",text:"@QuernTV"}),switchLanguage()
   ])]);
 }
 
