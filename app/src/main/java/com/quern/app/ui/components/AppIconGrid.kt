@@ -55,13 +55,12 @@ internal fun AppIconGrid(
         }
         // A saved hidden choice is shown as its twin, which has the same artwork.
         val shown = hiddenIconTwins[current] ?: current
-        val palette = LocalQuernPalette.current
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             AppIconOption.entries.filterNot { it in hiddenIconTwins }.chunked(columns).forEach { options ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     options.forEach { option ->
                         AppIconTile(option, option == shown, isArabic, Modifier.weight(1f)) {
-                            if (option != shown || palette.themePreset.matchingIcon != option) onSelect(option)
+                            if (option != shown) onSelect(option)
                         }
                     }
                     repeat(columns - options.size) {
@@ -148,7 +147,7 @@ internal fun appIconArtwork(option: AppIconOption): IconArtwork = when (option) 
     AppIconOption.ROSE_GOLD -> IconArtwork(R.mipmap.prism_icon_rosegold_foreground, R.mipmap.prism_icon_rosegold_background, R.drawable.prism_tv_banner_rosegold)
 }
 
-// The light in-app marks follow the same colors as the launcher artwork.
+// The mark inside the app follows the theme; the launcher icon stays the user's own choice.
 internal fun themeBrandMarkRes(theme: AppThemePreset): Int = when (theme) {
     AppThemePreset.RUBY -> R.mipmap.prism_icon_platinum_foreground
     AppThemePreset.AMETHYST -> R.mipmap.prism_icon_glossy_foreground

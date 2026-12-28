@@ -23,4 +23,4 @@ All built-in profile avatars in Quern are bundled offline as `256×256` lossy We
 ## 2. Quern Serif Monogram & Profile Backgrounds
 - **Owner**: Shadow Studio / Quern
 - **Usage**: Obsidian glass medallion serif Monogram renderer (12 curated glass tints).
-- **Backgrounds**: ten bundled WebP wallpapers (six theme wallpapers `crystal_*` and four landscapes `land_*`), each with a `1280×720` and a `720×1280` file (`bg_*.webp`).
+- **Backgrounds**: sixteen bundled WebP wallpapers (six theme wallpapers `crystal_*` with `1280×720` and `720×1280` files, and ten painted scenes `vivid_*` with `1672×941` and `530×940` files), each as `bg_*.webp`.

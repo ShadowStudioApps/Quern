@@ -91,7 +91,7 @@
     <string name="appearance_lang_title">Язык</string>
     <string name="appearance_lang_help">По умолчанию используется язык устройства; поддерживается арабский RTL.</string>
     <string name="appearance_icon_title">Значок приложения и ТВ-баннер</string>
-    <string name="appearance_icon_help">У темы и значка один цвет. Выбранный фон сохраняется. Значок обновится после выхода из Quern. Выбор фона тоже задаёт этот цвет.</string>
+    <string name="appearance_icon_help">Новый значок применится после выхода из Quern. Лаунчеру может потребоваться несколько секунд для обновления.</string>
 
     <!-- Section 3: Home & Layout -->
     <string name="home_visibility_title">Видимость и контент</string>
@@ -267,20 +267,16 @@
     <string name="profile_bg_crystal_amethyst">Amethyst</string>
     <string name="profile_bg_crystal_emerald">Emerald</string>
     <string name="profile_bg_crystal_rosegold">Rose Gold</string>
-    <string name="profile_bg_land_emerald_lake">Изумрудное озеро</string>
-    <string name="profile_bg_land_amber_dunes">Янтарные дюны</string>
-    <string name="profile_bg_land_indigo_fjord">Синий фьорд</string>
-    <string name="profile_bg_land_rose_violet_peaks">Туманные пики</string>
+    <string name="profile_bg_vivid_meadow">Солнечный луг</string>
+    <string name="profile_bg_vivid_orbit">Орбита</string>
+    <string name="profile_bg_vivid_forest">Туманный лес</string>
+    <string name="profile_bg_vivid_rain">Дождь в городе</string>
     <string name="profile_bg_vivid_ruby">Осенний поезд</string>
     <string name="profile_bg_vivid_amethyst">Острова в небе</string>
     <string name="profile_bg_vivid_aurora">Синяя волна</string>
     <string name="profile_bg_vivid_amber">Золотой полёт</string>
     <string name="profile_bg_vivid_emerald">Водопады</string>
     <string name="profile_bg_vivid_rosegold">Розовая гавань</string>
-    <string name="profile_bg_vivid_meadow">Солнечный луг</string>
-    <string name="profile_bg_vivid_orbit">Орбита</string>
-    <string name="profile_bg_vivid_forest">Туманный лес</string>
-    <string name="profile_bg_vivid_rain">Дождь в городе</string>
     <string name="profile_bg_custom_url_title">Свой URL фона (HTTPS)</string>
     <string name="profile_bg_custom_url_placeholder">https://example.com/backdrop.jpg</string>
     <string name="profile_pin_optional">4-значный PIN (необязательно)</string>

@@ -91,7 +91,7 @@
     <string name="appearance_lang_title">Sprache</string>
     <string name="appearance_lang_help">Folgt standardmäßig der Gerätesprache; unterstützt vollständiges Arabisch (RTL).</string>
     <string name="appearance_icon_title">App-Icon &amp; TV-Banner</string>
-    <string name="appearance_icon_help">Design und App-Symbol haben dieselbe Farbe. Der gewählte Hintergrund bleibt erhalten. Das Symbol ändert sich beim Verlassen von Quern. Auch die Wahl eines Hintergrunds legt diese Farbe fest.</string>
+    <string name="appearance_icon_help">Das neue Icon wird beim Verlassen von Quern aktiv. Der Launcher braucht ggf. einige Sekunden.</string>
 
     <!-- Section 3: Home & Layout -->
     <string name="home_visibility_title">Sichtbarkeit &amp; Inhalte</string>
@@ -267,20 +267,16 @@
     <string name="profile_bg_crystal_amethyst">Amethyst</string>
     <string name="profile_bg_crystal_emerald">Emerald</string>
     <string name="profile_bg_crystal_rosegold">Rose Gold</string>
-    <string name="profile_bg_land_emerald_lake">Smaragdsee</string>
-    <string name="profile_bg_land_amber_dunes">Bernsteindünen</string>
-    <string name="profile_bg_land_indigo_fjord">Indigofjord</string>
-    <string name="profile_bg_land_rose_violet_peaks">Nebelgipfel</string>
+    <string name="profile_bg_vivid_meadow">Sonnenwiese</string>
+    <string name="profile_bg_vivid_orbit">Umlaufbahn</string>
+    <string name="profile_bg_vivid_forest">Nebelwald</string>
+    <string name="profile_bg_vivid_rain">Stadtregen</string>
     <string name="profile_bg_vivid_ruby">Herbstzug</string>
     <string name="profile_bg_vivid_amethyst">Himmelsinseln</string>
     <string name="profile_bg_vivid_aurora">Blaue Welle</string>
     <string name="profile_bg_vivid_amber">Goldener Flug</string>
     <string name="profile_bg_vivid_emerald">Jadefälle</string>
     <string name="profile_bg_vivid_rosegold">Rosenhafen</string>
-    <string name="profile_bg_vivid_meadow">Sonnenwiese</string>
-    <string name="profile_bg_vivid_orbit">Umlaufbahn</string>
-    <string name="profile_bg_vivid_forest">Nebelwald</string>
-    <string name="profile_bg_vivid_rain">Stadtregen</string>
     <string name="profile_bg_custom_url_title">Eigene Bild-URL (HTTPS)</string>
     <string name="profile_bg_custom_url_placeholder">https://example.com/backdrop.jpg</string>
     <string name="profile_pin_optional">4-stellige Sperr-PIN (optional)</string>

@@ -1,11 +1,8 @@
 package com.quern.app.ui.components
 
-import com.quern.app.domain.model.AppThemePreset
 import com.quern.app.domain.model.UserProfile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -48,22 +45,14 @@ class ProfileArtworkTest {
     }
 
     @Test
-    fun tenOptionalScenesHaveDistinctLandscapeAndPortraitResources() {
+    fun tenPaintedScenesHaveDistinctLandscapeAndPortraitResources() {
         val scenes = ProfileBackgroundSet.filter { it.key.startsWith("vivid_") }
-        assertEquals(10, scenes.size)
-        assertEquals(10, scenes.map { it.key }.distinct().size)
+        val names = listOf("meadow", "orbit", "forest", "rain", "ruby", "amethyst", "aurora", "amber", "emerald", "rosegold")
+        assertEquals(names.map { "vivid_$it" }, scenes.map { it.key })
         assertEquals(20, scenes.flatMap { listOf(it.artwork.landscape, it.artwork.portrait) }.distinct().size)
         scenes.forEach { assertEquals(it, profileBackgroundFor(it.key)) }
         assertEquals("crystal_ruby", profileBackgroundFor(null).key)
-    }
-
-    @Test
-    fun everySceneAndCrystalHasAColorAndLandscapesHaveNone() {
-        ProfileBackgroundSet.forEach { preset ->
-            val color = AppThemePreset.forBackground(preset.key)
-            if (preset.key.startsWith("land_")) assertNull(preset.key, color)
-            else assertNotNull(preset.key, color)
-        }
+        assertFalse(profile("land_amber_dunes").hasCustomBackground())
     }
 
     private fun profile(backgroundKey: String?) =

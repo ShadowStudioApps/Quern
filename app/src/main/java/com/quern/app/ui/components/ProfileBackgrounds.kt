@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Image
@@ -76,8 +75,7 @@ import kotlin.math.roundToInt
 
 /**
  * Quern original profile wallpaper preset.
- * Vivid scenes are optional per-profile choices. Choosing one also applies its color
- * ([AppThemePreset.forBackground]); changing the theme later keeps the scene.
+ * The 6 Split Arc theme wallpapers and 10 painted scenes are shipped.
  */
 data class ProfileBackgroundPreset(
     val key: String,
@@ -104,7 +102,53 @@ private fun artworkPreset(
 )
 
 val ProfileBackgroundSet: List<ProfileBackgroundPreset> = listOf(
-    // Landscape and portrait artwork share a stable key across devices.
+    // 6 Split Arc 3D theme wallpapers
+    artworkPreset(
+        "crystal_ruby", R.string.profile_bg_crystal_ruby,
+        R.drawable.bg_ruby_land, R.drawable.bg_ruby_port
+    ),
+    artworkPreset(
+        "crystal_amethyst", R.string.profile_bg_crystal_amethyst,
+        R.drawable.bg_amethyst_land, R.drawable.bg_amethyst_port
+    ),
+    artworkPreset(
+        "crystal_aurora", R.string.profile_bg_crystal_aurora,
+        R.drawable.bg_aurora_land, R.drawable.bg_aurora_port
+    ),
+    artworkPreset(
+        "crystal_amber", R.string.profile_bg_crystal_amber,
+        R.drawable.bg_amber_land, R.drawable.bg_amber_port
+    ),
+    artworkPreset(
+        "crystal_emerald", R.string.profile_bg_crystal_emerald,
+        R.drawable.bg_emerald_land, R.drawable.bg_emerald_port
+    ),
+    artworkPreset(
+        "crystal_rosegold", R.string.profile_bg_crystal_rosegold,
+        R.drawable.bg_rosegold_land, R.drawable.bg_rosegold_port
+    ),
+    // 4 painted scenes; painted scenes keep the current theme color.
+    artworkPreset(
+        "vivid_meadow", R.string.profile_bg_vivid_meadow,
+        R.drawable.bg_vivid_meadow_land, R.drawable.bg_vivid_meadow_port,
+        dimAlpha = 0.68f
+    ),
+    artworkPreset(
+        "vivid_orbit", R.string.profile_bg_vivid_orbit,
+        R.drawable.bg_vivid_orbit_land, R.drawable.bg_vivid_orbit_port,
+        dimAlpha = 0.32f
+    ),
+    artworkPreset(
+        "vivid_forest", R.string.profile_bg_vivid_forest,
+        R.drawable.bg_vivid_forest_land, R.drawable.bg_vivid_forest_port,
+        dimAlpha = 0.42f
+    ),
+    artworkPreset(
+        "vivid_rain", R.string.profile_bg_vivid_rain,
+        R.drawable.bg_vivid_rain_land, R.drawable.bg_vivid_rain_port,
+        dimAlpha = 0.38f
+    ),
+    // 6 more painted scenes.
     artworkPreset(
         "vivid_ruby", R.string.profile_bg_vivid_ruby,
         R.drawable.bg_vivid_ruby_land, R.drawable.bg_vivid_ruby_port,
@@ -134,72 +178,6 @@ val ProfileBackgroundSet: List<ProfileBackgroundPreset> = listOf(
         "vivid_rosegold", R.string.profile_bg_vivid_rosegold,
         R.drawable.bg_vivid_rosegold_land, R.drawable.bg_vivid_rosegold_port,
         dimAlpha = 0.50f
-    ),
-    artworkPreset(
-        "vivid_meadow", R.string.profile_bg_vivid_meadow,
-        R.drawable.bg_vivid_meadow_land, R.drawable.bg_vivid_meadow_port,
-        dimAlpha = 0.68f
-    ),
-    artworkPreset(
-        "vivid_orbit", R.string.profile_bg_vivid_orbit,
-        R.drawable.bg_vivid_orbit_land, R.drawable.bg_vivid_orbit_port,
-        dimAlpha = 0.32f
-    ),
-    artworkPreset(
-        "vivid_forest", R.string.profile_bg_vivid_forest,
-        R.drawable.bg_vivid_forest_land, R.drawable.bg_vivid_forest_port,
-        dimAlpha = 0.42f
-    ),
-    artworkPreset(
-        "vivid_rain", R.string.profile_bg_vivid_rain,
-        R.drawable.bg_vivid_rain_land, R.drawable.bg_vivid_rain_port,
-        dimAlpha = 0.38f
-    ),
-    // 6 Split Arc 3D theme wallpapers
-    artworkPreset(
-        "crystal_ruby", R.string.profile_bg_crystal_ruby,
-        R.drawable.bg_ruby_land, R.drawable.bg_ruby_port
-    ),
-    artworkPreset(
-        "crystal_amethyst", R.string.profile_bg_crystal_amethyst,
-        R.drawable.bg_amethyst_land, R.drawable.bg_amethyst_port
-    ),
-    artworkPreset(
-        "crystal_aurora", R.string.profile_bg_crystal_aurora,
-        R.drawable.bg_aurora_land, R.drawable.bg_aurora_port
-    ),
-    artworkPreset(
-        "crystal_amber", R.string.profile_bg_crystal_amber,
-        R.drawable.bg_amber_land, R.drawable.bg_amber_port
-    ),
-    artworkPreset(
-        "crystal_emerald", R.string.profile_bg_crystal_emerald,
-        R.drawable.bg_emerald_land, R.drawable.bg_emerald_port
-    ),
-    artworkPreset(
-        "crystal_rosegold", R.string.profile_bg_crystal_rosegold,
-        R.drawable.bg_rosegold_land, R.drawable.bg_rosegold_port
-    ),
-    // 4 original serene natural landscape wallpapers (already dark twilight compositions)
-    artworkPreset(
-        "land_emerald_lake", R.string.profile_bg_land_emerald_lake,
-        R.drawable.bg_land_emerald_lake_land, R.drawable.bg_land_emerald_lake_port,
-        dimAlpha = 0.34f
-    ),
-    artworkPreset(
-        "land_amber_dunes", R.string.profile_bg_land_amber_dunes,
-        R.drawable.bg_land_amber_dunes_land, R.drawable.bg_land_amber_dunes_port,
-        dimAlpha = 0.34f
-    ),
-    artworkPreset(
-        "land_indigo_fjord", R.string.profile_bg_land_indigo_fjord,
-        R.drawable.bg_land_indigo_fjord_land, R.drawable.bg_land_indigo_fjord_port,
-        dimAlpha = 0.34f
-    ),
-    artworkPreset(
-        "land_rose_violet_peaks", R.string.profile_bg_land_rose_violet_peaks,
-        R.drawable.bg_land_rose_violet_peaks_land, R.drawable.bg_land_rose_violet_peaks_port,
-        dimAlpha = 0.34f
     )
 )
 
@@ -209,7 +187,7 @@ private val ProfileBackgroundByKey: Map<String, ProfileBackgroundPreset> =
 fun profileBackgroundFor(key: String?): ProfileBackgroundPreset =
     AppThemePreset.migrateBackgroundKey(key)
         ?.let { ProfileBackgroundByKey[it] }
-        ?: ProfileBackgroundByKey.getValue(AppThemePreset.RUBY.backgroundKey)
+        ?: ProfileBackgroundSet.first()
 
 /** True when the profile explicitly chose a bundled wallpaper or a valid custom HTTPS URL. */
 fun UserProfile?.hasCustomBackground(): Boolean {
@@ -418,7 +396,8 @@ private fun applyBackgroundVeil(bitmap: Bitmap, dimAlpha: Float) {
 }
 
 /**
- * D-pad friendly wallpaper picker with a custom HTTPS background section.
+ * D-pad friendly horizontal wallpaper picker showing the 6 Split Arc theme wallpapers,
+ * 10 painted scenes, plus a Custom HTTPS background image URL section below.
  */
 @Composable
 fun ProfileBackgroundPicker(
@@ -441,12 +420,12 @@ fun ProfileBackgroundPicker(
         }
     }
     val validCustomUrl = remember(customUrl) { normalizeCustomAvatarUrl(customUrl) }
-    // Open at the new scenes when there is no explicit wallpaper. Do not jump on selection.
-    val listState = rememberLazyListState(
-        initialFirstVisibleItemIndex = ProfileBackgroundSet.indexOfFirst {
-            it.key == AppThemePreset.migrateBackgroundKey(selectedKey)
-        }.coerceAtLeast(0)
-    )
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(activeKey) {
+        val idx = ProfileBackgroundSet.indexOfFirst { it.key == activeKey }.coerceAtLeast(0)
+        listState.animateScrollToItem(idx)
+    }
 
     val cardWidth = if (isCompact) 144.dp else 168.dp
     val cardHeight = if (isCompact) 92.dp else 104.dp
@@ -522,20 +501,6 @@ fun ProfileBackgroundPicker(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                        }
-                    }
-
-                    // The icon color this wallpaper applies when chosen.
-                    AppThemePreset.forBackground(preset.key)?.let { color ->
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(7.dp)
-                                .size(28.dp)
-                                .background(Color.Black.copy(alpha = 0.62f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            QuernBrandMark(size = 24.dp, theme = color)
                         }
                     }
 

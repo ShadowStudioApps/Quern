@@ -141,7 +141,6 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.painterResource
 import com.quern.app.domain.model.AppIconOption
-import com.quern.app.domain.model.AppThemePreset
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -737,11 +736,10 @@ private fun loadXxxhdpiBrandMark(context: Context, resId: Int): ImageBitmap? {
 @Composable
 fun QuernBrandMark(
     size: Dp = 28.dp,
-    modifier: Modifier = Modifier,
-    theme: AppThemePreset = LocalQuernPalette.current.themePreset
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val resId = themeBrandMarkRes(theme)
+    val resId = themeBrandMarkRes(LocalQuernPalette.current.themePreset)
     val bitmap = remember(context, resId) { loadXxxhdpiBrandMark(context, resId) }
     val painter = remember(bitmap) {
         bitmap?.let { BitmapPainter(it, filterQuality = FilterQuality.High) }

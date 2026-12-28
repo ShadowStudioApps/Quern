@@ -91,7 +91,7 @@
     <string name="appearance_lang_title">Idioma</string>
     <string name="appearance_lang_help">Segue o idioma do dispositivo por padrão; suporta árabe RTL completo.</string>
     <string name="appearance_icon_title">Ícone do App e Banner da TV</string>
-    <string name="appearance_icon_help">O tema e o ícone usam a mesma cor. O fundo escolhido é mantido. O ícone muda ao sair do Quern. Ao escolher um fundo, a cor dele também é aplicada.</string>
+    <string name="appearance_icon_help">O novo ícone será aplicado ao sair do Quern. A tela inicial pode levar alguns segundos para atualizar.</string>
 
     <!-- Section 3: Home & Layout -->
     <string name="home_visibility_title">Visibilidade e Conteúdo</string>
@@ -267,20 +267,16 @@
     <string name="profile_bg_crystal_amethyst">Amethyst</string>
     <string name="profile_bg_crystal_emerald">Emerald</string>
     <string name="profile_bg_crystal_rosegold">Rose Gold</string>
-    <string name="profile_bg_land_emerald_lake">Lago esmeralda</string>
-    <string name="profile_bg_land_amber_dunes">Dunas âmbar</string>
-    <string name="profile_bg_land_indigo_fjord">Fiorde índigo</string>
-    <string name="profile_bg_land_rose_violet_peaks">Picos bruma</string>
+    <string name="profile_bg_vivid_meadow">Prado ao sol</string>
+    <string name="profile_bg_vivid_orbit">Órbita</string>
+    <string name="profile_bg_vivid_forest">Floresta com névoa</string>
+    <string name="profile_bg_vivid_rain">Chuva na cidade</string>
     <string name="profile_bg_vivid_ruby">Trem de outono</string>
     <string name="profile_bg_vivid_amethyst">Ilhas no céu</string>
     <string name="profile_bg_vivid_aurora">Maré azul</string>
     <string name="profile_bg_vivid_amber">Voo dourado</string>
     <string name="profile_bg_vivid_emerald">Cascatas de jade</string>
     <string name="profile_bg_vivid_rosegold">Porto rosa</string>
-    <string name="profile_bg_vivid_meadow">Prado ao sol</string>
-    <string name="profile_bg_vivid_orbit">Órbita</string>
-    <string name="profile_bg_vivid_forest">Floresta com névoa</string>
-    <string name="profile_bg_vivid_rain">Chuva na cidade</string>
     <string name="profile_bg_custom_url_title">URL de imagem personalizada (HTTPS)</string>
     <string name="profile_bg_custom_url_placeholder">https://example.com/backdrop.jpg</string>
     <string name="profile_pin_optional">PIN de Bloqueio de 4 Dígitos (Opcional)</string>
