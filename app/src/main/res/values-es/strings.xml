@@ -91,7 +91,7 @@
     <string name="appearance_lang_title">Idioma</string>
     <string name="appearance_lang_help">Sigue el idioma del dispositivo por defecto; incluye soporte completo RTL en árabe.</string>
     <string name="appearance_icon_title">Icono y banner de TV</string>
-    <string name="appearance_icon_help">El nuevo icono se aplicará al salir de Quern. El lanzador puede tardar unos segundos en actualizarse.</string>
+    <string name="appearance_icon_help">El tema y el icono comparten color. Se conserva el fondo elegido. El icono se actualiza al salir de Quern. Al elegir un fondo también se aplica su color.</string>
 
     <!-- Section 3: Home & Layout -->
     <string name="home_visibility_title">Visibilidad y contenido</string>
@@ -271,6 +271,16 @@
     <string name="profile_bg_land_amber_dunes">Dunas ámbar</string>
     <string name="profile_bg_land_indigo_fjord">Fiordo índigo</string>
     <string name="profile_bg_land_rose_violet_peaks">Cumbres bruma</string>
+    <string name="profile_bg_vivid_ruby">Tren de otoño</string>
+    <string name="profile_bg_vivid_amethyst">Islas del cielo</string>
+    <string name="profile_bg_vivid_aurora">Marea azul</string>
+    <string name="profile_bg_vivid_amber">Vuelo dorado</string>
+    <string name="profile_bg_vivid_emerald">Cascadas de jade</string>
+    <string name="profile_bg_vivid_rosegold">Puerto rosa</string>
+    <string name="profile_bg_vivid_meadow">Prado soleado</string>
+    <string name="profile_bg_vivid_orbit">Órbita</string>
+    <string name="profile_bg_vivid_forest">Bosque brumoso</string>
+    <string name="profile_bg_vivid_rain">Lluvia urbana</string>
     <string name="profile_bg_custom_url_title">URL de imagen personalizada (HTTPS)</string>
     <string name="profile_bg_custom_url_placeholder">https://example.com/backdrop.jpg</string>
     <string name="profile_pin_optional">PIN de 4 dígitos (opcional)</string>

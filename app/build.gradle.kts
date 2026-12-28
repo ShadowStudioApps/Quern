@@ -46,8 +46,8 @@ android {
         applicationId = "com.quern.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 41
-        versionName = "1.18.0"
+        versionCode = 42
+        versionName = "1.18.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "TMDB_DEFAULT_API_KEY", "\"$tmdbDefaultApiKey\"")
 

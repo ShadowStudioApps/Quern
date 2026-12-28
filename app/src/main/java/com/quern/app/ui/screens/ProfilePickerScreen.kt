@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,7 +103,7 @@ private fun AddProfileTile(avatarSize: Dp = 132.dp, focusRequester: FocusRequest
                     color = if (focused) Color.White else Color.Transparent,
                     shape = CircleShape
                 )
-                .padding(if (focused) 2.dp else 0.dp)
+                .padding(2.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -120,7 +121,7 @@ private fun AddProfileTile(avatarSize: Dp = 132.dp, focusRequester: FocusRequest
                 )
             }
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(20.dp))
         Text(
             text = LocalQuernStrings.current.addProfileLabel,
             color = if (focused) Color.White else LumaTextSecondary,
@@ -325,7 +326,7 @@ fun ProfilePickerScreen(
         val avatarSize = if (isCompact) 88.dp else 118.dp
         val avatarFontSp = if (isCompact) 28f else 36f
         val tileWidth = if (isCompact) 132.dp else 174.dp
-        val tileHeight = if (isCompact) 168.dp else 214.dp
+        val tileHeight = if (isCompact) 184.dp else 232.dp
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -411,31 +412,34 @@ fun ProfilePickerScreen(
                             verticalArrangement = Arrangement.Center,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 16.dp)
                         ) {
+                            val isMain = ProfileManagementPolicy.isMainProfile(profiles, profile.id)
                             Box(
                                 modifier = Modifier
                                     .drawWithCache {
                                         val tint = Color(profileAvatarFor(profile.avatarKey)?.from ?: profile.avatarColorHex)
                                         val radius = size.minDimension * 0.61f
                                         val glow = Brush.radialGradient(listOf(tint.copy(alpha = if (focused) 0.42f else 0.12f), Color.Transparent), radius = radius)
-                                        onDrawBehind { drawCircle(glow, radius) }
+                                        val ringWidth = 2.dp.toPx()
+                                        val ringRadius = (size.minDimension - ringWidth) / 2f
+                                        // Drawn behind the avatar so the ring never crosses the badges.
+                                        // The main profile has its own gold ring instead.
+                                        onDrawBehind {
+                                            drawCircle(glow, radius)
+                                            if (focused && !isMain) drawCircle(Color.White, ringRadius, style = Stroke(ringWidth))
+                                        }
                                     }
-                                    .border(
-                                        width = if (focused) 2.dp else 0.dp,
-                                        color = if (focused) Color.White else Color.Transparent,
-                                        shape = CircleShape
-                                    )
-                                    .padding(if (focused) 2.dp else 0.dp)
+                                    .padding(2.dp)
                             ) {
                                 ProfileAvatarWithBadges(
                                     profile = profile,
                                     size = avatarSize,
                                     fontSizeSp = avatarFontSp,
-                                    isMainProfile = ProfileManagementPolicy.isMainProfile(profiles, profile.id),
+                                    isMainProfile = isMain,
                                     isActiveProfile = profile.id == activeProfileId,
                                     badgeSize = if (isCompact) 22.dp else 26.dp
                                 )
                             }
-                            Spacer(Modifier.height(14.dp))
+                            Spacer(Modifier.height(20.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (profile.isLocked) {
                                     Icon(

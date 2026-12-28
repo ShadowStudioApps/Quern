@@ -175,6 +175,9 @@ import com.quern.app.data.update.UpdateUiState
 
 import com.quern.app.domain.model.HomeRowDescriptor
 import com.quern.app.domain.model.withCrystalTheme
+import com.quern.app.domain.model.withLauncherIcon
+import com.quern.app.domain.model.withProfileBackground
+import com.quern.app.ui.components.QuernBrandMark
 import com.quern.app.ui.components.ProfileBackgroundSurface
 import com.quern.app.domain.model.AppFontChoice
 import com.quern.app.domain.model.AppLanguage
@@ -1548,6 +1551,7 @@ private fun AppearanceSectionPane(
                                     Column {
                                         Box(Modifier.fillMaxWidth().height(54.dp)) {
                                             ProfileBackgroundSurface(background, customUrl = null, isTile = true)
+                                            QuernBrandMark(30.dp, Modifier.align(Alignment.Center), preset)
                                         }
                                         Text(
                                             text = if (isAr) preset.displayNameAr else preset.displayNameEn,
@@ -1682,7 +1686,7 @@ private fun AppearanceSectionPane(
                     HelpTextLine(qString(R.string.appearance_icon_help))
                     SettingsPicker(qString(R.string.appearance_icon_title)) {
                         AppIconGrid(settings.appIcon, isAr) { chosen ->
-                            onUpdateSettings { it.copy(appIcon = chosen) }
+                            onUpdateSettings { it.withLauncherIcon(chosen) }
                         }
                     }
                 }
@@ -4177,14 +4181,10 @@ private fun ActiveProfileBackgroundCard(
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                     com.quern.app.ui.components.ProfileBackgroundPicker(
-                        selectedKey = profile.backgroundKey ?: settings.theme.backgroundKey,
+                        selectedKey = profile.backgroundKey,
                         customUrl = profile.backgroundUrl,
                         onSelectPreset = { key ->
-                            onUpdateSettings { current ->
-                                current.copy(profiles = current.profiles.map {
-                                    if (it.id == profile.id) it.copy(backgroundKey = key, backgroundUrl = null) else it
-                                })
-                            }
+                            onUpdateSettings { it.withProfileBackground(profile.id, key) }
                         },
                         onApplyCustomUrl = { url ->
                             onUpdateSettings { current ->
@@ -4462,7 +4462,7 @@ private enum class ProfilePinAction {
     DELETE_PROFILE
 }
 
-private val PROFILE_ROW_HEIGHT = 68.dp
+private val PROFILE_ROW_HEIGHT = 76.dp
 private val PROFILE_ROW_RADIUS = 14.dp
 private val PROFILE_ICON_ONLY_COL_WIDTH = 48.dp
 private val PROFILE_NAME_MIN_WIDTH = ProfileManagementPolicy.PROFILE_NAME_MIN_DP.dp

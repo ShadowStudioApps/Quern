@@ -1,8 +1,11 @@
 package com.quern.app.ui.components
 
+import com.quern.app.domain.model.AppThemePreset
 import com.quern.app.domain.model.UserProfile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -41,6 +44,25 @@ class ProfileArtworkTest {
     fun noChoiceOrRemovedWallpaperFollowsTheTheme() {
         listOf(null, "", "midnight", "nebula", "obsidian").forEach { key ->
             assertFalse(key.toString(), profile(key).hasCustomBackground())
+        }
+    }
+
+    @Test
+    fun tenOptionalScenesHaveDistinctLandscapeAndPortraitResources() {
+        val scenes = ProfileBackgroundSet.filter { it.key.startsWith("vivid_") }
+        assertEquals(10, scenes.size)
+        assertEquals(10, scenes.map { it.key }.distinct().size)
+        assertEquals(20, scenes.flatMap { listOf(it.artwork.landscape, it.artwork.portrait) }.distinct().size)
+        scenes.forEach { assertEquals(it, profileBackgroundFor(it.key)) }
+        assertEquals("crystal_ruby", profileBackgroundFor(null).key)
+    }
+
+    @Test
+    fun everySceneAndCrystalHasAColorAndLandscapesHaveNone() {
+        ProfileBackgroundSet.forEach { preset ->
+            val color = AppThemePreset.forBackground(preset.key)
+            if (preset.key.startsWith("land_")) assertNull(preset.key, color)
+            else assertNotNull(preset.key, color)
         }
     }
 

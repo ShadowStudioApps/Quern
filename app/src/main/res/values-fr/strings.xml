@@ -91,7 +91,7 @@
     <string name="appearance_lang_title">Langue</string>
     <string name="appearance_lang_help">Suit la langue de l\'appareil par défaut ; prend en charge l\'arabe RTL complet.</string>
     <string name="appearance_icon_title">Icône de l\'app &amp; bannière TV</string>
-    <string name="appearance_icon_help">La nouvelle icône s\'appliquera en quittant Quern. Le lanceur peut mettre quelques secondes à se rafraîchir.</string>
+    <string name="appearance_icon_help">Le thème et l’icône partagent la même couleur. Votre fond reste inchangé. L’icône se met à jour en quittant Quern. Choisir un fond applique aussi sa couleur.</string>
 
     <!-- Section 3: Home & Layout -->
     <string name="home_visibility_title">Visibilité &amp; contenu</string>
@@ -271,6 +271,16 @@
     <string name="profile_bg_land_amber_dunes">Dunes ambre</string>
     <string name="profile_bg_land_indigo_fjord">Fjord indigo</string>
     <string name="profile_bg_land_rose_violet_peaks">Sommets brume</string>
+    <string name="profile_bg_vivid_ruby">Train d’automne</string>
+    <string name="profile_bg_vivid_amethyst">Îles célestes</string>
+    <string name="profile_bg_vivid_aurora">Vague bleue</string>
+    <string name="profile_bg_vivid_amber">Vol doré</string>
+    <string name="profile_bg_vivid_emerald">Chutes de jade</string>
+    <string name="profile_bg_vivid_rosegold">Port rose</string>
+    <string name="profile_bg_vivid_meadow">Prairie ensoleillée</string>
+    <string name="profile_bg_vivid_orbit">Orbite</string>
+    <string name="profile_bg_vivid_forest">Forêt brumeuse</string>
+    <string name="profile_bg_vivid_rain">Pluie en ville</string>
     <string name="profile_bg_custom_url_title">URL d\'image personnalisée (HTTPS)</string>
     <string name="profile_bg_custom_url_placeholder">https://example.com/backdrop.jpg</string>
     <string name="profile_pin_optional">Code PIN à 4 chiffres (facultatif)</string>

@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Image
@@ -75,7 +76,8 @@ import kotlin.math.roundToInt
 
 /**
  * Quern original profile wallpaper preset.
- * Only the 6 Split Arc theme wallpapers and the 4 serene natural landscape wallpapers are shipped.
+ * Vivid scenes are optional per-profile choices. Choosing one also applies its color
+ * ([AppThemePreset.forBackground]); changing the theme later keeps the scene.
  */
 data class ProfileBackgroundPreset(
     val key: String,
@@ -102,6 +104,57 @@ private fun artworkPreset(
 )
 
 val ProfileBackgroundSet: List<ProfileBackgroundPreset> = listOf(
+    // Landscape and portrait artwork share a stable key across devices.
+    artworkPreset(
+        "vivid_ruby", R.string.profile_bg_vivid_ruby,
+        R.drawable.bg_vivid_ruby_land, R.drawable.bg_vivid_ruby_port,
+        dimAlpha = 0.45f
+    ),
+    artworkPreset(
+        "vivid_amethyst", R.string.profile_bg_vivid_amethyst,
+        R.drawable.bg_vivid_amethyst_land, R.drawable.bg_vivid_amethyst_port,
+        dimAlpha = 0.50f
+    ),
+    artworkPreset(
+        "vivid_aurora", R.string.profile_bg_vivid_aurora,
+        R.drawable.bg_vivid_aurora_land, R.drawable.bg_vivid_aurora_port,
+        dimAlpha = 0.50f
+    ),
+    artworkPreset(
+        "vivid_amber", R.string.profile_bg_vivid_amber,
+        R.drawable.bg_vivid_amber_land, R.drawable.bg_vivid_amber_port,
+        dimAlpha = 0.50f
+    ),
+    artworkPreset(
+        "vivid_emerald", R.string.profile_bg_vivid_emerald,
+        R.drawable.bg_vivid_emerald_land, R.drawable.bg_vivid_emerald_port,
+        dimAlpha = 0.45f
+    ),
+    artworkPreset(
+        "vivid_rosegold", R.string.profile_bg_vivid_rosegold,
+        R.drawable.bg_vivid_rosegold_land, R.drawable.bg_vivid_rosegold_port,
+        dimAlpha = 0.50f
+    ),
+    artworkPreset(
+        "vivid_meadow", R.string.profile_bg_vivid_meadow,
+        R.drawable.bg_vivid_meadow_land, R.drawable.bg_vivid_meadow_port,
+        dimAlpha = 0.68f
+    ),
+    artworkPreset(
+        "vivid_orbit", R.string.profile_bg_vivid_orbit,
+        R.drawable.bg_vivid_orbit_land, R.drawable.bg_vivid_orbit_port,
+        dimAlpha = 0.32f
+    ),
+    artworkPreset(
+        "vivid_forest", R.string.profile_bg_vivid_forest,
+        R.drawable.bg_vivid_forest_land, R.drawable.bg_vivid_forest_port,
+        dimAlpha = 0.42f
+    ),
+    artworkPreset(
+        "vivid_rain", R.string.profile_bg_vivid_rain,
+        R.drawable.bg_vivid_rain_land, R.drawable.bg_vivid_rain_port,
+        dimAlpha = 0.38f
+    ),
     // 6 Split Arc 3D theme wallpapers
     artworkPreset(
         "crystal_ruby", R.string.profile_bg_crystal_ruby,
@@ -156,7 +209,7 @@ private val ProfileBackgroundByKey: Map<String, ProfileBackgroundPreset> =
 fun profileBackgroundFor(key: String?): ProfileBackgroundPreset =
     AppThemePreset.migrateBackgroundKey(key)
         ?.let { ProfileBackgroundByKey[it] }
-        ?: ProfileBackgroundSet.first()
+        ?: ProfileBackgroundByKey.getValue(AppThemePreset.RUBY.backgroundKey)
 
 /** True when the profile explicitly chose a bundled wallpaper or a valid custom HTTPS URL. */
 fun UserProfile?.hasCustomBackground(): Boolean {
@@ -292,8 +345,11 @@ private fun decodeWallpaperBackground(
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeResource(resources, resource, options)
     if (options.outWidth <= 0 || options.outHeight <= 0) return null
+    // Never decode below the target: art a little larger than the screen would be halved and blur.
     var sample = 1
-    while (options.outWidth / sample > target.width || options.outHeight / sample > target.height) {
+    while (options.outWidth / (sample * 2) >= target.width &&
+        options.outHeight / (sample * 2) >= target.height
+    ) {
         sample *= 2
     }
     options.inJustDecodeBounds = false
@@ -362,8 +418,7 @@ private fun applyBackgroundVeil(bitmap: Bitmap, dimAlpha: Float) {
 }
 
 /**
- * D-pad friendly horizontal wallpaper picker showing the 6 Split Arc theme wallpapers and
- * 4 serene landscape wallpapers, plus a Custom HTTPS background image URL section below.
+ * D-pad friendly wallpaper picker with a custom HTTPS background section.
  */
 @Composable
 fun ProfileBackgroundPicker(
@@ -386,12 +441,12 @@ fun ProfileBackgroundPicker(
         }
     }
     val validCustomUrl = remember(customUrl) { normalizeCustomAvatarUrl(customUrl) }
-    val listState = rememberLazyListState()
-
-    LaunchedEffect(activeKey) {
-        val idx = ProfileBackgroundSet.indexOfFirst { it.key == activeKey }.coerceAtLeast(0)
-        listState.animateScrollToItem(idx)
-    }
+    // Open at the new scenes when there is no explicit wallpaper. Do not jump on selection.
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = ProfileBackgroundSet.indexOfFirst {
+            it.key == AppThemePreset.migrateBackgroundKey(selectedKey)
+        }.coerceAtLeast(0)
+    )
 
     val cardWidth = if (isCompact) 144.dp else 168.dp
     val cardHeight = if (isCompact) 92.dp else 104.dp
@@ -467,6 +522,20 @@ fun ProfileBackgroundPicker(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                    }
+
+                    // The icon color this wallpaper applies when chosen.
+                    AppThemePreset.forBackground(preset.key)?.let { color ->
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(7.dp)
+                                .size(28.dp)
+                                .background(Color.Black.copy(alpha = 0.62f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            QuernBrandMark(size = 24.dp, theme = color)
                         }
                     }
 

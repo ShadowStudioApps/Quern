@@ -19,7 +19,8 @@ class AppThemePresetTest {
             ),
             AppThemePreset.entries
         )
-        assertEquals(AppThemePreset.RUBY, AppSettings().theme)
+        assertEquals(AppThemePreset.AMETHYST, AppSettings().theme)
+        assertEquals(AppSettings().theme.matchingIcon, AppSettings().appIcon)
         assertEquals("Sunset", AppThemePreset.AMBER.displayNameEn)
         assertEquals("الغروب", AppThemePreset.AMBER.displayNameAr)
         assertEquals("amber", AppThemePreset.AMBER.id)
@@ -27,6 +28,65 @@ class AppThemePresetTest {
             assertEquals(0xFF070910L, preset.onAccentHex)
             assertEquals(preset.focusRingHex, preset.gemHiHex)
         }
+    }
+
+    @Test
+    fun choosingEitherColorPairsThemeAndIconWithoutTouchingWallpapers() {
+        val settings = AppSettings(profiles = listOf(
+            UserProfile("main", "One", 0xFF345372L, backgroundKey = "vivid_rain"),
+            UserProfile("second", "Two", 0xFF345372L, backgroundUrl = "https://example.com/bg.jpg")
+        ))
+        for (preset in AppThemePreset.entries) {
+            assertEquals(preset.displayNameEn, preset.matchingIcon.displayNameEn)
+            val themed = settings.withCrystalTheme(preset)
+            assertEquals(preset, themed.theme)
+            assertEquals(preset.matchingIcon, themed.appIcon)
+            assertEquals(settings.profiles, themed.profiles)
+            assertEquals(themed, settings.withLauncherIcon(preset.matchingIcon))
+            val custom = settings.copy(activeProfileId = "second")
+            assertEquals(settings.profiles, custom.withCrystalTheme(preset).profiles)
+        }
+    }
+
+    @Test
+    fun choosingAWallpaperAppliesItsColorToThemeAndIcon() {
+        val settings = AppSettings(profiles = listOf(
+            UserProfile("main", "One", 0xFF345372L, backgroundUrl = "https://example.com/bg.jpg"),
+            UserProfile("second", "Two", 0xFF345372L, backgroundKey = "vivid_rain")
+        ), activeProfileId = "main")
+
+        val forest = settings.withProfileBackground("main", "vivid_forest")
+        assertEquals(AppThemePreset.EMERALD, forest.theme)
+        assertEquals(AppThemePreset.EMERALD.matchingIcon, forest.appIcon)
+        assertEquals("vivid_forest", forest.activeProfile.backgroundKey)
+        assertNull(forest.activeProfile.backgroundUrl)
+        assertEquals(settings.profiles[1], forest.profiles[1])
+
+        val ruby = forest.withProfileBackground("main", "crystal_ruby")
+        assertEquals(AppThemePreset.RUBY, ruby.theme)
+        assertEquals("crystal_ruby", ruby.activeProfile.backgroundKey)
+
+        val landscape = forest.withProfileBackground("main", "land_amber_dunes")
+        assertEquals(AppThemePreset.EMERALD, landscape.theme)
+        assertEquals(forest.appIcon, landscape.appIcon)
+        assertEquals("land_amber_dunes", landscape.activeProfile.backgroundKey)
+    }
+
+    @Test
+    fun aCrystalSavedByTheThemeFollowsTheNextTheme() {
+        // What 1.18 stored after the user picked the Ruby theme.
+        val upgraded = AppSettings(
+            theme = AppThemePreset.RUBY,
+            profiles = listOf(UserProfile("main", "One", 0xFF345372L, backgroundKey = "crystal_ruby")),
+            activeProfileId = "main"
+        )
+        assertNull(upgraded.withCrystalTheme(AppThemePreset.EMERALD).activeProfile.backgroundKey)
+
+        val otherCrystal = upgraded.copy(theme = AppThemePreset.AMBER)
+        assertEquals(
+            "crystal_ruby",
+            otherCrystal.withCrystalTheme(AppThemePreset.EMERALD).activeProfile.backgroundKey
+        )
     }
 
     @Test

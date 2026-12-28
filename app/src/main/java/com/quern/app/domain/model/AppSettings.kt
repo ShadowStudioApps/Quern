@@ -83,6 +83,16 @@ enum class AppThemePreset(
 
     val backgroundKey: String get() = "crystal_$id"
 
+    // Released aliases keep their original names, even where the artwork has changed.
+    val matchingIcon: AppIconOption get() = when (this) {
+        RUBY -> AppIconOption.LIGHT_GRAY
+        AMETHYST -> AppIconOption.AMOLED
+        AURORA -> AppIconOption.AURORA_GRADIENT
+        AMBER -> AppIconOption.SUNSET_GRADIENT
+        EMERALD -> AppIconOption.EMERALD
+        ROSE_GOLD -> AppIconOption.ROSE_GOLD
+    }
+
     companion object {
         fun fromStored(theme: String?, accent: String? = null): AppThemePreset? {
             val key = theme?.trim()?.uppercase(java.util.Locale.ROOT)
@@ -109,6 +119,17 @@ enum class AppThemePreset(
                 "ROSEGOLD" -> ROSE_GOLD
                 else -> null
             }
+        }
+
+        /** The color a bundled wallpaper goes with. Landscapes and unknown keys have none. */
+        fun forBackground(key: String?): AppThemePreset? = when (key) {
+            "vivid_ruby" -> RUBY
+            "vivid_amethyst", "vivid_orbit" -> AMETHYST
+            "vivid_aurora", "vivid_rain", "vivid_meadow" -> AURORA
+            "vivid_amber" -> AMBER
+            "vivid_emerald", "vivid_forest" -> EMERALD
+            "vivid_rosegold" -> ROSE_GOLD
+            else -> entries.firstOrNull { it.backgroundKey == key }
         }
 
         /**
@@ -364,7 +385,7 @@ enum class PreferredQuality(val height: Int) {
 
 data class AppSettings(
     val language: AppLanguage = AppLanguage.SYSTEM,
-    val theme: AppThemePreset = AppThemePreset.RUBY,
+    val theme: AppThemePreset = AppThemePreset.AMETHYST,
     val amoledPureBlack: Boolean = false,
     val accentColor: AccentColorChoice = AccentColorChoice.THEME_DEFAULT,
     val fontChoice: AppFontChoice = AppFontChoice.DEFAULT,
@@ -435,9 +456,23 @@ data class AppSettings(
 
 fun AppSettings.withCrystalTheme(preset: AppThemePreset): AppSettings = copy(
     theme = preset,
+    appIcon = preset.matchingIcon,
     accentColor = AccentColorChoice.THEME_DEFAULT,
-    profiles = profiles.map { profile ->
-        if (profile.id == activeProfileId) profile.copy(backgroundKey = preset.backgroundKey, backgroundUrl = null)
-        else profile
+    // 1.18 saved the theme's own crystal as the wallpaper, so that one keeps following the theme.
+    profiles = profiles.map {
+        if (it.id == activeProfile.id && it.backgroundKey == theme.backgroundKey) it.copy(backgroundKey = null)
+        else it
     }
 )
+
+/** Choosing a wallpaper also chooses its color, so the theme and launcher icon follow it. */
+fun AppSettings.withProfileBackground(profileId: String, key: String): AppSettings {
+    val colored = AppThemePreset.forBackground(key)?.let { withCrystalTheme(it) } ?: this
+    return colored.copy(profiles = colored.profiles.map {
+        if (it.id == profileId) it.copy(backgroundKey = key, backgroundUrl = null) else it
+    })
+}
+
+fun AppSettings.withLauncherIcon(icon: AppIconOption): AppSettings =
+    AppThemePreset.entries.firstOrNull { it.matchingIcon == icon }
+        ?.let { withCrystalTheme(it) } ?: copy(appIcon = icon)

@@ -91,7 +91,7 @@
     <string name="appearance_lang_title">Dil</string>
     <string name="appearance_lang_help">Varsayılan olarak cihaz dilini izler; tam Arapça RTL desteği sunar.</string>
     <string name="appearance_icon_title">Uygulama Simgesi ve TV Afişi</string>
-    <string name="appearance_icon_help">Yeni simge Quern\'den çıktığınızda uygulanır. Başlatıcının yenilenmesi birkaç saniye sürebilir.</string>
+    <string name="appearance_icon_help">Tema ve simge aynı rengi kullanır. Seçtiğiniz arka plan korunur. Simge Quern’den çıkınca güncellenir. Arka plan seçmek de bu rengi ayarlar.</string>
 
     <!-- Section 3: Home & Layout -->
     <string name="home_visibility_title">Görünürlük ve İçerik</string>
@@ -271,6 +271,16 @@
     <string name="profile_bg_land_amber_dunes">Kehribar Kum</string>
     <string name="profile_bg_land_indigo_fjord">Çivit Fiyort</string>
     <string name="profile_bg_land_rose_violet_peaks">Sisli Zirveler</string>
+    <string name="profile_bg_vivid_ruby">Sonbahar Treni</string>
+    <string name="profile_bg_vivid_amethyst">Gökyüzü Adaları</string>
+    <string name="profile_bg_vivid_aurora">Mavi Dalga</string>
+    <string name="profile_bg_vivid_amber">Altın Uçuş</string>
+    <string name="profile_bg_vivid_emerald">Yeşim Şelaleleri</string>
+    <string name="profile_bg_vivid_rosegold">Pembe Liman</string>
+    <string name="profile_bg_vivid_meadow">Güneşli Çayır</string>
+    <string name="profile_bg_vivid_orbit">Yörünge</string>
+    <string name="profile_bg_vivid_forest">Sisli Orman</string>
+    <string name="profile_bg_vivid_rain">Yağmurlu Şehir</string>
     <string name="profile_bg_custom_url_title">Özel görsel URL\'si (HTTPS)</string>
     <string name="profile_bg_custom_url_placeholder">https://example.com/backdrop.jpg</string>
     <string name="profile_pin_optional">4 Haneli Kilit PIN\'i (İsteğe Bağlı)</string>

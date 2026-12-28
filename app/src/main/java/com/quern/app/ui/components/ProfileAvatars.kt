@@ -9,7 +9,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -45,7 +44,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import com.quern.app.ui.components.QuernFocusTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,7 +51,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,14 +60,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -85,6 +81,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -98,11 +96,14 @@ import coil.request.ImageRequest
 import com.quern.app.R
 import com.quern.app.domain.model.UserProfile
 import com.quern.app.ui.DialogFocusReturnEffect
+import com.quern.app.ui.components.QuernFocusTextButton as TextButton
 import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LumaGreen
 import com.quern.app.ui.theme.LumaTextPrimary
 import com.quern.app.ui.theme.LumaTextSecondary
 import com.quern.app.ui.theme.qString
+import kotlin.math.cos
+import kotlin.math.sin
 
 enum class ProfileAvatarGroup(@StringRes val labelRes: Int) {
     ANIMALS(R.string.profile_avatar_group_animals),
@@ -397,13 +398,12 @@ fun ProfileAvatarCircle(profile: UserProfile, size: Dp, fontSizeSp: Float) {
 }
 
 private val MainProfileCrownGold = Color(0xFFF5C542)
-private val AvatarBadgeDarkFill = Color(0xFF151921)
 private val AvatarBadgeDarkRing = Color(0xFF0E1118)
 
 /**
  * Circular profile avatar with optional overlay badges:
- * - Main profile: gold crown in a dark circle at top-left (always top-left, even in RTL).
- * - Active profile: white check in an accent circle at bottom-centre.
+ * - Main profile: gold ring around the picture that rises into a small crown.
+ * - Active profile: white check in an accent circle, centred on the bottom of the ring.
  * Badges are offset overlays so they never alter the avatar's layout bounds.
  */
 @Composable
@@ -439,43 +439,20 @@ fun ProfileAvatarWithBadges(
         ProfileAvatarCircle(profile = profile, size = size, fontSizeSp = fontSizeSp)
 
         if (isMainProfile) {
-            Box(
-                modifier = Modifier
-                    .align(AbsoluteAlignment.TopLeft)
-                    .offset(x = -(badgeSize * 0.14f), y = -(badgeSize * 0.14f))
-                    .size(badgeSize)
-                    .clip(CircleShape)
-                    .background(AvatarBadgeDarkFill)
-                    .border(1.dp, MainProfileCrownGold.copy(alpha = 0.72f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(modifier = Modifier.size(badgeSize * 0.58f)) {
-                    val w = this.size.width
-                    val h = this.size.height
-                    val crown = Path().apply {
-                        moveTo(w * 0.10f, h * 0.80f)
-                        lineTo(w * 0.06f, h * 0.28f)
-                        lineTo(w * 0.32f, h * 0.52f)
-                        lineTo(w * 0.50f, h * 0.14f)
-                        lineTo(w * 0.68f, h * 0.52f)
-                        lineTo(w * 0.94f, h * 0.28f)
-                        lineTo(w * 0.90f, h * 0.80f)
-                        close()
-                    }
-                    drawPath(crown, color = MainProfileCrownGold)
-                }
-            }
+            MainProfileCrown(Modifier.matchParentSize())
         }
 
         if (isActiveProfile) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .offset(y = badgeSize * 0.24f)
+                    .offset(y = badgeSize / 2)
                     .size(badgeSize)
                     .clip(CircleShape)
-                    .background(palette.accent)
-                    .border(1.5.dp, AvatarBadgeDarkRing, CircleShape),
+                    .background(AvatarBadgeDarkRing)
+                    .padding(2.dp)
+                    .clip(CircleShape)
+                    .background(palette.accent),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -487,6 +464,67 @@ fun ProfileAvatarWithBadges(
             }
         }
     }
+}
+
+/**
+ * Gold ring around the main profile's avatar, rising into a small crown at the top.
+ * Ring and crown are one shape and scale with the avatar.
+ */
+@Composable
+private fun MainProfileCrown(modifier: Modifier) {
+    Box(
+        modifier.drawWithCache {
+            val unit = size.minDimension
+            val radius = unit / 2f
+            val centre = Offset(size.width / 2f, size.height / 2f)
+            // Degrees are measured from the top of the circle, clockwise.
+            fun point(degrees: Float, distance: Float): Offset {
+                val angle = Math.toRadians(degrees.toDouble())
+                return Offset(
+                    centre.x + distance * sin(angle).toFloat(),
+                    centre.y - distance * cos(angle).toFloat()
+                )
+            }
+            // Starts on the avatar's edge, so nothing shows between the picture and the ring.
+            val ringWidth = (unit * 0.045f).coerceAtLeast(2.dp.toPx())
+            val ringRadius = radius + ringWidth / 2f - 0.5f
+            val tips = listOf(
+                point(-19f, radius + unit * 0.111f),
+                point(0f, radius + unit * 0.156f),
+                point(19f, radius + unit * 0.111f)
+            )
+            val valleys = listOf(
+                point(-9f, radius + unit * 0.053f),
+                point(9f, radius + unit * 0.053f)
+            )
+            val crown = Path().apply {
+                val left = point(-27f, radius)
+                val right = point(27f, radius)
+                moveTo(left.x, left.y)
+                lineTo(tips[0].x, tips[0].y)
+                lineTo(valleys[0].x, valleys[0].y)
+                lineTo(tips[1].x, tips[1].y)
+                lineTo(valleys[1].x, valleys[1].y)
+                lineTo(tips[2].x, tips[2].y)
+                lineTo(right.x, right.y)
+                arcTo(Rect(centre, radius), -63f, -54f, false)
+                close()
+            }
+            val jewelRadius = (unit * 0.025f).coerceAtLeast(1.2.dp.toPx())
+            val gold = Brush.verticalGradient(
+                colors = listOf(Color(0xFFFFE59A), MainProfileCrownGold, Color(0xFFD9981A)),
+                startY = tips[1].y - jewelRadius,
+                endY = centre.y + ringRadius + ringWidth / 2f
+            )
+            val ring = Stroke(width = ringWidth)
+
+            onDrawBehind {
+                drawCircle(brush = gold, radius = ringRadius, center = centre, style = ring)
+                drawPath(crown, brush = gold)
+                tips.forEach { drawCircle(brush = gold, radius = jewelRadius, center = it) }
+            }
+        }
+    )
 }
 
 @Composable
