@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
@@ -395,9 +397,13 @@ private fun applyBackgroundVeil(bitmap: Bitmap, dimAlpha: Float) {
     bitmap.setHasAlpha(false)
 }
 
+/** Columns of the wallpaper grid on compact layouts. */
+private const val COMPACT_WALLPAPER_COLUMNS = 3
+
 /**
- * D-pad friendly horizontal wallpaper picker showing the 6 Split Arc theme wallpapers,
- * 10 painted scenes, plus a Custom HTTPS background image URL section below.
+ * Wallpaper picker showing the 6 Split Arc theme wallpapers and 10 painted scenes, plus a
+ * Custom HTTPS background image URL section below. TV and wide layouts use a D-pad friendly
+ * horizontal row; compact layouts use a three-column grid so every wallpaper is in view.
  */
 @Composable
 fun ProfileBackgroundPicker(
@@ -422,96 +428,57 @@ fun ProfileBackgroundPicker(
     val validCustomUrl = remember(customUrl) { normalizeCustomAvatarUrl(customUrl) }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(activeKey) {
+    LaunchedEffect(activeKey, isCompact) {
+        if (isCompact) return@LaunchedEffect
         val idx = ProfileBackgroundSet.indexOfFirst { it.key == activeKey }.coerceAtLeast(0)
         listState.animateScrollToItem(idx)
     }
-
-    val cardWidth = if (isCompact) 144.dp else 168.dp
-    val cardHeight = if (isCompact) 92.dp else 104.dp
 
     Column(
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        LazyRow(
-            state = listState,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            itemsIndexed(ProfileBackgroundSet, key = { _, p -> p.key }) { _, preset ->
-                val chosen = validCustomUrl == null && preset.key == activeKey
-                var focused by remember { mutableStateOf(false) }
-                val scale by animateFloatAsState(
-                    targetValue = if (focused) 1.05f else 1f,
-                    animationSpec = tween(140, easing = FastOutSlowInEasing),
-                    label = "bgCardScale"
-                )
-                Box(
-                    modifier = Modifier
-                        .size(width = cardWidth, height = cardHeight)
-                        .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
-                        }
-                        .tvClickable(
-                            onFocusChangedState = { focused = it },
-                            onClick = { onSelectPreset(preset.key) }
-                        )
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(14.dp))
-                            .border(
-                                width = if (focused) 2.5.dp else if (chosen) 2.dp else 1.dp,
-                                color = when {
-                                    focused -> palette.focusRing
-                                    chosen -> Color.White.copy(alpha = 0.88f)
-                                    else -> Color.White.copy(alpha = 0.16f)
-                                },
-                                shape = RoundedCornerShape(14.dp)
-                            )
+        if (isCompact) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                ProfileBackgroundSet.chunked(COMPACT_WALLPAPER_COLUMNS).forEach { rowPresets ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        ProfileBackgroundSurface(
-                            preset = preset,
-                            customUrl = null,
-                            palette = palette,
-                            isTile = true,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        // Bottom label bar
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .fillMaxWidth()
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
-                                    )
-                                )
-                                .padding(horizontal = 10.dp, vertical = 7.dp)
-                        ) {
-                            Text(
-                                text = qString(preset.nameRes),
-                                color = Color.White,
-                                fontSize = 12.5.sp,
-                                fontWeight = if (chosen || focused) FontWeight.Bold else FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        rowPresets.forEach { preset ->
+                            WallpaperTile(
+                                preset = preset,
+                                chosen = validCustomUrl == null && preset.key == activeKey,
+                                compact = true,
+                                onClick = { onSelectPreset(preset.key) },
+                                modifier = Modifier.weight(1f).height(76.dp)
                             )
                         }
+                        // Keeps the tiles of a short last row the same width as the others.
+                        repeat(COMPACT_WALLPAPER_COLUMNS - rowPresets.size) {
+                            Box(Modifier.weight(1f))
+                        }
                     }
-
-                    if (chosen) {
-                        SelectedCheckBadge(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(7.dp),
-                            badgeSize = 22.dp
-                        )
-                    }
+                }
+            }
+        } else {
+            LazyRow(
+                state = listState,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                itemsIndexed(ProfileBackgroundSet, key = { _, p -> p.key }) { _, preset ->
+                    WallpaperTile(
+                        preset = preset,
+                        chosen = validCustomUrl == null && preset.key == activeKey,
+                        compact = false,
+                        onClick = { onSelectPreset(preset.key) },
+                        modifier = Modifier.size(width = 168.dp, height = 104.dp)
+                    )
                 }
             }
         }
@@ -550,5 +517,87 @@ fun ProfileBackgroundPicker(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun WallpaperTile(
+    preset: ProfileBackgroundPreset,
+    chosen: Boolean,
+    compact: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalQuernPalette.current
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.05f else 1f,
+        animationSpec = tween(140, easing = FastOutSlowInEasing),
+        label = "bgCardScale"
+    )
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .tvClickable(
+                onFocusChangedState = { focused = it },
+                onClick = onClick
+            )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(14.dp))
+                .border(
+                    width = if (focused) 2.5.dp else if (chosen) 2.dp else 1.dp,
+                    color = when {
+                        focused -> palette.focusRing
+                        chosen -> Color.White.copy(alpha = 0.88f)
+                        else -> Color.White.copy(alpha = 0.16f)
+                    },
+                    shape = RoundedCornerShape(14.dp)
+                )
+        ) {
+            ProfileBackgroundSurface(
+                preset = preset,
+                customUrl = null,
+                palette = palette,
+                isTile = true,
+                modifier = Modifier.fillMaxSize()
+            )
+            // Bottom label bar
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                        )
+                    )
+                    .padding(horizontal = if (compact) 7.dp else 10.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    text = qString(preset.nameRes),
+                    color = Color.White,
+                    fontSize = if (compact) 11.5.sp else 12.5.sp,
+                    lineHeight = if (compact) 14.sp else 17.sp,
+                    fontWeight = if (chosen || focused) FontWeight.Bold else FontWeight.SemiBold,
+                    maxLines = if (compact) 2 else 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (chosen) {
+            SelectedCheckBadge(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(if (compact) 5.dp else 7.dp),
+                badgeSize = if (compact) 20.dp else 22.dp
+            )
+        }
     }
 }

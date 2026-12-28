@@ -4175,7 +4175,9 @@ private fun ActiveProfileBackgroundCard(
             onDismissRequest = { selecting = false },
             title = { Text(qString(R.string.profile_choose_background), fontFamily = FontFamily.Serif) },
             text = {
-                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                // The compact grid shows all its rows at once when the screen is tall enough.
+                val listHeight = if (LocalQuernLayout.current == QuernLayoutClass.COMPACT) 560.dp else 420.dp
+                Column(Modifier.heightIn(max = listHeight).verticalScroll(rememberScrollState())) {
                     com.quern.app.ui.components.ProfileBackgroundPicker(
                         selectedKey = profile.backgroundKey ?: settings.theme.backgroundKey,
                         customUrl = profile.backgroundUrl,
