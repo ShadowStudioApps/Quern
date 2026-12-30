@@ -38,6 +38,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -91,8 +92,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
@@ -403,85 +406,18 @@ fun QuernPlayerScreen(
         )
     }
 
-    var activeStream by remember(request.sessionId) { mutableStateOf(request.stream) }
+    val nextRefusedText = qString(R.string.toast_playback_failed)
+
+    val startingSubtitleOffsetMs = request.savedSubtitleOffsetMs ?: settings.defaultSubtitleOffsetMs
+    val screen = remember { PlayerScreenState() }
+    val session = remember(request.sessionId) { PlayerSessionState(request, startingSubtitleOffsetMs) }
+    val activeStream by session.activeStream
+    val stream = remember(request.sessionId, activeStream.url) { PlayerStreamState() }
+    val focus = remember { PlayerFocus() }
     val activeStreamRef = remember(request.sessionId) { AtomicReference(request.stream) }
-
-    // Respect user's Player Engine preference: External Player (incl. installed mpv/VLC/MX/Just) vs Media3 ExoPlayer
-    LaunchedEffect(request.sessionId, settings.playerEngine, settings.preferredExternalPlayerPackage) {
-        val url = activeStream.url
-        if (url.isNullOrBlank()) return@LaunchedEffect
-        val prefSubIso = settings.subtitleLanguage.isoCode.takeIf { it.isNotBlank() }
-
-        if (settings.playerEngine == PlayerEngine.EXTERNAL) {
-            when (
-                val res = ExternalPlayerHelper.launchExternalPlayer(
-                    context = context,
-                    request = request.copy(stream = activeStream),
-                    targetPackage = settings.preferredExternalPlayerPackage.takeIf { it.isNotBlank() },
-                    preferredSubLangIso = prefSubIso
-                )
-            ) {
-                ExternalLaunchResult.Launched -> onBack()
-                is ExternalLaunchResult.TargetNotInstalled -> {
-                    engineNotice = if (isAr) {
-                        "تطبيق ${res.displayName} غير مثبت — يتم التشغيل عبر Media3 ExoPlayer"
-                    } else {
-                        "${res.displayName} is not installed — playing via Media3 ExoPlayer"
-                    }
-                }
-                ExternalLaunchResult.NoExternalPlayerAvailable,
-                ExternalLaunchResult.Failed -> {
-                    engineNotice = if (isAr) {
-                        "لا يوجد مشغل خارجي متاح — يتم التشغيل عبر Media3 ExoPlayer"
-                    } else {
-                        "No external video player available — playing via Media3 ExoPlayer"
-                    }
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(engineNotice) {
-        if (engineNotice != null) {
-            delay(4200L)
-            engineNotice = null
-        }
-    }
-
-    LaunchedEffect(seekToast) {
-        if (seekToast != null) {
-            delay(1100L)
-            seekToast = null
-        }
-    }
-
-    var controlsVisible by remember { mutableStateOf(false) }
-    var controlBarHeightPx by remember { mutableIntStateOf(0) }
-    var isPlaying by remember(request.sessionId) { mutableStateOf(!request.pauseForStillWatching) }
-    var playWhenReadyState by remember(request.sessionId) { mutableStateOf(!request.pauseForStillWatching) }
-    var isBuffering by remember { mutableStateOf(true) }
-    var hasRenderedFirstFrame by remember(request.sessionId) { mutableStateOf(false) }
-    var isSwitchingSource by remember(request.sessionId) { mutableStateOf(false) }
-    var preloadedNextForAttempt by remember(request.sessionId) { mutableStateOf(false) }
-    var showStillWatchingDialog by remember(request.sessionId) { mutableStateOf(request.pauseForStillWatching) }
-    var stillWatchingSecondsLeft by remember(request.sessionId) {
-        mutableIntStateOf(SeriesPlaybackPolicy.STILL_WATCHING_TIMEOUT_SECONDS)
-    }
-    var firstFrameAtMs by remember(request.sessionId) { mutableLongStateOf(0L) }
-    var autoAttemptsUsed by remember(request.sessionId) { mutableIntStateOf(1) }
-    var failoverCursor by remember(request.sessionId) { mutableIntStateOf(0) }
-    var failedSourceIds by remember(request.sessionId) { mutableStateOf<Set<String>>(emptySet()) }
-    var recordedOutcomeForAttempt by remember(request.sessionId) { mutableStateOf(false) }
-    var shortDurationRejectedForAttempt by remember(request.sessionId) { mutableStateOf(false) }
-    var accumulatedPlayMsForAttempt by remember(request.sessionId) { mutableLongStateOf(0L) }
-    var failoverJob by remember(request.sessionId) { mutableStateOf<Job?>(null) }
-    var manualResolveJob by remember(request.sessionId) { mutableStateOf<Job?>(null) }
-
-    var errorMessage by remember(request.sessionId) { mutableStateOf<String?>(null) }
-    var targetResumePosMs by remember(request.sessionId) { mutableLongStateOf(request.startPositionMs) }
     val clock = remember(request.sessionId) { PlayerClockState(request.startPositionMs) }
-    var playbackSpeed by remember(settings.defaultPlaybackSpeed) { mutableFloatStateOf(settings.defaultPlaybackSpeed) }
-    var resizeMode by remember(settings.defaultAspectMode) {
+    val playbackSpeedState = remember(settings.defaultPlaybackSpeed) { mutableFloatStateOf(settings.defaultPlaybackSpeed) }
+    val resizeModeState = remember(settings.defaultAspectMode) {
         mutableIntStateOf(
             when (settings.defaultAspectMode) {
                 DefaultAspectMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -490,150 +426,109 @@ fun QuernPlayerScreen(
             }
         )
     }
-
-    var showAudioDialog by remember { mutableStateOf(false) }
-    var showSubtitleDialog by remember { mutableStateOf(false) }
-    var showSpeedDialog by remember { mutableStateOf(false) }
-    var showWatchTogetherDialog by remember { mutableStateOf(false) }
-    var finishEpisodeAndStop by remember(request.sessionId) { mutableStateOf(false) }
-    var showEndOfSeasonCard by remember(request.sessionId) { mutableStateOf(false) }
-    var showEngineDialog by remember { mutableStateOf(false) }
-    var showSwitchSourceDialog by remember(request.sessionId) { mutableStateOf(false) }
-    var switchDialogNotice by remember(request.sessionId) { mutableStateOf<String?>(null) }
-    var resolvingManualSourceId by remember(request.sessionId) { mutableStateOf<String?>(null) }
-    var showSubtitleSyncBar by remember { mutableStateOf(false) }
-    // Sync by line: mark a heard sentence, then pick it from the loaded subtitle.
-    var lineSyncStep by remember { mutableStateOf<LineSyncStep?>(null) }
-    var lineSyncTrack by remember { mutableStateOf<SubtitleTrack?>(null) }
-    var lineSyncLines by remember { mutableStateOf<SubtitleLines>(SubtitleLines.Loading) }
-    var lineSyncHeardMs by remember { mutableLongStateOf(0L) }
-    var lineSyncResume by remember { mutableStateOf(true) }
-    val lineSyncFocusRequester = remember { FocusRequester() }
-    var showPlaybackInfo by remember(request.sessionId) { mutableStateOf(false) }
-    var exitBackPromptAtMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
-    var seekPreview by remember(request.sessionId, activeStream.url) { mutableStateOf(SeekPreviewState()) }
-    var previewThumbnailBitmap by remember(request.sessionId, activeStream.url) { mutableStateOf<Bitmap?>(null) }
-    var previewThumbnailStale by remember(request.sessionId, activeStream.url) { mutableStateOf(false) }
-    var lastScrubPosMs by remember(request.sessionId, activeStream.url) { mutableLongStateOf(-1L) }
-    var lastScrubDirection by remember(request.sessionId, activeStream.url) { mutableIntStateOf(1) }
+    val countdownRemainingState = remember(request.sessionId, settings.nextEpisodeCountdownSec) {
+        mutableIntStateOf(settings.nextEpisodeCountdownSec)
+    }
     val thumbnailProvider = remember(request.sessionId, activeStream.url, okHttpClient) {
         SeekPreviewThumbnailProvider(stream = activeStream, httpClient = okHttpClient)
     }
-    val thumbnailStreamDisabled by thumbnailProvider.streamDisabled.collectAsState()
-    var playerVideoDecoderName by remember(request.sessionId, activeStream.url) { mutableStateOf<String?>(null) }
-    var hardwarePreviewRecoveredForStream by remember(request.sessionId, activeStream.url) { mutableStateOf(false) }
-    LaunchedEffect(thumbnailProvider, playerVideoDecoderName) {
-        thumbnailProvider.setPlayerDecoderName(playerVideoDecoderName)
-    }
-    DisposableEffect(thumbnailProvider) {
-        onDispose { thumbnailProvider.close() }
-    }
-    // Cancel preview automatically on error or source switch
-    LaunchedEffect(errorMessage, isSwitchingSource) {
-        if ((errorMessage != null || isSwitchingSource) && seekPreview.active) {
-            seekPreview = SeekPreviewPolicy.cancel(seekPreview)
-            previewThumbnailBitmap = null
-        }
-    }
-    // 10 s idle timeout cancels preview without committing
-    LaunchedEffect(seekPreview.active, seekPreview.lastInteractionMs) {
-        if (!seekPreview.active) return@LaunchedEffect
-        delay(SeekPreviewPolicy.IDLE_CANCEL_MS)
-        if (SeekPreviewPolicy.isIdleExpired(seekPreview, SystemClock.elapsedRealtime())) {
-            seekPreview = SeekPreviewPolicy.cancel(seekPreview)
-            previewThumbnailBitmap = null
-        }
-    }
-
-    LaunchedEffect(exitBackPromptAtMs) {
-        val startedAt = exitBackPromptAtMs ?: return@LaunchedEffect
-        delay(PlayerBackPolicy.EXIT_CONFIRM_WINDOW_MS)
-        if (exitBackPromptAtMs == startedAt) {
-            exitBackPromptAtMs = null
-        }
-    }
-
-    LaunchedEffect(request.sessionId) {
-        lineSyncStep = null
-        lineSyncTrack = null
-    }
-    LaunchedEffect(lineSyncTrack) {
-        val track = lineSyncTrack ?: return@LaunchedEffect
-        lineSyncLines = SubtitleLines.Loading
-        val lines = runSuspendCatching {
-            loadSubtitleLines(createStreamDataSource(okHttpClient, activeStream), track)
-        }.getOrNull()
-        lineSyncLines = if (lines.isNullOrEmpty()) SubtitleLines.Unavailable else SubtitleLines.Ready(lines)
-    }
-
-    LaunchedEffect(controlsVisible, showSubtitleSyncBar, lineSyncStep, showPlaybackInfo, errorMessage) {
-        if (controlsVisible || showSubtitleSyncBar || lineSyncStep != null || showPlaybackInfo || errorMessage != null) {
-            exitBackPromptAtMs = null
-        }
-    }
-
-    // Preserved track preferences and subtitle sync offset across automatic/manual source switches
-    var trackPref by remember(request.sessionId) {
-        val sp = request.seriesPreference
-        mutableStateOf(
-            TrackPreferenceState(
-                audioLanguage = sp?.audioLanguage,
-                audioLabel = sp?.audioLabel,
-                subtitlesDisabled = sp?.subtitlesDisabled,
-                subtitleLanguage = sp?.subtitleLanguage,
-                subtitleLabel = sp?.subtitleLabel
-            )
-        )
-    }
-    var pendingTrackReapply by remember(request.sessionId) { mutableStateOf(false) }
+    val thumbnailStreamDisabledState = thumbnailProvider.streamDisabled.collectAsState()
     val seekStepMs = settings.seekStepSeconds.coerceIn(5, 30) * 1000L
-    val startingSubtitleOffsetMs = request.savedSubtitleOffsetMs ?: settings.defaultSubtitleOffsetMs
     val subtitleOffsetRef = remember(request.sessionId) { AtomicLong(startingSubtitleOffsetMs) }
-    var subtitleOffsetMs by remember(request.sessionId) { mutableLongStateOf(startingSubtitleOffsetMs) }
-    var appliedSubtitleOffsetMs by remember(request.sessionId) { mutableLongStateOf(startingSubtitleOffsetMs) }
-
-    var recapDismissed by remember(request.sessionId) { mutableStateOf(false) }
-    var introDismissed by remember(request.sessionId) { mutableStateOf(false) }
-    var nextEpisodeCancelled by remember(request.sessionId) { mutableStateOf(false) }
-    var nextEpisodeTriggered by remember(request.sessionId) { mutableStateOf(false) }
-    var countdownRemaining by remember(request.sessionId, settings.nextEpisodeCountdownSec) {
-        mutableIntStateOf(settings.nextEpisodeCountdownSec)
+    val effectiveMkvReader = remember(okHttpClient, mkvChapterReader) {
+        mkvChapterReader ?: MkvChapterReader(okHttpClient)
     }
+    val args = PlayerArgs(
+        request = request,
+        settings = settings,
+        okHttpClient = okHttpClient,
+        mkvChapterReader = mkvChapterReader,
+        watchTogetherProfileIds = watchTogetherProfileIds,
+        onToggleWatchTogetherProfile = onToggleWatchTogetherProfile,
+        onProgressUpdate = onProgressUpdate,
+        onPlaybackStop = onPlaybackStop,
+        episodes = episodes,
+        watchedEpisodes = watchedEpisodes,
+        episodeProgress = episodeProgress,
+        episodeSwitch = episodeSwitch,
+        onPlayEpisode = onPlayEpisode,
+        onCancelEpisode = onCancelEpisode,
+        onPreloadNextEpisode = onPreloadNextEpisode,
+        onUserInteraction = onUserInteraction,
+        onSaveSeriesAudio = onSaveSeriesAudio,
+        onSaveSeriesSubtitle = onSaveSeriesSubtitle,
+        onFetchAutoSkipSegments = onFetchAutoSkipSegments,
+        onResolveStream = onResolveStream,
+        onActiveStreamChanged = onActiveStreamChanged,
+        onSubtitleOffsetChanged = onSubtitleOffsetChanged,
+        onRecordSourceResult = onRecordSourceResult,
+        onFirstFrameRendered = onFirstFrameRendered,
+        onSourceSwitched = onSourceSwitched,
+        onPlaybackFailure = onPlaybackFailure,
+        onBack = onBack,
+    )
+    val env = PlayerEnv(
+        args = args,
+        screen = screen,
+        session = session,
+        stream = stream,
+        focus = focus,
+        context = context,
+        lifecycleOwner = lifecycleOwner,
+        scope = scope,
+        accent = accent,
+        palette = palette,
+        isAr = isAr,
+        lineSyncNeedsSubtitlesText = lineSyncNeedsSubtitlesText,
+        lineSyncAddonOnlyText = lineSyncAddonOnlyText,
+        switchedSourceText = switchedSourceText,
+        switchingSourceText = switchingSourceText,
+        failoverExhaustedText = failoverExhaustedText,
+        shortStreamRejectedText = shortStreamRejectedText,
+        nextRefusedText = nextRefusedText,
+        compactEpisodeCode = compactEpisodeCode,
+        activeStreamRef = activeStreamRef,
+        clock = clock,
+        thumbnailProvider = thumbnailProvider,
+        seekStepMs = seekStepMs,
+        subtitleOffsetRef = subtitleOffsetRef,
+        effectiveMkvReader = effectiveMkvReader,
+        thumbnailStreamDisabledState = thumbnailStreamDisabledState,
+        countdownRemainingState = countdownRemainingState,
+        playbackSpeedState = playbackSpeedState,
+        resizeModeState = resizeModeState,
+    )
 
-    var showEpisodes by remember(request.sessionId) { mutableStateOf(false) }
-    val episodesFocus = remember { FocusRequester() }
+    PlayerEngineEffects(env)
+    PlayerPreviewAndPromptEffects(env)
+    PlayerSegmentLoadEffects(env)
+
+    var controlsVisible by screen.controlsVisible
+    var showAudioDialog by screen.showAudioDialog
+    var showSubtitleDialog by screen.showSubtitleDialog
+    var showSpeedDialog by screen.showSpeedDialog
+    var showWatchTogetherDialog by screen.showWatchTogetherDialog
+    var showEngineDialog by screen.showEngineDialog
+    var showSubtitleSyncBar by screen.showSubtitleSyncBar
+    var lineSyncStep by screen.lineSyncStep
+    var isPlaying by session.isPlaying
+    var showStillWatchingDialog by session.showStillWatchingDialog
+    var showEndOfSeasonCard by session.showEndOfSeasonCard
+    var showSwitchSourceDialog by session.showSwitchSourceDialog
+    var showEpisodes by session.showEpisodes
+    var detectedRecapStartMs by session.detectedRecapStartMs
+    var detectedRecapEndMs by session.detectedRecapEndMs
+    var detectedIntroStartMs by session.detectedIntroStartMs
+    var detectedIntroEndMs by session.detectedIntroEndMs
+    var detectedOutroStartMs by session.detectedOutroStartMs
+    var detectedOutroEndMs by session.detectedOutroEndMs
+    var id3Chapters by session.id3Chapters
+    var mkvChapters by stream.mkvChapters
+    var mkvChapterSegments by stream.mkvChapterSegments
     val anyDialogOpen = showEpisodes || showAudioDialog || showSubtitleDialog || showSpeedDialog ||
         showEngineDialog || showSwitchSourceDialog ||
         showStillWatchingDialog || showWatchTogetherDialog || showEndOfSeasonCard
     val anyModalOpen = anyDialogOpen || showSubtitleSyncBar || lineSyncStep != null
-
-    var detectedRecapStartMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
-    var detectedRecapEndMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
-    var detectedIntroStartMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
-    var detectedIntroEndMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
-    var detectedOutroStartMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
-    var detectedOutroEndMs by remember(request.sessionId) { mutableStateOf<Long?>(null) }
-    var id3Chapters by remember(request.sessionId) { mutableStateOf<List<MediaChapter>>(emptyList()) }
-    var mkvChapters by remember(request.sessionId, activeStream.url) { mutableStateOf<List<MediaChapter>>(emptyList()) }
-    var mkvChapterSegments by remember(request.sessionId, activeStream.url) { mutableStateOf<DetectedSkipSegments?>(null) }
-    var autoSkipSegments by remember(request.sessionId) { mutableStateOf<DetectedSkipSegments?>(null) }
-    val effectiveMkvReader = remember(okHttpClient, mkvChapterReader) {
-        mkvChapterReader ?: MkvChapterReader(okHttpClient)
-    }
-
-    LaunchedEffect(request.sessionId, activeStream.url) {
-        val parsed = runCatching {
-            effectiveMkvReader.readChapters(activeStream.url, activeStream.headers)
-        }.getOrNull()
-        mkvChapters = parsed?.chapters.orEmpty()
-        mkvChapterSegments = parsed?.segments
-    }
-
-    LaunchedEffect(request.sessionId, settings.introDbLookupEnabled, request.imdbId, request.episodeId) {
-        autoSkipSegments = SkipSegmentPolicy.fetchIntroDbSegmentsIfEnabled(settings.introDbLookupEnabled) {
-            runCatching { onFetchAutoSkipSegments() }.getOrNull()
-        }
-    }
 
     val effectiveChapters = remember(id3Chapters, mkvChapters) {
         if (mkvChapters.isNotEmpty()) mkvChapters else id3Chapters
@@ -657,255 +552,368 @@ fun QuernPlayerScreen(
         }
     }
 
-    val effectiveSegments by remember(
-        request.sessionId,
-        request.introStartMs,
-        request.introEndMs,
-        request.outroStartMs,
-        request.outroEndMs,
-        chapterSegments,
-        autoSkipSegments,
-        request.mediaType,
-        request.episodeIntroTimings,
-        request.seriesIntroTimings,
-        request.nextEpisodeTitle
-    ) {
-        derivedStateOf {
-            SkipSegmentPolicy.resolveEffectiveSegments(
-                requestIntroStartMs = request.introStartMs,
-                requestIntroEndMs = request.introEndMs,
-                requestOutroStartMs = request.outroStartMs,
-                requestOutroEndMs = request.outroEndMs,
-                chapterSegments = chapterSegments,
-                introDbSegments = autoSkipSegments,
-                mediaType = request.mediaType,
-                durationMs = clock.durationMs,
-                episodeIntroTimings = request.episodeIntroTimings,
-                seriesIntroTimings = request.seriesIntroTimings,
-                hasNextEpisode = !request.nextEpisodeTitle.isNullOrBlank()
-            )
-        }
-    }
-    val hasDuration by remember(request.sessionId) { derivedStateOf { clock.durationMs > 0L } }
-    val effectiveRecapStartMs = effectiveSegments.recapStartMs
-    val effectiveRecapEndMs = effectiveSegments.recapEndMs
-    val showSkipRecap by remember(settings.skipIntroEnabled, effectiveRecapStartMs, effectiveRecapEndMs) {
-        derivedStateOf {
-            val blocking = showEpisodes || showSubtitleSyncBar || lineSyncStep != null ||
-                showWatchTogetherDialog || showStillWatchingDialog
-            SkipSegmentPolicy.shouldShowSkipRecap(
-                skipIntroEnabled = settings.skipIntroEnabled,
-                isPlaying = isPlaying,
-                recapDismissed = recapDismissed,
-                inRecapWindow = SkipSegmentPolicy.isInRange(clock.positionMs, effectiveRecapStartMs, effectiveRecapEndMs),
-                hasBlockingModal = blocking
-            )
-        }
-    }
-
-    val effectiveIntroStartMs = effectiveSegments.introStartMs
-    val effectiveIntroEndMs = effectiveSegments.introEndMs
-    val showSkipIntro by remember(settings.skipIntroEnabled, effectiveIntroStartMs, effectiveIntroEndMs) {
-        derivedStateOf {
-            val blocking = showEpisodes || showSubtitleSyncBar || lineSyncStep != null ||
-                showWatchTogetherDialog || showStillWatchingDialog
-            SkipSegmentPolicy.shouldShowSkipIntro(
-                skipIntroEnabled = settings.skipIntroEnabled,
-                isPlaying = isPlaying,
-                introDismissed = introDismissed,
-                showingSkipRecap = showSkipRecap,
-                inIntroWindow = SkipSegmentPolicy.isInRange(clock.positionMs, effectiveIntroStartMs, effectiveIntroEndMs),
-                hasBlockingModal = blocking
-            )
-        }
-    }
-
-    val effectiveOutroStartMs = effectiveSegments.outroStartMs
-    val effectiveOutroEndMs = effectiveSegments.outroEndMs
-    val showNextEpisodeCard by remember(
-        request.nextEpisodeTitle,
-        settings.skipOutroEnabled,
-        effectiveOutroStartMs,
-        effectiveOutroEndMs
-    ) {
-        derivedStateOf {
-            val blocking = showEpisodes || showSubtitleSyncBar || lineSyncStep != null ||
-                showWatchTogetherDialog || showStillWatchingDialog
-            SkipSegmentPolicy.shouldShowSkipOutroCard(
-                hasNextEpisode = !request.nextEpisodeTitle.isNullOrBlank(),
-                skipOutroEnabled = settings.skipOutroEnabled,
-                finishEpisodeAndStop = finishEpisodeAndStop,
-                inOutroWindow = SkipSegmentPolicy.isInOutroWindow(clock.positionMs, effectiveOutroStartMs, effectiveOutroEndMs),
-                nextEpisodeCancelled = nextEpisodeCancelled,
-                hasBlockingModal = blocking
-            )
-        }
-    }
-
-    val rootFocusRequester = remember { FocusRequester() }
-    val playPauseFocusRequester = remember { FocusRequester() }
-    val skipRecapFocusRequester = remember { FocusRequester() }
-    val skipIntroFocusRequester = remember { FocusRequester() }
-    val nextEpisodePlayFocusRequester = remember { FocusRequester() }
-    val endOfSeasonBackFocusRequester = remember { FocusRequester() }
-    val syncBarFocusRequester = remember { FocusRequester() }
-    val seekBarFocusRequester = remember { FocusRequester() }
-    val speedFocusRequester = remember { FocusRequester() }
-    val subtitlesFocusRequester = remember { FocusRequester() }
-    val audioFocusRequester = remember { FocusRequester() }
-    val engineFocusRequester = remember { FocusRequester() }
-    val watchTogetherFocusRequester = remember { FocusRequester() }
-    val errorPrimaryFocusRequester = remember { FocusRequester() }
-    // HUD button that opened the current dialog; focus goes back to it when the dialog closes.
-    var dialogReturnFocus by remember { mutableStateOf<FocusRequester?>(null) }
-    var pendingDialogReturn by remember { mutableStateOf(false) }
+    val skip = rememberPlayerSkipStates(env, chapterSegments)
+    val exoPlayer = rememberPlayerExoPlayer(env)
     val windowInfo = LocalWindowInfo.current
+    val hostView = LocalView.current
+
+    // The player listener keeps the first composition's functions, so read the request live.
+    val liveRequestState = rememberUpdatedState(request)
+    val liveEpisodeSwitchState = rememberUpdatedState(episodeSwitch)
+    val latestRequestState = rememberUpdatedState(request)
+    val latestOutroStartMsState = rememberUpdatedState(skip.effectiveOutroStartMs)
+
+    val ui = PlayerUi(
+        env = env,
+        skip = skip,
+        effectiveChapters = effectiveChapters,
+        chapterSegments = chapterSegments,
+        exoPlayer = exoPlayer,
+        windowInfo = windowInfo,
+        hostView = hostView,
+        anyDialogOpen = anyDialogOpen,
+        anyModalOpen = anyModalOpen,
+        liveRequestState = liveRequestState,
+        liveEpisodeSwitchState = liveEpisodeSwitchState,
+        latestRequestState = latestRequestState,
+        latestOutroStartMsState = latestOutroStartMsState,
+    )
+
+    PlayerEpisodeEffects(ui)
+
+    val playbackView by screen.playbackView
+    var playbackFrameRate by session.playbackFrameRate
+    val showPlaybackInfo by session.showPlaybackInfo
+    MatchPlaybackFrameRate(
+        playbackView, exoPlayer, lifecycleOwner.lifecycle, settings.matchFrameRate, showPlaybackInfo
+    ) { playbackFrameRate = it }
+
+    PlayerBackEffects(ui)
+    PlayerAttemptEffects(ui)
+    PlayerSystemEffects(ui)
+    PlayerListenerEffect(ui)
+    PlayerTickerEffects(ui)
+    PlayerFocusEffects(ui)
+    PlayerSeekPreviewEffects(ui)
+    PlayerStage(ui)
+
+    PlayerEngineDialog(ui)
+    PlayerSwitchSourceDialog(ui)
+    PlayerEpisodeDialogs(ui)
+    PlayerTrackDialogs(ui)
+    PlayerSessionDialogs(ui)
+}
+
+/*
+ * The player screen is split into sections so that no single method grows past what the debug
+ * dexer handles: one huge composable failed ART verification (VerifyError) in clean debug builds.
+ * The sections are non-restartable, so they recompose together with QuernPlayerScreen.
+ */
+
+/** State that lives as long as the screen itself. */
+private class PlayerScreenState {
+    val engineNotice = mutableStateOf<String?>(null)
+    val controlsVisible = mutableStateOf(false)
+    val controlBarHeightPx = mutableIntStateOf(0)
+    val isBuffering = mutableStateOf(true)
+    val showAudioDialog = mutableStateOf(false)
+    val showSubtitleDialog = mutableStateOf(false)
+    val showSpeedDialog = mutableStateOf(false)
+    val showWatchTogetherDialog = mutableStateOf(false)
+    val showEngineDialog = mutableStateOf(false)
+    val showSubtitleSyncBar = mutableStateOf(false)
+    // Sync by line: mark a heard sentence, then pick it from the loaded subtitle.
+    val lineSyncStep = mutableStateOf<LineSyncStep?>(null)
+    val lineSyncTrack = mutableStateOf<SubtitleTrack?>(null)
+    val lineSyncLines = mutableStateOf<SubtitleLines>(SubtitleLines.Loading)
+    val lineSyncHeardMs = mutableLongStateOf(0L)
+    val lineSyncResume = mutableStateOf(true)
+    // HUD button that opened the current dialog; focus goes back to it when the dialog closes.
+    val dialogReturnFocus = mutableStateOf<FocusRequester?>(null)
+    val pendingDialogReturn = mutableStateOf(false)
     // Bumped on every remote key press while the HUD is visible so auto-hide restarts.
-    var hudInteraction by remember { mutableIntStateOf(0) }
+    val hudInteraction = mutableIntStateOf(0)
+    val playbackView = mutableStateOf<PlayerView?>(null)
+}
 
-    fun buildExoMediaItemFor(stream: StreamSource): ExoMediaItem {
-        val subConfigs = (stream.subtitles + request.externalSubtitles)
-            .distinctBy { it.url }
-            .map { sub ->
-                ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
-                    .setId(SubtitleLineSyncPolicy.sidecarId(sub.url))
-                    .setMimeType(sub.mimeType)
-                    .setLanguage(sub.language)
-                    .setLabel(sub.label)
-                    .build()
-            }
-        return ExoMediaItem.Builder()
-            .setUri(stream.url.orEmpty())
-            .setSubtitleConfigurations(subConfigs)
-            .build()
-    }
-
-    val exoPlayer = remember(request.sessionId, settings.subtitleLanguage, settings.audioLanguage, settings.bufferProfile) {
-        val dataSourceFactory = DataSource.Factory {
-            createStreamDataSource(okHttpClient, activeStreamRef.get())
-        }
-        val subtitleParserFactory = OffsetSubtitleParserFactory(subtitleOffsetRef)
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
-            .setSubtitleParserFactory(subtitleParserFactory)
-
-        // QuernRenderersFactory = DefaultRenderersFactory + Dolby Vision profile 7 -> HEVC base-layer fallback
-        val renderersFactory = QuernRenderersFactory(context)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-            .setEnableDecoderFallback(true)
-
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                settings.bufferProfile.minBufferMs,
-                settings.bufferProfile.maxBufferMs,
-                settings.bufferProfile.playbackBufferMs,
-                settings.bufferProfile.rebufferMs
+/** State that restarts with every playback session. */
+private class PlayerSessionState(request: PlaybackRequest, startingSubtitleOffsetMs: Long) {
+    val seekToast = mutableStateOf<String?>(null)
+    val activeStream = mutableStateOf(request.stream)
+    val isPlaying = mutableStateOf(!request.pauseForStillWatching)
+    val playWhenReadyState = mutableStateOf(!request.pauseForStillWatching)
+    val hasRenderedFirstFrame = mutableStateOf(false)
+    val isSwitchingSource = mutableStateOf(false)
+    val preloadedNextForAttempt = mutableStateOf(false)
+    val showStillWatchingDialog = mutableStateOf(request.pauseForStillWatching)
+    val stillWatchingSecondsLeft = mutableIntStateOf(SeriesPlaybackPolicy.STILL_WATCHING_TIMEOUT_SECONDS)
+    val firstFrameAtMs = mutableLongStateOf(0L)
+    val autoAttemptsUsed = mutableIntStateOf(1)
+    val failoverCursor = mutableIntStateOf(0)
+    val failedSourceIds = mutableStateOf<Set<String>>(emptySet())
+    val recordedOutcomeForAttempt = mutableStateOf(false)
+    val shortDurationRejectedForAttempt = mutableStateOf(false)
+    val accumulatedPlayMsForAttempt = mutableLongStateOf(0L)
+    val failoverJob = mutableStateOf<Job?>(null)
+    val manualResolveJob = mutableStateOf<Job?>(null)
+    val errorMessage = mutableStateOf<String?>(null)
+    val targetResumePosMs = mutableLongStateOf(request.startPositionMs)
+    val finishEpisodeAndStop = mutableStateOf(false)
+    val showEndOfSeasonCard = mutableStateOf(false)
+    val showSwitchSourceDialog = mutableStateOf(false)
+    val switchDialogNotice = mutableStateOf<String?>(null)
+    val resolvingManualSourceId = mutableStateOf<String?>(null)
+    val showPlaybackInfo = mutableStateOf(false)
+    val exitBackPromptAtMs = mutableStateOf<Long?>(null)
+    // Preserved track preferences and subtitle sync offset across automatic/manual source switches
+    val trackPref = mutableStateOf(
+        request.seriesPreference.let { sp ->
+            TrackPreferenceState(
+                audioLanguage = sp?.audioLanguage,
+                audioLabel = sp?.audioLabel,
+                subtitlesDisabled = sp?.subtitlesDisabled,
+                subtitleLanguage = sp?.subtitleLanguage,
+                subtitleLabel = sp?.subtitleLabel
             )
-            .build()
+        }
+    )
+    val pendingTrackReapply = mutableStateOf(false)
+    val subtitleOffsetMs = mutableLongStateOf(startingSubtitleOffsetMs)
+    val appliedSubtitleOffsetMs = mutableLongStateOf(startingSubtitleOffsetMs)
+    val recapDismissed = mutableStateOf(false)
+    val introDismissed = mutableStateOf(false)
+    val nextEpisodeCancelled = mutableStateOf(false)
+    val nextEpisodeTriggered = mutableStateOf(false)
+    val showEpisodes = mutableStateOf(false)
+    val detectedRecapStartMs = mutableStateOf<Long?>(null)
+    val detectedRecapEndMs = mutableStateOf<Long?>(null)
+    val detectedIntroStartMs = mutableStateOf<Long?>(null)
+    val detectedIntroEndMs = mutableStateOf<Long?>(null)
+    val detectedOutroStartMs = mutableStateOf<Long?>(null)
+    val detectedOutroEndMs = mutableStateOf<Long?>(null)
+    val id3Chapters = mutableStateOf<List<MediaChapter>>(emptyList())
+    val autoSkipSegments = mutableStateOf<DetectedSkipSegments?>(null)
+    val playbackFrameRate = mutableStateOf<PlaybackFrameRate?>(null)
+    val hasExitedPlayer = mutableStateOf(false)
+    val attachedSubtitles = mutableStateOf(request.externalSubtitles)
+}
 
-        val audioAttributes = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-            .build()
+/** State that restarts when the session or the stream URL changes. */
+private class PlayerStreamState {
+    val seekPreview = mutableStateOf(SeekPreviewState())
+    val previewThumbnailBitmap = mutableStateOf<Bitmap?>(null)
+    val previewThumbnailStale = mutableStateOf(false)
+    val lastScrubPosMs = mutableLongStateOf(-1L)
+    val lastScrubDirection = mutableIntStateOf(1)
+    val playerVideoDecoderName = mutableStateOf<String?>(null)
+    val hardwarePreviewRecoveredForStream = mutableStateOf(false)
+    val mkvChapters = mutableStateOf<List<MediaChapter>>(emptyList())
+    val mkvChapterSegments = mutableStateOf<DetectedSkipSegments?>(null)
+}
 
-        ExoPlayer.Builder(context, renderersFactory)
-            .setMediaSourceFactory(mediaSourceFactory)
-            .setLoadControl(loadControl)
-            .setAudioAttributes(audioAttributes, true)
-            .build()
-            .apply {
-                setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
-                if (settings.defaultPlaybackSpeed != 1.0f) {
-                    setPlaybackParameters(PlaybackParameters(settings.defaultPlaybackSpeed))
-                }
-                val trackParams = trackSelectionParameters.buildUpon().apply {
-                    val savedPref = request.seriesPreference
-                    when {
-                        savedPref?.subtitlesDisabled == true -> {
-                            setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                        }
-                        !savedPref?.subtitleLanguage.isNullOrBlank() -> {
-                            setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                            val code = savedPref!!.subtitleLanguage!!
-                            if (code == "ar") {
-                                setPreferredTextLanguages("ar", "ara", "arb")
-                            } else {
-                                setPreferredTextLanguage(code)
-                            }
-                        }
-                        settings.subtitleLanguage == SubtitleLanguage.OFF -> {
-                            setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                        }
-                        else -> {
-                            setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                            val code = settings.subtitleLanguage.isoCode
-                            if (code == "ar") {
-                                setPreferredTextLanguages("ar", "ara", "arb")
-                            } else if (code.isNotBlank()) {
-                                setPreferredTextLanguage(code)
-                            }
-                        }
-                    }
-                    val effectiveAudio = savedPref?.audioLanguage?.takeIf { it.isNotBlank() }
-                        ?: settings.audioLanguage.isoCode.takeIf { it.isNotBlank() }
-                    if (!effectiveAudio.isNullOrBlank()) {
-                        setPreferredAudioLanguage(effectiveAudio)
-                    }
-                }.build()
-                trackSelectionParameters = trackParams
+private class PlayerFocus {
+    val lineSyncFocusRequester = FocusRequester()
+    val episodesFocus = FocusRequester()
+    val rootFocusRequester = FocusRequester()
+    val playPauseFocusRequester = FocusRequester()
+    val skipRecapFocusRequester = FocusRequester()
+    val skipIntroFocusRequester = FocusRequester()
+    val nextEpisodePlayFocusRequester = FocusRequester()
+    val endOfSeasonBackFocusRequester = FocusRequester()
+    val syncBarFocusRequester = FocusRequester()
+    val seekBarFocusRequester = FocusRequester()
+    val speedFocusRequester = FocusRequester()
+    val subtitlesFocusRequester = FocusRequester()
+    val audioFocusRequester = FocusRequester()
+    val engineFocusRequester = FocusRequester()
+    val watchTogetherFocusRequester = FocusRequester()
+    val errorPrimaryFocusRequester = FocusRequester()
+}
 
-                setMediaItem(buildExoMediaItemFor(request.stream))
-                if (request.startPositionMs > 5_000L) {
-                    seekTo(request.startPositionMs)
-                }
-                playWhenReady = !request.pauseForStillWatching
-                prepare()
-            }
-    }
+/** The parameters of QuernPlayerScreen. */
+private class PlayerArgs(
+    val request: PlaybackRequest,
+    val settings: AppSettings,
+    val okHttpClient: OkHttpClient,
+    val mkvChapterReader: MkvChapterReader?,
+    val watchTogetherProfileIds: Set<String>,
+    val onToggleWatchTogetherProfile: (String) -> Unit,
+    val onProgressUpdate: (positionMs: Long, durationMs: Long, isPlaying: Boolean) -> Unit,
+    val onPlaybackStop: (positionMs: Long, durationMs: Long) -> Unit,
+    val episodes: List<Episode>,
+    val watchedEpisodes: Set<String>,
+    val episodeProgress: Map<String, Float>,
+    val episodeSwitch: EpisodeSwitchState,
+    val onPlayEpisode: (String?, EpisodeReason, () -> Pair<Long, Long>) -> Boolean,
+    val onCancelEpisode: () -> Unit,
+    val onPreloadNextEpisode: () -> Unit,
+    val onUserInteraction: () -> Unit,
+    val onSaveSeriesAudio: (language: String?, label: String?) -> Unit,
+    val onSaveSeriesSubtitle: (disabled: Boolean, language: String?, label: String?) -> Unit,
+    val onFetchAutoSkipSegments: suspend () -> DetectedSkipSegments?,
+    val onResolveStream: suspend (StreamSource) -> StreamSource?,
+    val onActiveStreamChanged: (StreamSource) -> Unit,
+    val onSubtitleOffsetChanged: (contentId: String, offsetMs: Long) -> Unit,
+    val onRecordSourceResult: (StreamSource, Boolean) -> Unit,
+    val onFirstFrameRendered: () -> Unit,
+    val onSourceSwitched: (isAutoFailover: Boolean) -> Unit,
+    val onPlaybackFailure: (errorCodeName: String) -> Unit,
+    val onBack: () -> Unit,
+)
 
-    val nextRefusedText = qString(R.string.toast_playback_failed)
+/** Everything that exists before the ExoPlayer instance. Rebuilt on every composition. */
+private class PlayerEnv(
+    val args: PlayerArgs,
+    val screen: PlayerScreenState,
+    val session: PlayerSessionState,
+    val stream: PlayerStreamState,
+    val focus: PlayerFocus,
+    val context: android.content.Context,
+    val lifecycleOwner: androidx.lifecycle.LifecycleOwner,
+    val scope: kotlinx.coroutines.CoroutineScope,
+    val accent: Color,
+    val palette: com.quern.app.ui.theme.QuernPalette,
+    val isAr: Boolean,
+    val lineSyncNeedsSubtitlesText: String,
+    val lineSyncAddonOnlyText: String,
+    val switchedSourceText: String,
+    val switchingSourceText: String,
+    val failoverExhaustedText: String,
+    val shortStreamRejectedText: String,
+    val nextRefusedText: String,
+    val compactEpisodeCode: String?,
+    val activeStreamRef: AtomicReference<StreamSource>,
+    val clock: PlayerClockState,
+    val thumbnailProvider: SeekPreviewThumbnailProvider,
+    val seekStepMs: Long,
+    val subtitleOffsetRef: AtomicLong,
+    val effectiveMkvReader: MkvChapterReader,
+    val thumbnailStreamDisabledState: State<Boolean>,
+    val countdownRemainingState: androidx.compose.runtime.MutableIntState,
+    val playbackSpeedState: androidx.compose.runtime.MutableFloatState,
+    val resizeModeState: androidx.compose.runtime.MutableIntState,
+)
+
+private class PlayerSkipStates(
+    val effectiveSegmentsState: State<DetectedSkipSegments>,
+    val hasDurationState: State<Boolean>,
+    val showSkipRecapState: State<Boolean>,
+    val showSkipIntroState: State<Boolean>,
+    val showNextEpisodeCardState: State<Boolean>,
+    val effectiveRecapStartMs: Long?,
+    val effectiveRecapEndMs: Long?,
+    val effectiveIntroStartMs: Long?,
+    val effectiveIntroEndMs: Long?,
+    val effectiveOutroStartMs: Long?,
+    val effectiveOutroEndMs: Long?,
+)
+
+/** The complete player context, rebuilt on every composition like the locals it replaces. */
+private class PlayerUi(
+    val env: PlayerEnv,
+    val skip: PlayerSkipStates,
+    val effectiveChapters: List<MediaChapter>,
+    val chapterSegments: DetectedSkipSegments?,
+    val exoPlayer: ExoPlayer,
+    val windowInfo: androidx.compose.ui.platform.WindowInfo,
+    val hostView: android.view.View,
+    val anyDialogOpen: Boolean,
+    val anyModalOpen: Boolean,
+    val liveRequestState: State<PlaybackRequest>,
+    val liveEpisodeSwitchState: State<EpisodeSwitchState>,
+    val latestRequestState: State<PlaybackRequest>,
+    val latestOutroStartMsState: State<Long?>,
+) {
+    val controller = PlayerController(this)
+}
+
+/**
+ * Player actions shared by the effects and the UI. A new instance per composition: listeners
+ * keep the one that existed when they were attached, exactly like the local functions did.
+ */
+@OptIn(UnstableApi::class)
+private class PlayerController(private val ui: PlayerUi) {
+    private val env = ui.env
+    private val request = env.args.request
+    private val settings = env.args.settings
+    private val onProgressUpdate = env.args.onProgressUpdate
+    private val onPlaybackStop = env.args.onPlaybackStop
+    private val onPlayEpisode = env.args.onPlayEpisode
+    private val onCancelEpisode = env.args.onCancelEpisode
+    private val onResolveStream = env.args.onResolveStream
+    private val onActiveStreamChanged = env.args.onActiveStreamChanged
+    private val onRecordSourceResult = env.args.onRecordSourceResult
+    private val onSourceSwitched = env.args.onSourceSwitched
+    private val onPlaybackFailure = env.args.onPlaybackFailure
+    private val onBack = env.args.onBack
+    private var engineNotice by env.screen.engineNotice
+    private var controlsVisible by env.screen.controlsVisible
+    private var isBuffering by env.screen.isBuffering
+    private var showAudioDialog by env.screen.showAudioDialog
+    private var showSubtitleDialog by env.screen.showSubtitleDialog
+    private var showSpeedDialog by env.screen.showSpeedDialog
+    private var showWatchTogetherDialog by env.screen.showWatchTogetherDialog
+    private var showEngineDialog by env.screen.showEngineDialog
+    private var showSubtitleSyncBar by env.screen.showSubtitleSyncBar
+    private var lineSyncStep by env.screen.lineSyncStep
+    private var lineSyncTrack by env.screen.lineSyncTrack
+    private var lineSyncHeardMs by env.screen.lineSyncHeardMs
+    private var lineSyncResume by env.screen.lineSyncResume
+    private var dialogReturnFocus by env.screen.dialogReturnFocus
+    private var pendingDialogReturn by env.screen.pendingDialogReturn
+    private var seekToast by env.session.seekToast
+    private var activeStream by env.session.activeStream
+    private var hasRenderedFirstFrame by env.session.hasRenderedFirstFrame
+    private var isSwitchingSource by env.session.isSwitchingSource
+    private var showStillWatchingDialog by env.session.showStillWatchingDialog
+    private var firstFrameAtMs by env.session.firstFrameAtMs
+    private var autoAttemptsUsed by env.session.autoAttemptsUsed
+    private var failoverCursor by env.session.failoverCursor
+    private var failedSourceIds by env.session.failedSourceIds
+    private var recordedOutcomeForAttempt by env.session.recordedOutcomeForAttempt
+    private var shortDurationRejectedForAttempt by env.session.shortDurationRejectedForAttempt
+    private var accumulatedPlayMsForAttempt by env.session.accumulatedPlayMsForAttempt
+    private var failoverJob by env.session.failoverJob
+    private var manualResolveJob by env.session.manualResolveJob
+    private var errorMessage by env.session.errorMessage
+    private var targetResumePosMs by env.session.targetResumePosMs
+    private var showEndOfSeasonCard by env.session.showEndOfSeasonCard
+    private var showSwitchSourceDialog by env.session.showSwitchSourceDialog
+    private var switchDialogNotice by env.session.switchDialogNotice
+    private var showPlaybackInfo by env.session.showPlaybackInfo
+    private var exitBackPromptAtMs by env.session.exitBackPromptAtMs
+    private var trackPref by env.session.trackPref
+    private var pendingTrackReapply by env.session.pendingTrackReapply
+    private var subtitleOffsetMs by env.session.subtitleOffsetMs
+    private var appliedSubtitleOffsetMs by env.session.appliedSubtitleOffsetMs
+    private var nextEpisodeTriggered by env.session.nextEpisodeTriggered
+    private var showEpisodes by env.session.showEpisodes
+    private var hasExitedPlayer by env.session.hasExitedPlayer
+    private var seekPreview by env.stream.seekPreview
+    private var previewThumbnailBitmap by env.stream.previewThumbnailBitmap
+    private val episodesFocus = env.focus.episodesFocus
+    private val engineFocusRequester = env.focus.engineFocusRequester
+    private val scope = env.scope
+    private val lineSyncNeedsSubtitlesText = env.lineSyncNeedsSubtitlesText
+    private val lineSyncAddonOnlyText = env.lineSyncAddonOnlyText
+    private val switchedSourceText = env.switchedSourceText
+    private val failoverExhaustedText = env.failoverExhaustedText
+    private val shortStreamRejectedText = env.shortStreamRejectedText
+    private val activeStreamRef = env.activeStreamRef
+    private val clock = env.clock
+    private val subtitleOffsetRef = env.subtitleOffsetRef
+    private var playbackSpeed by env.playbackSpeedState
+    private val exoPlayer = ui.exoPlayer
+    private val liveRequest by ui.liveRequestState
+
+    fun buildExoMediaItemFor(stream: StreamSource): ExoMediaItem =
+        buildExoMediaItem(stream, request.externalSubtitles)
+
     fun switchEpisode(id: String?, reason: EpisodeReason): Boolean =
         onPlayEpisode(id, reason) {
             exoPlayer.currentPosition.coerceAtLeast(0L) to
                 (exoPlayer.duration.takeIf { it > 0 } ?: clock.durationMs)
         }
-
-    LaunchedEffect(episodeSwitch.missing) {
-        if (episodeSwitch.missing != null) {
-            nextEpisodeTriggered = false
-            nextEpisodeCancelled = true
-        }
-    }
-
-    LaunchedEffect(showNextEpisodeCard, settings.autoPlayNext, finishEpisodeAndStop) {
-        if (showNextEpisodeCard && settings.autoPlayNext && !finishEpisodeAndStop && !nextEpisodeTriggered) {
-            countdownRemaining = settings.nextEpisodeCountdownSec.coerceAtLeast(3)
-            while (countdownRemaining > 0 && showNextEpisodeCard && !finishEpisodeAndStop && !nextEpisodeCancelled) {
-                delay(1000L)
-                if (isPlaying) {
-                    countdownRemaining--
-                }
-            }
-            if (SkipSegmentPolicy.shouldAutoTriggerNextEpisode(
-                    showNextEpisodeCard = showNextEpisodeCard,
-                    autoPlayNext = settings.autoPlayNext,
-                    finishEpisodeAndStop = finishEpisodeAndStop,
-                    nextEpisodeCancelled = nextEpisodeCancelled,
-                    nextEpisodeTriggered = nextEpisodeTriggered,
-                    countdownRemaining = countdownRemaining
-                )
-            ) {
-                nextEpisodeTriggered = switchEpisode(null, EpisodeReason.COUNTDOWN)
-            }
-        }
-    }
-
-    var playbackView by remember { mutableStateOf<PlayerView?>(null) }
-    var playbackFrameRate by remember(request.sessionId) { mutableStateOf<PlaybackFrameRate?>(null) }
-    MatchPlaybackFrameRate(
-        playbackView, exoPlayer, lifecycleOwner.lifecycle, settings.matchFrameRate, showPlaybackInfo
-    ) { playbackFrameRate = it }
-
-    var hasExitedPlayer by remember(request.sessionId) { mutableStateOf(false) }
 
     fun exitPlayer(overridePosMs: Long? = null, overrideDurMs: Long? = null) {
         if (hasExitedPlayer) return
@@ -1036,23 +1044,6 @@ fun QuernPlayerScreen(
         }
     }
 
-    LaunchedEffect(showStillWatchingDialog, request.sessionId) {
-        if (!showStillWatchingDialog) return@LaunchedEffect
-        stillWatchingSecondsLeft = SeriesPlaybackPolicy.STILL_WATCHING_TIMEOUT_SECONDS
-        while (stillWatchingSecondsLeft > 0 && showStillWatchingDialog) {
-            delay(1_000L)
-            stillWatchingSecondsLeft--
-        }
-        if (showStillWatchingDialog) {
-            showStillWatchingDialog = false
-            exitPlayer()
-        }
-    }
-
-    BackHandler(enabled = true) {
-        handleBackAction()
-    }
-
     fun switchToResolvedStream(
         next: StreamSource,
         isAutoFailover: Boolean,
@@ -1132,10 +1123,6 @@ fun QuernPlayerScreen(
             engineNotice = switchedSourceText
         }
     }
-
-    // The player listener keeps the first composition's functions, so read the request live.
-    val liveRequest by rememberUpdatedState(request)
-    val liveEpisodeSwitch by rememberUpdatedState(episodeSwitch)
 
     fun handleSourceFailure(
         failingSource: StreamSource,
@@ -1220,6 +1207,500 @@ fun QuernPlayerScreen(
         )
         return true
     }
+}
+
+@OptIn(UnstableApi::class)
+private fun buildExoMediaItem(stream: StreamSource, externalSubtitles: List<SubtitleTrack>): ExoMediaItem {
+    val subConfigs = (stream.subtitles + externalSubtitles)
+        .distinctBy { it.url }
+        .map { sub ->
+            ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+                .setId(SubtitleLineSyncPolicy.sidecarId(sub.url))
+                .setMimeType(sub.mimeType)
+                .setLanguage(sub.language)
+                .setLabel(sub.label)
+                .build()
+        }
+    return ExoMediaItem.Builder()
+        .setUri(stream.url.orEmpty())
+        .setSubtitleConfigurations(subConfigs)
+        .build()
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun rememberPlayerExoPlayer(env: PlayerEnv): ExoPlayer {
+    val request = env.args.request
+    val settings = env.args.settings
+    val okHttpClient = env.args.okHttpClient
+    val context = env.context
+    val activeStreamRef = env.activeStreamRef
+    val subtitleOffsetRef = env.subtitleOffsetRef
+
+    return remember(request.sessionId, settings.subtitleLanguage, settings.audioLanguage, settings.bufferProfile) {
+        val dataSourceFactory = DataSource.Factory {
+            createStreamDataSource(okHttpClient, activeStreamRef.get())
+        }
+        val subtitleParserFactory = OffsetSubtitleParserFactory(subtitleOffsetRef)
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+            .setSubtitleParserFactory(subtitleParserFactory)
+
+        // QuernRenderersFactory = DefaultRenderersFactory + Dolby Vision profile 7 -> HEVC base-layer fallback
+        val renderersFactory = QuernRenderersFactory(context)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            .setEnableDecoderFallback(true)
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                settings.bufferProfile.minBufferMs,
+                settings.bufferProfile.maxBufferMs,
+                settings.bufferProfile.playbackBufferMs,
+                settings.bufferProfile.rebufferMs
+            )
+            .build()
+
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
+        ExoPlayer.Builder(context, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttributes, true)
+            .build()
+            .apply {
+                setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+                if (settings.defaultPlaybackSpeed != 1.0f) {
+                    setPlaybackParameters(PlaybackParameters(settings.defaultPlaybackSpeed))
+                }
+                val trackParams = trackSelectionParameters.buildUpon().apply {
+                    val savedPref = request.seriesPreference
+                    when {
+                        savedPref?.subtitlesDisabled == true -> {
+                            setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        }
+                        !savedPref?.subtitleLanguage.isNullOrBlank() -> {
+                            setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                            val code = savedPref!!.subtitleLanguage!!
+                            if (code == "ar") {
+                                setPreferredTextLanguages("ar", "ara", "arb")
+                            } else {
+                                setPreferredTextLanguage(code)
+                            }
+                        }
+                        settings.subtitleLanguage == SubtitleLanguage.OFF -> {
+                            setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        }
+                        else -> {
+                            setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                            val code = settings.subtitleLanguage.isoCode
+                            if (code == "ar") {
+                                setPreferredTextLanguages("ar", "ara", "arb")
+                            } else if (code.isNotBlank()) {
+                                setPreferredTextLanguage(code)
+                            }
+                        }
+                    }
+                    val effectiveAudio = savedPref?.audioLanguage?.takeIf { it.isNotBlank() }
+                        ?: settings.audioLanguage.isoCode.takeIf { it.isNotBlank() }
+                    if (!effectiveAudio.isNullOrBlank()) {
+                        setPreferredAudioLanguage(effectiveAudio)
+                    }
+                }.build()
+                trackSelectionParameters = trackParams
+
+                setMediaItem(buildExoMediaItem(request.stream, request.externalSubtitles))
+                if (request.startPositionMs > 5_000L) {
+                    seekTo(request.startPositionMs)
+                }
+                playWhenReady = !request.pauseForStillWatching
+                prepare()
+            }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun rememberPlayerSkipStates(env: PlayerEnv, chapterSegments: DetectedSkipSegments?): PlayerSkipStates {
+    val request = env.args.request
+    val settings = env.args.settings
+    var showWatchTogetherDialog by env.screen.showWatchTogetherDialog
+    var showSubtitleSyncBar by env.screen.showSubtitleSyncBar
+    var lineSyncStep by env.screen.lineSyncStep
+    var isPlaying by env.session.isPlaying
+    var showStillWatchingDialog by env.session.showStillWatchingDialog
+    var finishEpisodeAndStop by env.session.finishEpisodeAndStop
+    var recapDismissed by env.session.recapDismissed
+    var introDismissed by env.session.introDismissed
+    var nextEpisodeCancelled by env.session.nextEpisodeCancelled
+    var showEpisodes by env.session.showEpisodes
+    var autoSkipSegments by env.session.autoSkipSegments
+    val clock = env.clock
+
+    val effectiveSegmentsState = remember(
+        request.sessionId,
+        request.introStartMs,
+        request.introEndMs,
+        request.outroStartMs,
+        request.outroEndMs,
+        chapterSegments,
+        autoSkipSegments,
+        request.mediaType,
+        request.episodeIntroTimings,
+        request.seriesIntroTimings,
+        request.nextEpisodeTitle
+    ) {
+        derivedStateOf {
+            SkipSegmentPolicy.resolveEffectiveSegments(
+                requestIntroStartMs = request.introStartMs,
+                requestIntroEndMs = request.introEndMs,
+                requestOutroStartMs = request.outroStartMs,
+                requestOutroEndMs = request.outroEndMs,
+                chapterSegments = chapterSegments,
+                introDbSegments = autoSkipSegments,
+                mediaType = request.mediaType,
+                durationMs = clock.durationMs,
+                episodeIntroTimings = request.episodeIntroTimings,
+                seriesIntroTimings = request.seriesIntroTimings,
+                hasNextEpisode = !request.nextEpisodeTitle.isNullOrBlank()
+            )
+        }
+    }
+    val effectiveSegments by effectiveSegmentsState
+    val hasDurationState = remember(request.sessionId) { derivedStateOf { clock.durationMs > 0L } }
+    val hasDuration by hasDurationState
+    val effectiveRecapStartMs = effectiveSegments.recapStartMs
+    val effectiveRecapEndMs = effectiveSegments.recapEndMs
+    val showSkipRecapState = remember(settings.skipIntroEnabled, effectiveRecapStartMs, effectiveRecapEndMs) {
+        derivedStateOf {
+            val blocking = showEpisodes || showSubtitleSyncBar || lineSyncStep != null ||
+                showWatchTogetherDialog || showStillWatchingDialog
+            SkipSegmentPolicy.shouldShowSkipRecap(
+                skipIntroEnabled = settings.skipIntroEnabled,
+                isPlaying = isPlaying,
+                recapDismissed = recapDismissed,
+                inRecapWindow = SkipSegmentPolicy.isInRange(clock.positionMs, effectiveRecapStartMs, effectiveRecapEndMs),
+                hasBlockingModal = blocking
+            )
+        }
+    }
+    val showSkipRecap by showSkipRecapState
+
+    val effectiveIntroStartMs = effectiveSegments.introStartMs
+    val effectiveIntroEndMs = effectiveSegments.introEndMs
+    val showSkipIntroState = remember(settings.skipIntroEnabled, effectiveIntroStartMs, effectiveIntroEndMs) {
+        derivedStateOf {
+            val blocking = showEpisodes || showSubtitleSyncBar || lineSyncStep != null ||
+                showWatchTogetherDialog || showStillWatchingDialog
+            SkipSegmentPolicy.shouldShowSkipIntro(
+                skipIntroEnabled = settings.skipIntroEnabled,
+                isPlaying = isPlaying,
+                introDismissed = introDismissed,
+                showingSkipRecap = showSkipRecap,
+                inIntroWindow = SkipSegmentPolicy.isInRange(clock.positionMs, effectiveIntroStartMs, effectiveIntroEndMs),
+                hasBlockingModal = blocking
+            )
+        }
+    }
+    val showSkipIntro by showSkipIntroState
+
+    val effectiveOutroStartMs = effectiveSegments.outroStartMs
+    val effectiveOutroEndMs = effectiveSegments.outroEndMs
+    val showNextEpisodeCardState = remember(
+        request.nextEpisodeTitle,
+        settings.skipOutroEnabled,
+        effectiveOutroStartMs,
+        effectiveOutroEndMs
+    ) {
+        derivedStateOf {
+            val blocking = showEpisodes || showSubtitleSyncBar || lineSyncStep != null ||
+                showWatchTogetherDialog || showStillWatchingDialog
+            SkipSegmentPolicy.shouldShowSkipOutroCard(
+                hasNextEpisode = !request.nextEpisodeTitle.isNullOrBlank(),
+                skipOutroEnabled = settings.skipOutroEnabled,
+                finishEpisodeAndStop = finishEpisodeAndStop,
+                inOutroWindow = SkipSegmentPolicy.isInOutroWindow(clock.positionMs, effectiveOutroStartMs, effectiveOutroEndMs),
+                nextEpisodeCancelled = nextEpisodeCancelled,
+                hasBlockingModal = blocking
+            )
+        }
+    }
+    val showNextEpisodeCard by showNextEpisodeCardState
+
+    return PlayerSkipStates(
+        effectiveSegmentsState = effectiveSegmentsState,
+        hasDurationState = hasDurationState,
+        showSkipRecapState = showSkipRecapState,
+        showSkipIntroState = showSkipIntroState,
+        showNextEpisodeCardState = showNextEpisodeCardState,
+        effectiveRecapStartMs = effectiveRecapStartMs,
+        effectiveRecapEndMs = effectiveRecapEndMs,
+        effectiveIntroStartMs = effectiveIntroStartMs,
+        effectiveIntroEndMs = effectiveIntroEndMs,
+        effectiveOutroStartMs = effectiveOutroStartMs,
+        effectiveOutroEndMs = effectiveOutroEndMs,
+    )
+}
+
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun PlayerEngineEffects(env: PlayerEnv) {
+    val request = env.args.request
+    val settings = env.args.settings
+    val onBack = env.args.onBack
+    var engineNotice by env.screen.engineNotice
+    var seekToast by env.session.seekToast
+    var activeStream by env.session.activeStream
+    val context = env.context
+    val isAr = env.isAr
+
+    // Respect user's Player Engine preference: External Player (incl. installed mpv/VLC/MX/Just) vs Media3 ExoPlayer
+    LaunchedEffect(request.sessionId, settings.playerEngine, settings.preferredExternalPlayerPackage) {
+        val url = activeStream.url
+        if (url.isNullOrBlank()) return@LaunchedEffect
+        val prefSubIso = settings.subtitleLanguage.isoCode.takeIf { it.isNotBlank() }
+
+        if (settings.playerEngine == PlayerEngine.EXTERNAL) {
+            when (
+                val res = ExternalPlayerHelper.launchExternalPlayer(
+                    context = context,
+                    request = request.copy(stream = activeStream),
+                    targetPackage = settings.preferredExternalPlayerPackage.takeIf { it.isNotBlank() },
+                    preferredSubLangIso = prefSubIso
+                )
+            ) {
+                ExternalLaunchResult.Launched -> onBack()
+                is ExternalLaunchResult.TargetNotInstalled -> {
+                    engineNotice = if (isAr) {
+                        "تطبيق ${res.displayName} غير مثبت — يتم التشغيل عبر Media3 ExoPlayer"
+                    } else {
+                        "${res.displayName} is not installed — playing via Media3 ExoPlayer"
+                    }
+                }
+                ExternalLaunchResult.NoExternalPlayerAvailable,
+                ExternalLaunchResult.Failed -> {
+                    engineNotice = if (isAr) {
+                        "لا يوجد مشغل خارجي متاح — يتم التشغيل عبر Media3 ExoPlayer"
+                    } else {
+                        "No external video player available — playing via Media3 ExoPlayer"
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(engineNotice) {
+        if (engineNotice != null) {
+            delay(4200L)
+            engineNotice = null
+        }
+    }
+
+    LaunchedEffect(seekToast) {
+        if (seekToast != null) {
+            delay(1100L)
+            seekToast = null
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun PlayerPreviewAndPromptEffects(env: PlayerEnv) {
+    val request = env.args.request
+    val okHttpClient = env.args.okHttpClient
+    var controlsVisible by env.screen.controlsVisible
+    var showSubtitleSyncBar by env.screen.showSubtitleSyncBar
+    var lineSyncStep by env.screen.lineSyncStep
+    var lineSyncTrack by env.screen.lineSyncTrack
+    var lineSyncLines by env.screen.lineSyncLines
+    var activeStream by env.session.activeStream
+    var isSwitchingSource by env.session.isSwitchingSource
+    var errorMessage by env.session.errorMessage
+    var showPlaybackInfo by env.session.showPlaybackInfo
+    var exitBackPromptAtMs by env.session.exitBackPromptAtMs
+    var seekPreview by env.stream.seekPreview
+    var previewThumbnailBitmap by env.stream.previewThumbnailBitmap
+    var playerVideoDecoderName by env.stream.playerVideoDecoderName
+    val thumbnailProvider = env.thumbnailProvider
+
+    LaunchedEffect(thumbnailProvider, playerVideoDecoderName) {
+        thumbnailProvider.setPlayerDecoderName(playerVideoDecoderName)
+    }
+    DisposableEffect(thumbnailProvider) {
+        onDispose { thumbnailProvider.close() }
+    }
+    // Cancel preview automatically on error or source switch
+    LaunchedEffect(errorMessage, isSwitchingSource) {
+        if ((errorMessage != null || isSwitchingSource) && seekPreview.active) {
+            seekPreview = SeekPreviewPolicy.cancel(seekPreview)
+            previewThumbnailBitmap = null
+        }
+    }
+    // 10 s idle timeout cancels preview without committing
+    LaunchedEffect(seekPreview.active, seekPreview.lastInteractionMs) {
+        if (!seekPreview.active) return@LaunchedEffect
+        delay(SeekPreviewPolicy.IDLE_CANCEL_MS)
+        if (SeekPreviewPolicy.isIdleExpired(seekPreview, SystemClock.elapsedRealtime())) {
+            seekPreview = SeekPreviewPolicy.cancel(seekPreview)
+            previewThumbnailBitmap = null
+        }
+    }
+
+    LaunchedEffect(exitBackPromptAtMs) {
+        val startedAt = exitBackPromptAtMs ?: return@LaunchedEffect
+        delay(PlayerBackPolicy.EXIT_CONFIRM_WINDOW_MS)
+        if (exitBackPromptAtMs == startedAt) {
+            exitBackPromptAtMs = null
+        }
+    }
+
+    LaunchedEffect(request.sessionId) {
+        lineSyncStep = null
+        lineSyncTrack = null
+    }
+    LaunchedEffect(lineSyncTrack) {
+        val track = lineSyncTrack ?: return@LaunchedEffect
+        lineSyncLines = SubtitleLines.Loading
+        val lines = runSuspendCatching {
+            loadSubtitleLines(createStreamDataSource(okHttpClient, activeStream), track)
+        }.getOrNull()
+        lineSyncLines = if (lines.isNullOrEmpty()) SubtitleLines.Unavailable else SubtitleLines.Ready(lines)
+    }
+
+    LaunchedEffect(controlsVisible, showSubtitleSyncBar, lineSyncStep, showPlaybackInfo, errorMessage) {
+        if (controlsVisible || showSubtitleSyncBar || lineSyncStep != null || showPlaybackInfo || errorMessage != null) {
+            exitBackPromptAtMs = null
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun PlayerSegmentLoadEffects(env: PlayerEnv) {
+    val request = env.args.request
+    val settings = env.args.settings
+    val onFetchAutoSkipSegments = env.args.onFetchAutoSkipSegments
+    var activeStream by env.session.activeStream
+    var autoSkipSegments by env.session.autoSkipSegments
+    var mkvChapters by env.stream.mkvChapters
+    var mkvChapterSegments by env.stream.mkvChapterSegments
+    val effectiveMkvReader = env.effectiveMkvReader
+
+    LaunchedEffect(request.sessionId, activeStream.url) {
+        val parsed = runCatching {
+            effectiveMkvReader.readChapters(activeStream.url, activeStream.headers)
+        }.getOrNull()
+        mkvChapters = parsed?.chapters.orEmpty()
+        mkvChapterSegments = parsed?.segments
+    }
+
+    LaunchedEffect(request.sessionId, settings.introDbLookupEnabled, request.imdbId, request.episodeId) {
+        autoSkipSegments = SkipSegmentPolicy.fetchIntroDbSegmentsIfEnabled(settings.introDbLookupEnabled) {
+            runCatching { onFetchAutoSkipSegments() }.getOrNull()
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun PlayerEpisodeEffects(ui: PlayerUi) {
+    val env = ui.env
+    val settings = env.args.settings
+    val episodeSwitch = env.args.episodeSwitch
+    var isPlaying by env.session.isPlaying
+    var finishEpisodeAndStop by env.session.finishEpisodeAndStop
+    var nextEpisodeCancelled by env.session.nextEpisodeCancelled
+    var nextEpisodeTriggered by env.session.nextEpisodeTriggered
+    var countdownRemaining by env.countdownRemainingState
+    val showNextEpisodeCard by ui.skip.showNextEpisodeCardState
+
+    LaunchedEffect(episodeSwitch.missing) {
+        if (episodeSwitch.missing != null) {
+            nextEpisodeTriggered = false
+            nextEpisodeCancelled = true
+        }
+    }
+
+    LaunchedEffect(showNextEpisodeCard, settings.autoPlayNext, finishEpisodeAndStop) {
+        if (showNextEpisodeCard && settings.autoPlayNext && !finishEpisodeAndStop && !nextEpisodeTriggered) {
+            countdownRemaining = settings.nextEpisodeCountdownSec.coerceAtLeast(3)
+            while (countdownRemaining > 0 && showNextEpisodeCard && !finishEpisodeAndStop && !nextEpisodeCancelled) {
+                delay(1000L)
+                if (isPlaying) {
+                    countdownRemaining--
+                }
+            }
+            if (SkipSegmentPolicy.shouldAutoTriggerNextEpisode(
+                    showNextEpisodeCard = showNextEpisodeCard,
+                    autoPlayNext = settings.autoPlayNext,
+                    finishEpisodeAndStop = finishEpisodeAndStop,
+                    nextEpisodeCancelled = nextEpisodeCancelled,
+                    nextEpisodeTriggered = nextEpisodeTriggered,
+                    countdownRemaining = countdownRemaining
+                )
+            ) {
+                nextEpisodeTriggered = ui.controller.switchEpisode(null, EpisodeReason.COUNTDOWN)
+            }
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun PlayerBackEffects(ui: PlayerUi) {
+    val env = ui.env
+    val request = env.args.request
+    var showStillWatchingDialog by env.session.showStillWatchingDialog
+    var stillWatchingSecondsLeft by env.session.stillWatchingSecondsLeft
+
+    LaunchedEffect(showStillWatchingDialog, request.sessionId) {
+        if (!showStillWatchingDialog) return@LaunchedEffect
+        stillWatchingSecondsLeft = SeriesPlaybackPolicy.STILL_WATCHING_TIMEOUT_SECONDS
+        while (stillWatchingSecondsLeft > 0 && showStillWatchingDialog) {
+            delay(1_000L)
+            stillWatchingSecondsLeft--
+        }
+        if (showStillWatchingDialog) {
+            showStillWatchingDialog = false
+            ui.controller.exitPlayer()
+        }
+    }
+
+    BackHandler(enabled = true) {
+        ui.controller.handleBackAction()
+    }
+}
+
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun PlayerAttemptEffects(ui: PlayerUi) {
+    val env = ui.env
+    val request = env.args.request
+    val onSubtitleOffsetChanged = env.args.onSubtitleOffsetChanged
+    val onRecordSourceResult = env.args.onRecordSourceResult
+    var isBuffering by env.screen.isBuffering
+    var activeStream by env.session.activeStream
+    var isPlaying by env.session.isPlaying
+    var hasRenderedFirstFrame by env.session.hasRenderedFirstFrame
+    var isSwitchingSource by env.session.isSwitchingSource
+    var recordedOutcomeForAttempt by env.session.recordedOutcomeForAttempt
+    var shortDurationRejectedForAttempt by env.session.shortDurationRejectedForAttempt
+    var accumulatedPlayMsForAttempt by env.session.accumulatedPlayMsForAttempt
+    var errorMessage by env.session.errorMessage
+    var subtitleOffsetMs by env.session.subtitleOffsetMs
+    var appliedSubtitleOffsetMs by env.session.appliedSubtitleOffsetMs
+    var attachedSubtitles by env.session.attachedSubtitles
+    val clock = env.clock
+    val subtitleOffsetRef = env.subtitleOffsetRef
+    val exoPlayer = ui.exoPlayer
 
     // Record source success only after sustained real playback (60 s or 10% of runtime),
     // never on start and never for streams rejected as short placeholders.
@@ -1270,25 +1751,42 @@ fun QuernPlayerScreen(
         val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
         val wasPlaying = exoPlayer.playWhenReady
         val savedParams = exoPlayer.trackSelectionParameters
-        exoPlayer.setMediaItem(buildExoMediaItemFor(activeStream), resumePos)
+        exoPlayer.setMediaItem(ui.controller.buildExoMediaItemFor(activeStream), resumePos)
         exoPlayer.trackSelectionParameters = savedParams
         exoPlayer.prepare()
         exoPlayer.playWhenReady = wasPlaying
     }
 
     // Subtitles can arrive after playback started (direct resume); attach them at the same position.
-    var attachedSubtitles by remember(request.sessionId) { mutableStateOf(request.externalSubtitles) }
     LaunchedEffect(request.sessionId, request.externalSubtitles) {
         if (request.externalSubtitles == attachedSubtitles) return@LaunchedEffect
         attachedSubtitles = request.externalSubtitles
         val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
         val playWhenReady = exoPlayer.playWhenReady
         val savedParams = exoPlayer.trackSelectionParameters
-        exoPlayer.setMediaItem(buildExoMediaItemFor(activeStream), resumePos)
+        exoPlayer.setMediaItem(ui.controller.buildExoMediaItemFor(activeStream), resumePos)
         exoPlayer.trackSelectionParameters = savedParams
         exoPlayer.prepare()
         exoPlayer.playWhenReady = playWhenReady
     }
+}
+
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun PlayerSystemEffects(ui: PlayerUi) {
+    val env = ui.env
+    val settings = env.args.settings
+    val onProgressUpdate = env.args.onProgressUpdate
+    var isBuffering by env.screen.isBuffering
+    var isPlaying by env.session.isPlaying
+    var hasRenderedFirstFrame by env.session.hasRenderedFirstFrame
+    var isSwitchingSource by env.session.isSwitchingSource
+    var shortDurationRejectedForAttempt by env.session.shortDurationRejectedForAttempt
+    var targetResumePosMs by env.session.targetResumePosMs
+    val lifecycleOwner = env.lifecycleOwner
+    val exoPlayer = ui.exoPlayer
+    val hostView = ui.hostView
 
     // Dedicated LoudnessEnhancer lifecycle: released on every audioSessionId change AND when player exits
     DisposableEffect(exoPlayer, settings.audioVolumeBoostEnabled) {
@@ -1329,7 +1827,6 @@ fun QuernPlayerScreen(
 
     // Keep the TV/phone screen awake while a video is playing or buffering, so the system
     // screen saver never starts mid-playback. Paused playback lets the screen sleep normally.
-    val hostView = LocalView.current
     val keepAwake = isPlaying || isBuffering || isSwitchingSource
     DisposableEffect(hostView, keepAwake) {
         hostView.keepScreenOn = keepAwake
@@ -1358,9 +1855,55 @@ fun QuernPlayerScreen(
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
+}
 
-    val latestRequest by rememberUpdatedState(request)
-    val latestOutroStartMs by rememberUpdatedState(effectiveOutroStartMs)
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun PlayerListenerEffect(ui: PlayerUi) {
+    val env = ui.env
+    val settings = env.args.settings
+    val onProgressUpdate = env.args.onProgressUpdate
+    val onPlaybackStop = env.args.onPlaybackStop
+    val onFirstFrameRendered = env.args.onFirstFrameRendered
+    val onPlaybackFailure = env.args.onPlaybackFailure
+    var isBuffering by env.screen.isBuffering
+    var activeStream by env.session.activeStream
+    var isPlaying by env.session.isPlaying
+    var playWhenReadyState by env.session.playWhenReadyState
+    var hasRenderedFirstFrame by env.session.hasRenderedFirstFrame
+    var isSwitchingSource by env.session.isSwitchingSource
+    var firstFrameAtMs by env.session.firstFrameAtMs
+    var shortDurationRejectedForAttempt by env.session.shortDurationRejectedForAttempt
+    var failoverJob by env.session.failoverJob
+    var manualResolveJob by env.session.manualResolveJob
+    var targetResumePosMs by env.session.targetResumePosMs
+    var finishEpisodeAndStop by env.session.finishEpisodeAndStop
+    var showEndOfSeasonCard by env.session.showEndOfSeasonCard
+    var trackPref by env.session.trackPref
+    var pendingTrackReapply by env.session.pendingTrackReapply
+    var nextEpisodeCancelled by env.session.nextEpisodeCancelled
+    var nextEpisodeTriggered by env.session.nextEpisodeTriggered
+    var showEpisodes by env.session.showEpisodes
+    var detectedRecapStartMs by env.session.detectedRecapStartMs
+    var detectedRecapEndMs by env.session.detectedRecapEndMs
+    var detectedIntroStartMs by env.session.detectedIntroStartMs
+    var detectedIntroEndMs by env.session.detectedIntroEndMs
+    var detectedOutroStartMs by env.session.detectedOutroStartMs
+    var detectedOutroEndMs by env.session.detectedOutroEndMs
+    var id3Chapters by env.session.id3Chapters
+    var hasExitedPlayer by env.session.hasExitedPlayer
+    var seekPreview by env.stream.seekPreview
+    var previewThumbnailBitmap by env.stream.previewThumbnailBitmap
+    var previewThumbnailStale by env.stream.previewThumbnailStale
+    var playerVideoDecoderName by env.stream.playerVideoDecoderName
+    var hardwarePreviewRecoveredForStream by env.stream.hardwarePreviewRecoveredForStream
+    val context = env.context
+    val clock = env.clock
+    val thumbnailProvider = env.thumbnailProvider
+    val exoPlayer = ui.exoPlayer
+    val liveEpisodeSwitch by ui.liveEpisodeSwitchState
+    val latestRequest by ui.latestRequestState
 
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
@@ -1380,7 +1923,7 @@ fun QuernPlayerScreen(
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     val rawDur = exoPlayer.duration
-                    if (checkShortDurationRejection(rawDur)) return
+                    if (ui.controller.checkShortDurationRejection(rawDur)) return
                     clock.durationMs = rawDur.coerceAtLeast(0L)
                 } else if (playbackState == Player.STATE_ENDED) {
                     if (seekPreview.active) {
@@ -1413,15 +1956,15 @@ fun QuernPlayerScreen(
                         ) {
                             EpisodeEndAction.WAIT -> Unit
                             EpisodeEndAction.SEASON_CARD -> showEndOfSeasonCard = true
-                            EpisodeEndAction.EXIT -> exitPlayer(overridePosMs = dur, overrideDurMs = dur)
+                            EpisodeEndAction.EXIT -> ui.controller.exitPlayer(overridePosMs = dur, overrideDurMs = dur)
                             EpisodeEndAction.PLAY_NEXT -> {
-                                nextEpisodeTriggered = switchEpisode(null, EpisodeReason.ENDED)
+                                nextEpisodeTriggered = ui.controller.switchEpisode(null, EpisodeReason.ENDED)
                                 // A refused switch must not leave a finished player on screen.
-                                if (!nextEpisodeTriggered) exitPlayer(overridePosMs = dur, overrideDurMs = dur)
+                                if (!nextEpisodeTriggered) ui.controller.exitPlayer(overridePosMs = dur, overrideDurMs = dur)
                             }
                         }
                     } else if (!isSwitchingSource && !shortDurationRejectedForAttempt) {
-                        exitPlayer(overridePosMs = dur, overrideDurMs = dur)
+                        ui.controller.exitPlayer(overridePosMs = dur, overrideDurMs = dur)
                     }
                 }
             }
@@ -1559,7 +2102,7 @@ fun QuernPlayerScreen(
                     (firstFrameAtMs > 0L && (SystemClock.elapsedRealtime() - firstFrameAtMs) <= EARLY_ERROR_WINDOW_MS)
                 val errText = error.localizedMessage
                     ?: context.getString(R.string.player_playback_failed_code, error.errorCodeName)
-                handleSourceFailure(
+                ui.controller.handleSourceFailure(
                     failingSource = failingSource,
                     errText = errText,
                     allowAutoFailover = isEarlyError
@@ -1602,13 +2145,33 @@ fun QuernPlayerScreen(
             exoPlayer.release()
         }
     }
+}
+
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun PlayerTickerEffects(ui: PlayerUi) {
+    val env = ui.env
+    val onProgressUpdate = env.args.onProgressUpdate
+    val onPreloadNextEpisode = env.args.onPreloadNextEpisode
+    var controlsVisible by env.screen.controlsVisible
+    var hudInteraction by env.screen.hudInteraction
+    var isPlaying by env.session.isPlaying
+    var hasRenderedFirstFrame by env.session.hasRenderedFirstFrame
+    var isSwitchingSource by env.session.isSwitchingSource
+    var preloadedNextForAttempt by env.session.preloadedNextForAttempt
+    val clock = env.clock
+    val exoPlayer = ui.exoPlayer
+    val anyModalOpen = ui.anyModalOpen
+    val latestRequest by ui.latestRequestState
+    val latestOutroStartMs by ui.latestOutroStartMsState
 
     LaunchedEffect(exoPlayer) {
         var tick = 0
         while (true) {
             if (!isSwitchingSource && (hasRenderedFirstFrame || exoPlayer.currentPosition > 0L)) {
                 val rawDur = exoPlayer.duration
-                if (!checkShortDurationRejection(rawDur)) {
+                if (!ui.controller.checkShortDurationRejection(rawDur)) {
                     val posNow = exoPlayer.currentPosition.coerceAtLeast(0L)
                     val durNow = rawDur.coerceAtLeast(0L)
                     clock.positionMs = posNow
@@ -1645,6 +2208,36 @@ fun QuernPlayerScreen(
             controlsVisible = false
         }
     }
+}
+
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun PlayerFocusEffects(ui: PlayerUi) {
+    val env = ui.env
+    var controlsVisible by env.screen.controlsVisible
+    var showSubtitleSyncBar by env.screen.showSubtitleSyncBar
+    var lineSyncStep by env.screen.lineSyncStep
+    var dialogReturnFocus by env.screen.dialogReturnFocus
+    var pendingDialogReturn by env.screen.pendingDialogReturn
+    var hudInteraction by env.screen.hudInteraction
+    var errorMessage by env.session.errorMessage
+    var seekPreview by env.stream.seekPreview
+    val lineSyncFocusRequester = env.focus.lineSyncFocusRequester
+    val rootFocusRequester = env.focus.rootFocusRequester
+    val playPauseFocusRequester = env.focus.playPauseFocusRequester
+    val skipRecapFocusRequester = env.focus.skipRecapFocusRequester
+    val skipIntroFocusRequester = env.focus.skipIntroFocusRequester
+    val nextEpisodePlayFocusRequester = env.focus.nextEpisodePlayFocusRequester
+    val syncBarFocusRequester = env.focus.syncBarFocusRequester
+    val seekBarFocusRequester = env.focus.seekBarFocusRequester
+    val errorPrimaryFocusRequester = env.focus.errorPrimaryFocusRequester
+    val windowInfo = ui.windowInfo
+    val anyDialogOpen = ui.anyDialogOpen
+    val anyModalOpen = ui.anyModalOpen
+    val showSkipRecap by ui.skip.showSkipRecapState
+    val showSkipIntro by ui.skip.showSkipIntroState
+    val showNextEpisodeCard by ui.skip.showNextEpisodeCardState
 
     // Smart TV Remote Focus Management:
     // - When Playback Error overlay shows -> focus primary error action (Switch Source / External Player)
@@ -1704,6 +2297,22 @@ fun QuernPlayerScreen(
         dialogReturnFocus = null
         pendingDialogReturn = false
     }
+}
+
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun PlayerSeekPreviewEffects(ui: PlayerUi) {
+    val env = ui.env
+    val settings = env.args.settings
+    var seekPreview by env.stream.seekPreview
+    var previewThumbnailBitmap by env.stream.previewThumbnailBitmap
+    var previewThumbnailStale by env.stream.previewThumbnailStale
+    var lastScrubPosMs by env.stream.lastScrubPosMs
+    var lastScrubDirection by env.stream.lastScrubDirection
+    val thumbnailProvider = env.thumbnailProvider
+    val seekStepMs = env.seekStepMs
+    val exoPlayer = ui.exoPlayer
 
     // Lifecycle hook for scrub start/end (opens file index when scrubbing starts; releases decoder 10 s after end)
     LaunchedEffect(seekPreview.active, thumbnailProvider, settings.seekPreviewImagesEnabled) {
@@ -1814,6 +2423,35 @@ fun QuernPlayerScreen(
             delay(500L)
         }
     }
+}
+
+/** The video surface, the remote key handling and every overlay. */
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun PlayerStage(ui: PlayerUi) {
+    val env = ui.env
+    val onUserInteraction = env.args.onUserInteraction
+    var controlsVisible by env.screen.controlsVisible
+    var showSubtitleSyncBar by env.screen.showSubtitleSyncBar
+    var lineSyncStep by env.screen.lineSyncStep
+    var hudInteraction by env.screen.hudInteraction
+    var seekToast by env.session.seekToast
+    var showStillWatchingDialog by env.session.showStillWatchingDialog
+    var errorMessage by env.session.errorMessage
+    var seekPreview by env.stream.seekPreview
+    var previewThumbnailBitmap by env.stream.previewThumbnailBitmap
+    var previewThumbnailStale by env.stream.previewThumbnailStale
+    val rootFocusRequester = env.focus.rootFocusRequester
+    val seekBarFocusRequester = env.focus.seekBarFocusRequester
+    val clock = env.clock
+    val thumbnailProvider = env.thumbnailProvider
+    val seekStepMs = env.seekStepMs
+    val exoPlayer = ui.exoPlayer
+    val anyModalOpen = ui.anyModalOpen
+    val showSkipRecap by ui.skip.showSkipRecapState
+    val showSkipIntro by ui.skip.showSkipIntroState
+    val showNextEpisodeCard by ui.skip.showNextEpisodeCardState
 
     val rootLayoutDirection = LocalLayoutDirection.current
     Box(
@@ -1831,7 +2469,7 @@ fun QuernPlayerScreen(
                 // Dedicated media keys and Back ALWAYS work in every player state
                 when (code) {
                     KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
-                        handleBackAction()
+                        ui.controller.handleBackAction()
                         return@onPreviewKeyEvent true
                     }
                     KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
@@ -1967,1091 +2605,1314 @@ fun QuernPlayerScreen(
                 if (showSubtitleSyncBar) {
                     showSubtitleSyncBar = false
                 } else if (lineSyncStep != null) {
-                    cancelLineSync()
+                    ui.controller.cancelLineSync()
                 } else {
                     controlsVisible = !controlsVisible
                 }
             }
     ) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    player = exoPlayer
-                    useController = false
-                    isFocusable = false
-                    isFocusableInTouchMode = false
-                    // CRITICAL: Disable Media3's built-in boring spinner so ONLY our animated Quern logo shows!
-                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                    this.resizeMode = resizeMode
-                    subtitleView?.apply {
-                        setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, settings.subtitleSize.spValue)
-                        setStyle(
-                            CaptionStyleCompat(
-                                settings.subtitleColorHex.toInt(),
-                                settings.subtitleBackgroundHex.toInt(),
-                                AndroidColor.TRANSPARENT,
-                                CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
-                                AndroidColor.BLACK,
-                                Typeface.DEFAULT_BOLD
-                            )
+        PlayerSurfaceLayer(ui)
+        PlayerSkipOverlays(ui)
+        PlayerPauseAndSeasonEndLayer(ui)
+        PlayerSubtitleSyncLayer(ui)
+        PlayerStatusLayer(ui)
+        PlayerHudLayer(ui)
+    }
+}
+
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun BoxScope.PlayerSurfaceLayer(ui: PlayerUi) {
+    val env = ui.env
+    val request = env.args.request
+    val settings = env.args.settings
+    var engineNotice by env.screen.engineNotice
+    var controlsVisible by env.screen.controlsVisible
+    var isBuffering by env.screen.isBuffering
+    var showSubtitleSyncBar by env.screen.showSubtitleSyncBar
+    var lineSyncStep by env.screen.lineSyncStep
+    var playbackView by env.screen.playbackView
+    var seekToast by env.session.seekToast
+    var activeStream by env.session.activeStream
+    var hasRenderedFirstFrame by env.session.hasRenderedFirstFrame
+    var isSwitchingSource by env.session.isSwitchingSource
+    var errorMessage by env.session.errorMessage
+    var showPlaybackInfo by env.session.showPlaybackInfo
+    var playbackFrameRate by env.session.playbackFrameRate
+    val palette = env.palette
+    val switchingSourceText = env.switchingSourceText
+    val compactEpisodeCode = env.compactEpisodeCode
+    var resizeMode by env.resizeModeState
+    val exoPlayer = ui.exoPlayer
+    val hostView = ui.hostView
+    val showSkipRecap by ui.skip.showSkipRecapState
+    val showSkipIntro by ui.skip.showSkipIntroState
+    val showNextEpisodeCard by ui.skip.showNextEpisodeCardState
+
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { ctx ->
+            PlayerView(ctx).apply {
+                player = exoPlayer
+                useController = false
+                isFocusable = false
+                isFocusableInTouchMode = false
+                // CRITICAL: Disable Media3's built-in boring spinner so ONLY our animated Quern logo shows!
+                setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                this.resizeMode = resizeMode
+                subtitleView?.apply {
+                    setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, settings.subtitleSize.spValue)
+                    setStyle(
+                        CaptionStyleCompat(
+                            settings.subtitleColorHex.toInt(),
+                            settings.subtitleBackgroundHex.toInt(),
+                            AndroidColor.TRANSPARENT,
+                            CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                            AndroidColor.BLACK,
+                            Typeface.DEFAULT_BOLD
                         )
-                    }
-                    layoutParams = FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
                     )
                 }
-            },
-            update = { view ->
-                playbackView = view
-                if (view.player !== exoPlayer) {
-                    view.player = exoPlayer
-                }
-                view.resizeMode = resizeMode
-                val hasVisibleSkipOverlay = (showSkipRecap || showSkipIntro || showNextEpisodeCard) &&
-                    errorMessage == null
-                view.subtitleView?.setBottomPaddingFraction(
-                    PlayerBackPolicy.subtitleBottomPaddingFraction(
-                        controlsVisible = controlsVisible && !showSubtitleSyncBar,
-                        hasVisibleSkipOverlay = hasVisibleSkipOverlay,
-                        timingBarVisible = showSubtitleSyncBar || lineSyncStep == LineSyncStep.LISTEN,
-                        defaultFraction = androidx.media3.ui.SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION
-                    )
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
                 )
-            },
-            onRelease = { view ->
-                if (playbackView === view) playbackView = null
-                view.player = null
             }
+        },
+        update = { view ->
+            playbackView = view
+            if (view.player !== exoPlayer) {
+                view.player = exoPlayer
+            }
+            view.resizeMode = resizeMode
+            val hasVisibleSkipOverlay = (showSkipRecap || showSkipIntro || showNextEpisodeCard) &&
+                errorMessage == null
+            view.subtitleView?.setBottomPaddingFraction(
+                PlayerBackPolicy.subtitleBottomPaddingFraction(
+                    controlsVisible = controlsVisible && !showSubtitleSyncBar,
+                    hasVisibleSkipOverlay = hasVisibleSkipOverlay,
+                    timingBarVisible = showSubtitleSyncBar || lineSyncStep == LineSyncStep.LISTEN,
+                    defaultFraction = androidx.media3.ui.SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION
+                )
+            )
+        },
+        onRelease = { view ->
+            if (playbackView === view) playbackView = null
+            view.player = null
+        }
+    )
+
+    if (showPlaybackInfo) {
+        PlaybackInfoPanel(
+            player = exoPlayer,
+            view = hostView,
+            providerName = activeStream.providerName,
+            frameRate = { playbackFrameRate },
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 24.dp, end = 16.dp)
         )
+    }
 
-        if (showPlaybackInfo) {
-            PlaybackInfoPanel(
-                player = exoPlayer,
-                view = hostView,
-                providerName = activeStream.providerName,
-                frameRate = { playbackFrameRate },
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 24.dp, end = 16.dp)
+    // Full-Bleed Cinema Title-Card Starting Screen (first load) or lighter overlay on re-buffer / switch
+    if ((isBuffering || !hasRenderedFirstFrame || isSwitchingSource) && errorMessage == null) {
+        val isFirstLoad = !hasRenderedFirstFrame && !isSwitchingSource
+        val statusText = when {
+            isSwitchingSource -> switchingSourceText
+            isFirstLoad -> qString(R.string.player_starting_stream)
+            else -> qString(R.string.player_buffering)
+        }
+        val spacedEpisodeCode = compactEpisodeCode?.replaceFirst("E", " E")
+        QuernPlayerLoadingOverlay(
+            title = request.title,
+            backdropUrl = request.backdropUrl ?: request.posterUrl,
+            logoUrl = request.logoUrl,
+            showFullBackdrop = isFirstLoad,
+            subtitle = when {
+                isFirstLoad && !spacedEpisodeCode.isNullOrBlank() -> "$spacedEpisodeCode · $statusText"
+                isSwitchingSource && !spacedEpisodeCode.isNullOrBlank() -> "$spacedEpisodeCode · $statusText"
+                else -> statusText
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+
+    // Quick Seek Feedback Pill (+10s / -10s)
+    seekToast?.let { txt ->
+        Surface(
+            color = Color(0xCC090D16),
+            shape = RoundedCornerShape(999.dp),
+            border = BorderStroke(1.5.dp, palette.focusRing),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 32.dp)
+        ) {
+            Text(
+                text = txt,
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Black,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
             )
         }
+    }
 
-        // Full-Bleed Cinema Title-Card Starting Screen (first load) or lighter overlay on re-buffer / switch
-        if ((isBuffering || !hasRenderedFirstFrame || isSwitchingSource) && errorMessage == null) {
-            val isFirstLoad = !hasRenderedFirstFrame && !isSwitchingSource
-            val statusText = when {
-                isSwitchingSource -> switchingSourceText
-                isFirstLoad -> qString(R.string.player_starting_stream)
-                else -> qString(R.string.player_buffering)
+    // Engine Fallback Notice Pill
+    engineNotice?.let { notice ->
+        Surface(
+            color = Color(0xE6101520),
+            shape = RoundedCornerShape(999.dp),
+            border = BorderStroke(1.dp, palette.focusRing.copy(alpha = 0.65f)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 74.dp)
+        ) {
+            Text(
+                text = notice,
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+        }
+    }
+}
+
+@kotlin.OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun BoxScope.PlayerSkipOverlays(ui: PlayerUi) {
+    val env = ui.env
+    val request = env.args.request
+    val settings = env.args.settings
+    val episodeSwitch = env.args.episodeSwitch
+    val onCancelEpisode = env.args.onCancelEpisode
+    val onUserInteraction = env.args.onUserInteraction
+    var controlsVisible by env.screen.controlsVisible
+    var controlBarHeightPx by env.screen.controlBarHeightPx
+    var showSubtitleSyncBar by env.screen.showSubtitleSyncBar
+    var seekToast by env.session.seekToast
+    var errorMessage by env.session.errorMessage
+    var recapDismissed by env.session.recapDismissed
+    var introDismissed by env.session.introDismissed
+    var nextEpisodeCancelled by env.session.nextEpisodeCancelled
+    var nextEpisodeTriggered by env.session.nextEpisodeTriggered
+    var seekPreview by env.stream.seekPreview
+    val skipRecapFocusRequester = env.focus.skipRecapFocusRequester
+    val skipIntroFocusRequester = env.focus.skipIntroFocusRequester
+    val nextEpisodePlayFocusRequester = env.focus.nextEpisodePlayFocusRequester
+    val accent = env.accent
+    val palette = env.palette
+    val isAr = env.isAr
+    val nextRefusedText = env.nextRefusedText
+    val clock = env.clock
+    var countdownRemaining by env.countdownRemainingState
+    val exoPlayer = ui.exoPlayer
+    val showSkipRecap by ui.skip.showSkipRecapState
+    val showSkipIntro by ui.skip.showSkipIntroState
+    val showNextEpisodeCard by ui.skip.showNextEpisodeCardState
+    val effectiveRecapStartMs = ui.skip.effectiveRecapStartMs
+    val effectiveRecapEndMs = ui.skip.effectiveRecapEndMs
+    val effectiveIntroStartMs = ui.skip.effectiveIntroStartMs
+    val effectiveIntroEndMs = ui.skip.effectiveIntroEndMs
+
+    // Sleek White "⏭ Skip Recap" Pill at Bottom-Left (TV-Remote Focusable & Clickable)
+    AnimatedVisibility(
+        visible = showSkipRecap && errorMessage == null && !seekPreview.active,
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(140)),
+        modifier = Modifier
+            .align(Alignment.BottomStart)
+            .padding(start = 26.dp, bottom = 32.dp)
+            .skipOverlayBottomLift(
+                controlsVisible = controlsVisible && !showSubtitleSyncBar,
+                controlBarHeightPx = controlBarHeightPx
+            )
+    ) {
+        var recapFocused by remember { mutableStateOf(false) }
+        val skippedRecapText = qString(R.string.player_skipped_recap)
+        Surface(
+            color = Color.White,
+            shape = RoundedCornerShape(14.dp),
+            border = if (recapFocused) BorderStroke(3.dp, palette.focusRing) else null,
+            shadowElevation = 10.dp,
+            modifier = Modifier
+                .focusRequester(skipRecapFocusRequester)
+                .clip(RoundedCornerShape(14.dp))
+                .tvClickable(
+                    onFocusChangedState = { recapFocused = it },
+                    onClick = {
+                        val markerEnd = effectiveRecapEndMs
+                        if (markerEnd != null) {
+                            val target = SkipSegmentPolicy.computeSkipSeekTarget(markerEnd, clock.durationMs)
+                            exoPlayer.seekTo(target)
+                            clock.positionMs = target
+                            recapDismissed = true
+                            seekToast = skippedRecapText
+                        }
+                    }
+                )
+        ) {
+            Column(modifier = Modifier.width(172.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(Icons.Default.SkipNext, null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = qString(R.string.player_skip_recap_button),
+                        color = Color.Black,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 14.sp,
+                        maxLines = 1
+                    )
+                }
+                PlayerSkipProgressBar(
+                    clock = clock,
+                    startMs = effectiveRecapStartMs,
+                    endMs = effectiveRecapEndMs,
+                    height = 3.dp,
+                    trackColor = Color.Black.copy(alpha = 0.14f),
+                    fillColor = Color.Black.copy(alpha = 0.72f)
+                )
             }
-            val spacedEpisodeCode = compactEpisodeCode?.replaceFirst("E", " E")
-            QuernPlayerLoadingOverlay(
-                title = request.title,
-                backdropUrl = request.backdropUrl ?: request.posterUrl,
-                logoUrl = request.logoUrl,
-                showFullBackdrop = isFirstLoad,
-                subtitle = when {
-                    isFirstLoad && !spacedEpisodeCode.isNullOrBlank() -> "$spacedEpisodeCode · $statusText"
-                    isSwitchingSource && !spacedEpisodeCode.isNullOrBlank() -> "$spacedEpisodeCode · $statusText"
-                    else -> statusText
-                },
-                modifier = Modifier.fillMaxSize()
-            )
         }
+    }
 
-        // Quick Seek Feedback Pill (+10s / -10s)
-        seekToast?.let { txt ->
-            Surface(
-                color = Color(0xCC090D16),
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.5.dp, palette.focusRing),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 32.dp)
-            ) {
+    // Reference-Style Sleek White "⏭ Skip Intro" Pill at Bottom-Left (100% TV-Remote Focusable & Clickable!)
+    AnimatedVisibility(
+        visible = showSkipIntro && errorMessage == null && !seekPreview.active,
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(140)),
+        modifier = Modifier
+            .align(Alignment.BottomStart)
+            .padding(start = 26.dp, bottom = 32.dp)
+            .skipOverlayBottomLift(
+                controlsVisible = controlsVisible && !showSubtitleSyncBar,
+                controlBarHeightPx = controlBarHeightPx
+            )
+    ) {
+        var skipFocused by remember { mutableStateOf(false) }
+        Surface(
+            color = Color.White,
+            shape = RoundedCornerShape(14.dp),
+            border = if (skipFocused) BorderStroke(3.dp, palette.focusRing) else null,
+            shadowElevation = 10.dp,
+            modifier = Modifier
+                .focusRequester(skipIntroFocusRequester)
+                .clip(RoundedCornerShape(14.dp))
+                .tvClickable(
+                    onFocusChangedState = { skipFocused = it },
+                    onClick = {
+                        val markerEnd = effectiveIntroEndMs
+                        if (markerEnd != null) {
+                            val target = SkipSegmentPolicy.computeSkipSeekTarget(markerEnd, clock.durationMs)
+                            exoPlayer.seekTo(target)
+                            clock.positionMs = target
+                            introDismissed = true
+                            seekToast = if (isAr) "تم تخطي المقدمة" else "Skipped Intro"
+                        }
+                    }
+                )
+        ) {
+            Column(modifier = Modifier.width(172.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SkipNext,
+                        contentDescription = qString(R.string.a11y_skip_intro),
+                        tint = Color(0xFF111827),
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isAr) "تخطي المقدمة" else "Skip Intro",
+                        color = Color(0xFF111827),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp
+                    )
+                }
+                PlayerSkipProgressBar(
+                    clock = clock,
+                    startMs = effectiveIntroStartMs,
+                    endMs = effectiveIntroEndMs,
+                    height = 3.5.dp,
+                    trackColor = Color(0xFFE5E7EB),
+                    fillColor = Color(0xFF6B7280)
+                )
+            }
+        }
+    }
+
+    // Skip Outro & Auto-Play Next Episode Countdown Card (TV-Remote Focusable)
+    if (showNextEpisodeCard && errorMessage == null && !seekPreview.active) {
+        Surface(
+            color = Color(0xEB0A0E16),
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(2.dp, accent),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 28.dp, bottom = 32.dp)
+                .skipOverlayBottomLift(
+                    controlsVisible = controlsVisible && !showSubtitleSyncBar,
+                    controlBarHeightPx = controlBarHeightPx
+                )
+                .widthIn(max = 410.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = txt,
+                    text = request.nextEpisodeTitle.orEmpty(),
                     color = Color.White,
                     fontSize = 15.sp,
-                    fontWeight = FontWeight.Black,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
-            }
-        }
-
-        // Engine Fallback Notice Pill
-        engineNotice?.let { notice ->
-            Surface(
-                color = Color(0xE6101520),
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, palette.focusRing.copy(alpha = 0.65f)),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 74.dp)
-            ) {
-                Text(
-                    text = notice,
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                )
-            }
-        }
-
-        // Sleek White "⏭ Skip Recap" Pill at Bottom-Left (TV-Remote Focusable & Clickable)
-        AnimatedVisibility(
-            visible = showSkipRecap && errorMessage == null && !seekPreview.active,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(140)),
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 26.dp, bottom = 32.dp)
-                .skipOverlayBottomLift(
-                    controlsVisible = controlsVisible && !showSubtitleSyncBar,
-                    controlBarHeightPx = controlBarHeightPx
-                )
-        ) {
-            var recapFocused by remember { mutableStateOf(false) }
-            val skippedRecapText = qString(R.string.player_skipped_recap)
-            Surface(
-                color = Color.White,
-                shape = RoundedCornerShape(14.dp),
-                border = if (recapFocused) BorderStroke(3.dp, palette.focusRing) else null,
-                shadowElevation = 10.dp,
-                modifier = Modifier
-                    .focusRequester(skipRecapFocusRequester)
-                    .clip(RoundedCornerShape(14.dp))
-                    .tvClickable(
-                        onFocusChangedState = { recapFocused = it },
-                        onClick = {
-                            val markerEnd = effectiveRecapEndMs
-                            if (markerEnd != null) {
-                                val target = SkipSegmentPolicy.computeSkipSeekTarget(markerEnd, clock.durationMs)
-                                exoPlayer.seekTo(target)
-                                clock.positionMs = target
-                                recapDismissed = true
-                                seekToast = skippedRecapText
-                            }
-                        }
-                    )
-            ) {
-                Column(modifier = Modifier.width(172.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(Icons.Default.SkipNext, null, tint = Color.Black, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = qString(R.string.player_skip_recap_button),
-                            color = Color.Black,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 14.sp,
-                            maxLines = 1
-                        )
-                    }
-                    PlayerSkipProgressBar(
-                        clock = clock,
-                        startMs = effectiveRecapStartMs,
-                        endMs = effectiveRecapEndMs,
-                        height = 3.dp,
-                        trackColor = Color.Black.copy(alpha = 0.14f),
-                        fillColor = Color.Black.copy(alpha = 0.72f)
-                    )
-                }
-            }
-        }
-
-        // Reference-Style Sleek White "⏭ Skip Intro" Pill at Bottom-Left (100% TV-Remote Focusable & Clickable!)
-        AnimatedVisibility(
-            visible = showSkipIntro && errorMessage == null && !seekPreview.active,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(140)),
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 26.dp, bottom = 32.dp)
-                .skipOverlayBottomLift(
-                    controlsVisible = controlsVisible && !showSubtitleSyncBar,
-                    controlBarHeightPx = controlBarHeightPx
-                )
-        ) {
-            var skipFocused by remember { mutableStateOf(false) }
-            Surface(
-                color = Color.White,
-                shape = RoundedCornerShape(14.dp),
-                border = if (skipFocused) BorderStroke(3.dp, palette.focusRing) else null,
-                shadowElevation = 10.dp,
-                modifier = Modifier
-                    .focusRequester(skipIntroFocusRequester)
-                    .clip(RoundedCornerShape(14.dp))
-                    .tvClickable(
-                        onFocusChangedState = { skipFocused = it },
-                        onClick = {
-                            val markerEnd = effectiveIntroEndMs
-                            if (markerEnd != null) {
-                                val target = SkipSegmentPolicy.computeSkipSeekTarget(markerEnd, clock.durationMs)
-                                exoPlayer.seekTo(target)
-                                clock.positionMs = target
-                                introDismissed = true
-                                seekToast = if (isAr) "تم تخطي المقدمة" else "Skipped Intro"
-                            }
-                        }
-                    )
-            ) {
-                Column(modifier = Modifier.width(172.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.SkipNext,
-                            contentDescription = qString(R.string.a11y_skip_intro),
-                            tint = Color(0xFF111827),
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (isAr) "تخطي المقدمة" else "Skip Intro",
-                            color = Color(0xFF111827),
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp
-                        )
-                    }
-                    PlayerSkipProgressBar(
-                        clock = clock,
-                        startMs = effectiveIntroStartMs,
-                        endMs = effectiveIntroEndMs,
-                        height = 3.5.dp,
-                        trackColor = Color(0xFFE5E7EB),
-                        fillColor = Color(0xFF6B7280)
-                    )
-                }
-            }
-        }
-
-        // Skip Outro & Auto-Play Next Episode Countdown Card (TV-Remote Focusable)
-        if (showNextEpisodeCard && errorMessage == null && !seekPreview.active) {
-            Surface(
-                color = Color(0xEB0A0E16),
-                shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(2.dp, accent),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 28.dp, bottom = 32.dp)
-                    .skipOverlayBottomLift(
-                        controlsVisible = controlsVisible && !showSubtitleSyncBar,
-                        controlBarHeightPx = controlBarHeightPx
-                    )
-                    .widthIn(max = 410.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = request.nextEpisodeTitle.orEmpty(),
-                        color = Color.White,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    androidx.compose.foundation.layout.FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        PlayerPillButton(
-                            label = if (settings.autoPlayNext) qString(R.string.player_up_next_in, countdownRemaining)
-                                else qString(R.string.a11y_next_episode),
-                            isPrimary = true,
-                            modifier = Modifier.focusRequester(nextEpisodePlayFocusRequester),
-                            onClick = {
-                                if (episodeSwitch.loadingId == null) {
-                                    onUserInteraction()
-                                    nextEpisodeTriggered = switchEpisode(null, EpisodeReason.MANUAL)
-                                    if (!nextEpisodeTriggered) seekToast = nextRefusedText
-                                }
-                            }
-                        )
-                        PlayerPillButton(
-                            label = qString(R.string.player_watch_credits),
-                            isPrimary = false,
-                            onClick = {
-                                if (nextEpisodeTriggered) onCancelEpisode()
-                                nextEpisodeTriggered = false
-                                nextEpisodeCancelled = true
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        // Cinematic Pause Screen (only when playback is intentionally paused, never during seek/rebuffer)
-        AnimatedVisibility(
-            visible = !playWhenReadyState && !controlsVisible && !anyModalOpen && !showEndOfSeasonCard && hasDuration,
-            enter = fadeIn(tween(300)),
-            exit = fadeOut(tween(150)),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.25f),
-                                Color.Black.copy(alpha = 0.45f),
-                                Color.Black.copy(alpha = 0.85f)
-                            )
-                        )
-                    )
-                    .padding(horizontal = 42.dp, vertical = 38.dp)
-            ) {
-                Column(
-                    modifier = Modifier.align(Alignment.BottomStart),
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Surface(
-                        color = accent.copy(alpha = 0.22f),
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, accent.copy(alpha = 0.6f))
-                    ) {
-                        Text(
-                            text = qString(R.string.player_paused_badge).uppercase(),
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                        )
-                    }
-                    Text(
-                        text = if (compactEpisodeCode != null) "${bidiIsolate(request.title)} · $compactEpisodeCode" else bidiIsolate(request.title),
-                        color = Color.White,
-                        fontSize = 28.sp,
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    PlayerPillButton(
+                        label = if (settings.autoPlayNext) qString(R.string.player_up_next_in, countdownRemaining)
+                            else qString(R.string.a11y_next_episode),
+                        isPrimary = true,
+                        modifier = Modifier.focusRequester(nextEpisodePlayFocusRequester),
+                        onClick = {
+                            if (episodeSwitch.loadingId == null) {
+                                onUserInteraction()
+                                nextEpisodeTriggered = ui.controller.switchEpisode(null, EpisodeReason.MANUAL)
+                                if (!nextEpisodeTriggered) seekToast = nextRefusedText
+                            }
+                        }
                     )
-                    PlayerPauseClockText(clock = clock, isAr = isAr)
-                }
-            }
-        }
-
-        // End-of-Season Card (when last episode of a series finishes)
-        AnimatedVisibility(
-            visible = showEndOfSeasonCard,
-            enter = fadeIn(tween(220)),
-            exit = fadeOut(tween(150)),
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(24.dp)
-        ) {
-            Surface(
-                color = Color(0xF00B101A),
-                shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(1.5.dp, accent.copy(alpha = 0.75f)),
-                modifier = Modifier.widthIn(min = 320.dp, max = 460.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = qString(R.string.player_season_complete_title),
-                        color = Color.White,
-                        fontSize = 22.sp,
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Bold
+                    PlayerPillButton(
+                        label = qString(R.string.player_watch_credits),
+                        isPrimary = false,
+                        onClick = {
+                            if (nextEpisodeTriggered) onCancelEpisode()
+                            nextEpisodeTriggered = false
+                            nextEpisodeCancelled = true
+                        }
                     )
-                    Text(
-                        text = qString(R.string.player_season_complete_desc),
-                        color = Color.White.copy(alpha = 0.78f),
-                        fontSize = 13.5.sp
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        PlayerPillButton(
-                            label = qString(R.string.player_season_complete_back),
-                            isPrimary = true,
-                            modifier = Modifier.focusRequester(endOfSeasonBackFocusRequester),
-                            onClick = {
-                                showEndOfSeasonCard = false
-                                exitPlayer()
-                            }
-                        )
-                        PlayerPillButton(
-                            label = qString(R.string.player_season_complete_replay),
-                            isPrimary = false,
-                            onClick = {
-                                showEndOfSeasonCard = false
-                                exoPlayer.seekTo(0L)
-                                exoPlayer.play()
-                            }
-                        )
-                    }
-                }
-            }
-        }
-        LaunchedEffect(showEndOfSeasonCard) {
-            if (showEndOfSeasonCard) {
-                withFrameNanos { }
-                runCatching { endOfSeasonBackFocusRequester.requestFocus() }
-            }
-        }
-
-        // Live Non-Blocking Subtitle Timing / Delay Adjustment Bar (watch subtitles sync live!)
-        AnimatedVisibility(
-            visible = showSubtitleSyncBar,
-            enter = fadeIn(tween(150)),
-            exit = fadeOut(tween(120)),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 24.dp, vertical = 24.dp)
-        ) {
-            val formattedOffset = String.format(
-                Locale.US,
-                "\u200E%+.2fs", // LRM keeps the sign in front in right-to-left layouts
-                subtitleOffsetMs / 1000.0
-            )
-            Surface(
-                color = Color(0xEB0B101A),
-                shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.5.dp, palette.focusRing),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text(
-                                text = if (isAr) "مزامنة توقيت الترجمة (Subtitle Sync)" else "Subtitle Timing Sync",
-                                color = Color.White,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = if (isAr) {
-                                    "السالب (−) لتبكير الترجمة • الموجب (+) لتأخير الترجمة"
-                                } else {
-                                    "Negative (−) shows subtitles earlier • Positive (+) delays subtitles"
-                                },
-                                color = Color(0xFF94A3B8),
-                                fontSize = 11.5.sp
-                            )
-                        }
-                        Surface(
-                            color = palette.accent.copy(alpha = 0.25f),
-                            shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, palette.focusRing)
-                        ) {
-                            Text(
-                                text = formattedOffset,
-                                color = Color.White,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Black,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        PlayerPillButton(
-                            label = qString(R.string.player_line_sync),
-                            isPrimary = false,
-                            modifier = Modifier.focusRequester(syncBarFocusRequester),
-                            onClick = { startLineSync() }
-                        )
-                        PlayerPillButton(label = "\u200E-2.0s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs - 2000L).coerceIn(-30_000L, 30_000L) })
-                        PlayerPillButton(label = "\u200E-0.5s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs - 500L).coerceIn(-30_000L, 30_000L) })
-                        PlayerPillButton(label = "\u200E-0.1s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs - 100L).coerceIn(-30_000L, 30_000L) })
-                        PlayerPillButton(label = "0.0s", isPrimary = subtitleOffsetMs == 0L, onClick = { subtitleOffsetMs = 0L })
-                        PlayerPillButton(label = "\u200E+0.1s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs + 100L).coerceIn(-30_000L, 30_000L) })
-                        PlayerPillButton(label = "\u200E+0.5s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs + 500L).coerceIn(-30_000L, 30_000L) })
-                        PlayerPillButton(label = "\u200E+2.0s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs + 2000L).coerceIn(-30_000L, 30_000L) })
-                        PlayerPillButton(
-                            label = if (isAr) "تم" else "Done",
-                            isPrimary = true,
-                            onClick = { showSubtitleSyncBar = false }
-                        )
-                    }
-                }
-            }
-        }
-
-        if (lineSyncStep == LineSyncStep.LISTEN) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = 24.dp, vertical = 24.dp)
-            ) {
-                LineSyncListenBar(
-                    lines = lineSyncLines,
-                    focusRequester = lineSyncFocusRequester,
-                    onHeard = { markHeardLine() },
-                    onCancel = { cancelLineSync() }
-                ) { label, primary, modifier, onClick ->
-                    PlayerPillButton(label = label, isPrimary = primary, modifier = modifier, onClick = onClick)
-                }
-            }
-        }
-        val pickable = lineSyncLines as? SubtitleLines.Ready
-        if (lineSyncStep == LineSyncStep.PICK && pickable != null) {
-            LineSyncPicker(
-                lines = pickable.lines,
-                heardMs = lineSyncHeardMs,
-                currentOffsetMs = subtitleOffsetMs,
-                onPick = { applyHeardLine(it) },
-                onDismiss = { cancelLineSync() }
-            )
-        }
-
-        if (errorMessage != null) {
-            Surface(
-                color = Color(0xF210131A),
-                shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.16f)),
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 36.dp, vertical = 24.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = if (isAr) "تعذر تشغيل هذا المصدر" else "Playback Error",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = errorMessage.orEmpty(),
-                        color = Color(0xFFCBD5E1),
-                        fontSize = 13.sp,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(18.dp))
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        if (request.availableSources.isNotEmpty()) {
-                            PlayerPillButton(
-                                label = qString(R.string.player_switch_source),
-                                isPrimary = true,
-                                modifier = Modifier.focusRequester(errorPrimaryFocusRequester),
-                                onClick = {
-                                    dialogReturnFocus = errorPrimaryFocusRequester
-                                    pendingDialogReturn = true
-                                    switchDialogNotice = null
-                                    showSwitchSourceDialog = true
-                                }
-                            )
-                        }
-                        PlayerPillButton(
-                            label = if (isAr) "فتح بمشغل خارجي" else "Open in External Player",
-                            isPrimary = request.availableSources.isEmpty(),
-                            modifier = if (request.availableSources.isEmpty()) {
-                                Modifier.focusRequester(errorPrimaryFocusRequester)
-                            } else {
-                                Modifier
-                            },
-                            onClick = {
-                                when (
-                                    val res = ExternalPlayerHelper.launchExternalPlayer(
-                                        context = context,
-                                        request = request.copy(stream = activeStream, startPositionMs = clock.positionMs),
-                                        targetPackage = settings.preferredExternalPlayerPackage.takeIf { it.isNotBlank() },
-                                        preferredSubLangIso = settings.subtitleLanguage.isoCode.takeIf { it.isNotBlank() }
-                                    )
-                                ) {
-                                    ExternalLaunchResult.Launched -> onBack()
-                                    is ExternalLaunchResult.TargetNotInstalled -> {
-                                        engineNotice = if (isAr) {
-                                            "تطبيق ${res.displayName} غير مثبت — يتم التشغيل عبر Media3 ExoPlayer"
-                                        } else {
-                                            "${res.displayName} is not installed — playing via Media3 ExoPlayer"
-                                        }
-                                    }
-                                    ExternalLaunchResult.NoExternalPlayerAvailable,
-                                    ExternalLaunchResult.Failed -> {
-                                        engineNotice = if (isAr) {
-                                            "لا يوجد مشغل خارجي متاح — يتم التشغيل عبر Media3 ExoPlayer"
-                                        } else {
-                                            "No external video player available — playing via Media3 ExoPlayer"
-                                        }
-                                    }
-                                }
-                            }
-                        )
-                        PlayerPillButton(
-                            label = if (isAr) "الرجوع للمصادر" else "Back to Sources",
-                            isPrimary = false,
-                            onClick = { exitPlayer() }
-                        )
-                    }
-                }
-            }
-        }
-
-        // Sources can take seconds; without this, pressing Next looks like it did nothing.
-        val switchingTo = episodeSwitch.loadingId
-        if (!showEpisodes && switchingTo != null) {
-            Row(
-                modifier = Modifier.align(Alignment.TopCenter).padding(24.dp)
-                    .background(Color.Black.copy(.88f), RoundedCornerShape(12.dp)).padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                val target = episodes.firstOrNull { it.id == switchingTo }
-                Text(
-                    target?.let { "S${it.seasonNumber} E${it.episodeNumber}" }
-                        ?: qString(R.string.a11y_next_episode),
-                    color = Color.White
-                )
-            }
-        }
-
-        if (!showEpisodes) {
-            episodeSwitch.missing?.let { ep ->
-                Text(qString(R.string.toast_next_episode_missing, ep.seasonNumber, ep.episodeNumber),
-                    modifier = Modifier.align(Alignment.TopCenter).padding(24.dp)
-                        .background(Color.Black.copy(.88f), RoundedCornerShape(12.dp)).padding(14.dp),
-                    color = Color.White)
-                LaunchedEffect(ep.id) {
-                    delay(4500)
-                    onCancelEpisode()
-                    // Next failed after the video had already ended: nothing is left to watch here.
-                    if (exoPlayer.playbackState == Player.STATE_ENDED) exitPlayer()
-                }
-            }
-        }
-
-        // Non-focusable double-BACK exit confirmation pill.
-        AnimatedVisibility(
-            visible = exitBackPromptAtMs != null && !controlsVisible && !anyModalOpen && errorMessage == null && !seekPreview.active,
-            enter = fadeIn(tween(120)),
-            exit = fadeOut(tween(150)),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 28.dp)
-                .focusProperties { canFocus = false }
-        ) {
-            Surface(
-                color = Color(0xD90B101A),
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                modifier = Modifier.focusProperties { canFocus = false }
-            ) {
-                Text(
-                    text = qString(R.string.player_back_again_to_exit),
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
-                )
-            }
-        }
-
-        // Cinema HUD: Top-Start Title Block + Shorter Bottom Control Bar (Seek Bar + Time + Icon Buttons)
-        AnimatedVisibility(
-            visible = controlsVisible && !showSubtitleSyncBar,
-            enter = fadeIn(tween(150)),
-            exit = fadeOut(tween(140)),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            val compactControls = LocalQuernLayout.current == QuernLayoutClass.COMPACT
-            var seekBarWidthPx by remember { mutableIntStateOf(0) }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(PlayerHudBottomGradient)
-            ) {
-                // Static top gradient behind the top-start title block (black 55% -> transparent over 140 dp)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(140.dp)
-                        .align(Alignment.TopCenter)
-                        .background(PlayerHudTopGradient)
-                )
-
-                // Top-Start Title Block (Title + Stream Meta + ExoPlayer pill), capped at 60% width
-                val isRtlPlayer = LocalLayoutDirection.current == LayoutDirection.Rtl
-                val displayEpisodeCode = compactEpisodeCode?.let { formatEpisodeTagForDisplay(it, isRtlPlayer) }
-                val headlineTitle = if (!displayEpisodeCode.isNullOrBlank()) {
-                    "${bidiIsolate(request.title)} · $displayEpisodeCode"
-                } else {
-                    bidiIsolate(request.title)
-                }
-                val streamMetaParts = remember(
-                    activeStream.id,
-                    activeStream.qualityBadges,
-                    activeStream.sizeBytes,
-                    activeStream.providerName,
-                    activeStream.title,
-                    activeStream.subtitle
-                ) {
-                    buildList {
-                        activeStream.qualityBadges.take(3).forEach { badge ->
-                            val clean = badge.trim()
-                            if (clean.isNotEmpty()) add(clean)
-                        }
-                        extractCompactSourceSize(activeStream)?.let { add(it) }
-                        activeStream.providerName.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
-                        if (isEmpty()) {
-                            activeStream.title.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
-                        }
-                    }.distinct().joinToString(" · ")
-                }
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .then(if (compactControls) Modifier.statusBarsPadding() else Modifier)
-                        .padding(start = 26.dp, top = 22.dp)
-                        .fillMaxWidth(0.60f)
-                ) {
-                    Text(
-                        text = headlineTitle,
-                        color = Color.White,
-                        fontSize = 23.sp,
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (streamMetaParts.isNotBlank()) {
-                            Text(
-                                text = streamMetaParts,
-                                color = PlayerEpisodeLabelTint,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                        }
-                        Surface(
-                            color = Color(0xFF0E2920),
-                            shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, LumaGreen.copy(alpha = 0.55f))
-                        ) {
-                            Text(
-                                text = "ExoPlayer",
-                                color = LumaGreen,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Floating Seek Preview Overlay (thumbnail + time + chapter) above the seek marker.
-                // Sibling of the bottom Column so toggling preview never shifts the bar or changes controlBarHeightPx.
-                if (seekPreview.active) {
-                    PlayerSeekPreviewOverlay(
-                        clock = clock,
-                        seekPreview = seekPreview,
-                        previewThumbnail = previewThumbnailBitmap,
-                        isThumbnailStale = previewThumbnailStale,
-                        imagesPossible = settings.seekPreviewImagesEnabled && !thumbnailStreamDisabled,
-                        effectiveSegments = effectiveSegments,
-                        effectiveChapters = effectiveChapters,
-                        seekBarWidthPx = seekBarWidthPx,
-                        controlBarHeightPx = controlBarHeightPx,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(start = 26.dp)
-                    )
-                }
-
-                // Shorter Bottom Control Bar (Seek Bar + Time + Fixed Hint/Segment Slot + Circular Icon Buttons)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomCenter)
-                        .onSizeChanged { size ->
-                            if (size.height > 0 && size.height != controlBarHeightPx) {
-                                controlBarHeightPx = size.height
-                            }
-                        }
-                        .padding(horizontal = 26.dp, vertical = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    // Fixed-height slot above the seek bar (so the buttons sit close under it): shows the
-                    // preview hint or chapter/segment label without changing the bottom column's height.
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(16.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        if (seekPreview.active && !compactControls) {
-                            Text(
-                                text = qString(R.string.player_seek_preview_hint),
-                                color = PlayerEpisodeLabelTint.copy(alpha = 0.85f),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        } else {
-                            PlayerSegmentLabel(
-                                clock = clock,
-                                effectiveSegments = effectiveSegments,
-                                effectiveChapters = effectiveChapters
-                            )
-                        }
-                    }
-
-                    // Progress bar + elapsed/total time at the end of the bar row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        PlayerSeekBar(
-                            clock = clock,
-                            exoPlayer = exoPlayer,
-                            seekBarFocusRequester = seekBarFocusRequester,
-                            seekStepMs = seekStepMs,
-                            seekPreview = seekPreview,
-                            effectiveSegments = effectiveSegments,
-                            effectiveChapters = effectiveChapters,
-                            onBarWidthChanged = { w ->
-                                if (w > 0 && w != seekBarWidthPx) seekBarWidthPx = w
-                            },
-                            onSeekPreviewChanged = { updated ->
-                                val justEntered = !seekPreview.active && updated.active
-                                seekPreview = updated
-                                if (updated.active) {
-                                    hudInteraction++
-                                    if (justEntered) {
-                                        runCatching { seekBarFocusRequester.requestFocus() }
-                                    }
-                                }
-                            },
-                            onCommitSeek = { targetMs ->
-                                thumbnailProvider.onScrubbingEnded()
-                                exoPlayer.seekTo(targetMs)
-                                clock.positionMs = targetMs
-                                seekPreview = SeekPreviewPolicy.cancel(seekPreview)
-                                previewThumbnailBitmap = null
-                                previewThumbnailStale = false
-                                hudInteraction++
-                            },
-                            onSeekToast = { seekToast = it },
-                            onTopRowUp = {
-                                if (seekPreview.active) {
-                                    seekPreview = SeekPreviewPolicy.cancel(seekPreview)
-                                    previewThumbnailBitmap = null
-                                    true
-                                } else {
-                                    val hideBar = PlayerBackPolicy.shouldHideControlsOnTopRowUp(
-                                        hasVisibleSkipRecap = showSkipRecap && errorMessage == null,
-                                        hasVisibleSkipIntro = showSkipIntro && errorMessage == null,
-                                        hasVisibleNextEpisodeCard = showNextEpisodeCard && errorMessage == null
-                                    )
-                                    if (hideBar) {
-                                        controlsVisible = false
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(14.dp))
-                        PlayerTimeLabel(clock = clock)
-                    }
-
-                    val zoomLabel = qString(R.string.playback_aspect_zoom)
-                    val stretchLabel = qString(R.string.playback_aspect_stretch)
-                    val fitLabel = qString(R.string.playback_aspect_fit)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().then(
-                            if (compactControls) Modifier.horizontalScroll(rememberScrollState()) else Modifier
-                        ),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(if (compactControls) 6.dp else 14.dp)
-                    ) {
-                        // 1. Play/Pause Circle (matches Quern PC primary button using active theme accent)
-                        PlayerCircleIconButton(
-                            icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = qString(R.string.a11y_play_pause),
-                            size = 44.dp,
-                            iconSize = 24.dp,
-                            isPrimary = true,
-                            primaryColorOverride = null,
-                            modifier = Modifier.focusRequester(playPauseFocusRequester),
-                            onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }
-                        )
-
-                        // 1b. Next Episode (shown for series whenever a next episode exists)
-                        if (!request.nextEpisodeTitle.isNullOrBlank()) {
-                            PlayerMinimalIconButton(
-                                icon = Icons.Default.SkipNext,
-                                contentDescription = qString(R.string.a11y_next_episode),
-                                onClick = {
-                                    if (episodeSwitch.loadingId == null) {
-                                        onUserInteraction()
-                                        nextEpisodeTriggered = switchEpisode(null, EpisodeReason.MANUAL)
-                                    if (!nextEpisodeTriggered) seekToast = nextRefusedText
-                                    }
-                                }
-                            )
-                        }
-
-                        if (PlayerEpisodes.visible(request.mediaType, episodes)) {
-                            PlayerMinimalIconButton(
-                                icon = Icons.Default.VideoLibrary,
-                                contentDescription = qString(R.string.detail_episodes),
-                                modifier = Modifier.focusRequester(episodesFocus),
-                                onClick = {
-                                    seekPreview = SeekPreviewPolicy.cancel(seekPreview)
-                                    previewThumbnailBitmap = null
-                                    if (nextEpisodeTriggered) onCancelEpisode()
-                                    nextEpisodeTriggered = false
-                                    showEpisodes = true
-                                }
-                            )
-                        }
-
-                        // 2. Aspect Ratio [ ]
-                        PlayerMinimalIconButton(
-                            icon = Icons.Default.AspectRatio,
-                            contentDescription = qString(R.string.a11y_aspect),
-                            onClick = {
-                                resizeMode = when (resizeMode) {
-                                    AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                }
-                                seekToast = when (resizeMode) {
-                                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> zoomLabel
-                                    AspectRatioFrameLayout.RESIZE_MODE_FILL -> stretchLabel
-                                    else -> fitLabel
-                                }
-                            }
-                        )
-
-                        // 3. Playback Speed
-                        PlayerMinimalIconButton(
-                            icon = Icons.Default.Speed,
-                            contentDescription = qString(R.string.a11y_speed),
-                            modifier = Modifier.focusRequester(speedFocusRequester),
-                            onClick = {
-                                dialogReturnFocus = speedFocusRequester
-                                pendingDialogReturn = true
-                                showSpeedDialog = true
-                            }
-                        )
-
-                        // 4. Subtitles (CC)
-                        PlayerMinimalIconButton(
-                            icon = Icons.Default.ClosedCaption,
-                            contentDescription = qString(R.string.a11y_subtitles),
-                            modifier = Modifier.focusRequester(subtitlesFocusRequester),
-                            onClick = {
-                                dialogReturnFocus = subtitlesFocusRequester
-                                pendingDialogReturn = true
-                                showSubtitleDialog = true
-                            }
-                        )
-
-                        // 5. Audio Tracks (Speaker)
-                        PlayerMinimalIconButton(
-                            icon = Icons.Default.Speaker,
-                            contentDescription = qString(R.string.a11y_audio),
-                            modifier = Modifier.focusRequester(audioFocusRequester),
-                            onClick = {
-                                dialogReturnFocus = audioFocusRequester
-                                pendingDialogReturn = true
-                                showAudioDialog = true
-                            }
-                        )
-
-                        // 6. Cloud / Sources / mpv Switch
-                        PlayerMinimalIconButton(
-                            icon = Icons.Default.CloudQueue,
-                            contentDescription = qString(R.string.a11y_sources),
-                            modifier = Modifier.focusRequester(engineFocusRequester),
-                            onClick = {
-                                dialogReturnFocus = engineFocusRequester
-                                pendingDialogReturn = true
-                                showEngineDialog = true
-                            }
-                        )
-
-                        // 6b. Finish Episode & Stop (Sleep timer at end of current episode/movie)
-                        val finishStopOnText = qString(R.string.player_finish_episode_stop_on)
-                        val finishStopOffText = qString(R.string.player_finish_episode_stop_off)
-                        PlayerMinimalIconButton(
-                            icon = Icons.Default.Bedtime,
-                            contentDescription = qString(R.string.player_finish_episode_stop_cd),
-                            highlighted = finishEpisodeAndStop,
-                            onClick = {
-                                finishEpisodeAndStop = !finishEpisodeAndStop
-                                seekToast = if (finishEpisodeAndStop) finishStopOnText else finishStopOffText
-                            }
-                        )
-
-                        // 6c. Watch Together (multi-profile sync when household has > 1 profile)
-                        if (settings.profiles.size > 1) {
-                            PlayerMinimalIconButton(
-                                icon = Icons.Default.Group,
-                                contentDescription = qString(R.string.player_watch_together_title),
-                                highlighted = watchTogetherProfileIds.isNotEmpty(),
-                                modifier = Modifier.focusRequester(watchTogetherFocusRequester),
-                                onClick = {
-                                    dialogReturnFocus = watchTogetherFocusRequester
-                                    pendingDialogReturn = true
-                                    showWatchTogetherDialog = true
-                                }
-                            )
-                        }
-
-                        // 7. Playback Info (i)
-                        PlayerMinimalIconButton(
-                            icon = Icons.Default.Info,
-                            contentDescription = qString(if (showPlaybackInfo) R.string.player_info_hide else R.string.player_info_title),
-                            highlighted = showPlaybackInfo,
-                            onClick = {
-                                showPlaybackInfo = !showPlaybackInfo
-                            }
-                        )
-                    }
                 }
             }
         }
     }
+}
+
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun BoxScope.PlayerPauseAndSeasonEndLayer(ui: PlayerUi) {
+    val env = ui.env
+    val request = env.args.request
+    var controlsVisible by env.screen.controlsVisible
+    var playWhenReadyState by env.session.playWhenReadyState
+    var showEndOfSeasonCard by env.session.showEndOfSeasonCard
+    val endOfSeasonBackFocusRequester = env.focus.endOfSeasonBackFocusRequester
+    val accent = env.accent
+    val isAr = env.isAr
+    val compactEpisodeCode = env.compactEpisodeCode
+    val clock = env.clock
+    val exoPlayer = ui.exoPlayer
+    val anyModalOpen = ui.anyModalOpen
+    val hasDuration by ui.skip.hasDurationState
+
+    // Cinematic Pause Screen (only when playback is intentionally paused, never during seek/rebuffer)
+    AnimatedVisibility(
+        visible = !playWhenReadyState && !controlsVisible && !anyModalOpen && !showEndOfSeasonCard && hasDuration,
+        enter = fadeIn(tween(300)),
+        exit = fadeOut(tween(150)),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.25f),
+                            Color.Black.copy(alpha = 0.45f),
+                            Color.Black.copy(alpha = 0.85f)
+                        )
+                    )
+                )
+                .padding(horizontal = 42.dp, vertical = 38.dp)
+        ) {
+            Column(
+                modifier = Modifier.align(Alignment.BottomStart),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    color = accent.copy(alpha = 0.22f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.6f))
+                ) {
+                    Text(
+                        text = qString(R.string.player_paused_badge).uppercase(),
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                    )
+                }
+                Text(
+                    text = if (compactEpisodeCode != null) "${bidiIsolate(request.title)} · $compactEpisodeCode" else bidiIsolate(request.title),
+                    color = Color.White,
+                    fontSize = 28.sp,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                PlayerPauseClockText(clock = clock, isAr = isAr)
+            }
+        }
+    }
+
+    // End-of-Season Card (when last episode of a series finishes)
+    AnimatedVisibility(
+        visible = showEndOfSeasonCard,
+        enter = fadeIn(tween(220)),
+        exit = fadeOut(tween(150)),
+        modifier = Modifier
+            .align(Alignment.Center)
+            .padding(24.dp)
+    ) {
+        Surface(
+            color = Color(0xF00B101A),
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(1.5.dp, accent.copy(alpha = 0.75f)),
+            modifier = Modifier.widthIn(min = 320.dp, max = 460.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = qString(R.string.player_season_complete_title),
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = qString(R.string.player_season_complete_desc),
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 13.5.sp
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PlayerPillButton(
+                        label = qString(R.string.player_season_complete_back),
+                        isPrimary = true,
+                        modifier = Modifier.focusRequester(endOfSeasonBackFocusRequester),
+                        onClick = {
+                            showEndOfSeasonCard = false
+                            ui.controller.exitPlayer()
+                        }
+                    )
+                    PlayerPillButton(
+                        label = qString(R.string.player_season_complete_replay),
+                        isPrimary = false,
+                        onClick = {
+                            showEndOfSeasonCard = false
+                            exoPlayer.seekTo(0L)
+                            exoPlayer.play()
+                        }
+                    )
+                }
+            }
+        }
+    }
+    LaunchedEffect(showEndOfSeasonCard) {
+        if (showEndOfSeasonCard) {
+            withFrameNanos { }
+            runCatching { endOfSeasonBackFocusRequester.requestFocus() }
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun BoxScope.PlayerSubtitleSyncLayer(ui: PlayerUi) {
+    val env = ui.env
+    var showSubtitleSyncBar by env.screen.showSubtitleSyncBar
+    var lineSyncStep by env.screen.lineSyncStep
+    var lineSyncLines by env.screen.lineSyncLines
+    var lineSyncHeardMs by env.screen.lineSyncHeardMs
+    var subtitleOffsetMs by env.session.subtitleOffsetMs
+    val lineSyncFocusRequester = env.focus.lineSyncFocusRequester
+    val syncBarFocusRequester = env.focus.syncBarFocusRequester
+    val palette = env.palette
+    val isAr = env.isAr
+
+    // Live Non-Blocking Subtitle Timing / Delay Adjustment Bar (watch subtitles sync live!)
+    AnimatedVisibility(
+        visible = showSubtitleSyncBar,
+        enter = fadeIn(tween(150)),
+        exit = fadeOut(tween(120)),
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(horizontal = 24.dp, vertical = 24.dp)
+    ) {
+        val formattedOffset = String.format(
+            Locale.US,
+            "\u200E%+.2fs", // LRM keeps the sign in front in right-to-left layouts
+            subtitleOffsetMs / 1000.0
+        )
+        Surface(
+            color = Color(0xEB0B101A),
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.5.dp, palette.focusRing),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(
+                            text = if (isAr) "مزامنة توقيت الترجمة (Subtitle Sync)" else "Subtitle Timing Sync",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (isAr) {
+                                "السالب (−) لتبكير الترجمة • الموجب (+) لتأخير الترجمة"
+                            } else {
+                                "Negative (−) shows subtitles earlier • Positive (+) delays subtitles"
+                            },
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    Surface(
+                        color = palette.accent.copy(alpha = 0.25f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, palette.focusRing)
+                    ) {
+                        Text(
+                            text = formattedOffset,
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PlayerPillButton(
+                        label = qString(R.string.player_line_sync),
+                        isPrimary = false,
+                        modifier = Modifier.focusRequester(syncBarFocusRequester),
+                        onClick = { ui.controller.startLineSync() }
+                    )
+                    PlayerPillButton(label = "\u200E-2.0s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs - 2000L).coerceIn(-30_000L, 30_000L) })
+                    PlayerPillButton(label = "\u200E-0.5s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs - 500L).coerceIn(-30_000L, 30_000L) })
+                    PlayerPillButton(label = "\u200E-0.1s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs - 100L).coerceIn(-30_000L, 30_000L) })
+                    PlayerPillButton(label = "0.0s", isPrimary = subtitleOffsetMs == 0L, onClick = { subtitleOffsetMs = 0L })
+                    PlayerPillButton(label = "\u200E+0.1s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs + 100L).coerceIn(-30_000L, 30_000L) })
+                    PlayerPillButton(label = "\u200E+0.5s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs + 500L).coerceIn(-30_000L, 30_000L) })
+                    PlayerPillButton(label = "\u200E+2.0s", isPrimary = false, onClick = { subtitleOffsetMs = (subtitleOffsetMs + 2000L).coerceIn(-30_000L, 30_000L) })
+                    PlayerPillButton(
+                        label = if (isAr) "تم" else "Done",
+                        isPrimary = true,
+                        onClick = { showSubtitleSyncBar = false }
+                    )
+                }
+            }
+        }
+    }
+
+    if (lineSyncStep == LineSyncStep.LISTEN) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 24.dp, vertical = 24.dp)
+        ) {
+            LineSyncListenBar(
+                lines = lineSyncLines,
+                focusRequester = lineSyncFocusRequester,
+                onHeard = { ui.controller.markHeardLine() },
+                onCancel = { ui.controller.cancelLineSync() }
+            ) { label, primary, modifier, onClick ->
+                PlayerPillButton(label = label, isPrimary = primary, modifier = modifier, onClick = onClick)
+            }
+        }
+    }
+    val pickable = lineSyncLines as? SubtitleLines.Ready
+    if (lineSyncStep == LineSyncStep.PICK && pickable != null) {
+        LineSyncPicker(
+            lines = pickable.lines,
+            heardMs = lineSyncHeardMs,
+            currentOffsetMs = subtitleOffsetMs,
+            onPick = { ui.controller.applyHeardLine(it) },
+            onDismiss = { ui.controller.cancelLineSync() }
+        )
+    }
+}
+
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun BoxScope.PlayerStatusLayer(ui: PlayerUi) {
+    val env = ui.env
+    val request = env.args.request
+    val settings = env.args.settings
+    val episodes = env.args.episodes
+    val episodeSwitch = env.args.episodeSwitch
+    val onCancelEpisode = env.args.onCancelEpisode
+    val onBack = env.args.onBack
+    var engineNotice by env.screen.engineNotice
+    var controlsVisible by env.screen.controlsVisible
+    var dialogReturnFocus by env.screen.dialogReturnFocus
+    var pendingDialogReturn by env.screen.pendingDialogReturn
+    var activeStream by env.session.activeStream
+    var errorMessage by env.session.errorMessage
+    var showSwitchSourceDialog by env.session.showSwitchSourceDialog
+    var switchDialogNotice by env.session.switchDialogNotice
+    var exitBackPromptAtMs by env.session.exitBackPromptAtMs
+    var showEpisodes by env.session.showEpisodes
+    var seekPreview by env.stream.seekPreview
+    val errorPrimaryFocusRequester = env.focus.errorPrimaryFocusRequester
+    val context = env.context
+    val isAr = env.isAr
+    val clock = env.clock
+    val exoPlayer = ui.exoPlayer
+    val anyModalOpen = ui.anyModalOpen
+
+    if (errorMessage != null) {
+        Surface(
+            color = Color(0xF210131A),
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.16f)),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 36.dp, vertical = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = if (isAr) "تعذر تشغيل هذا المصدر" else "Playback Error",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = errorMessage.orEmpty(),
+                    color = Color(0xFFCBD5E1),
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(18.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (request.availableSources.isNotEmpty()) {
+                        PlayerPillButton(
+                            label = qString(R.string.player_switch_source),
+                            isPrimary = true,
+                            modifier = Modifier.focusRequester(errorPrimaryFocusRequester),
+                            onClick = {
+                                dialogReturnFocus = errorPrimaryFocusRequester
+                                pendingDialogReturn = true
+                                switchDialogNotice = null
+                                showSwitchSourceDialog = true
+                            }
+                        )
+                    }
+                    PlayerPillButton(
+                        label = if (isAr) "فتح بمشغل خارجي" else "Open in External Player",
+                        isPrimary = request.availableSources.isEmpty(),
+                        modifier = if (request.availableSources.isEmpty()) {
+                            Modifier.focusRequester(errorPrimaryFocusRequester)
+                        } else {
+                            Modifier
+                        },
+                        onClick = {
+                            when (
+                                val res = ExternalPlayerHelper.launchExternalPlayer(
+                                    context = context,
+                                    request = request.copy(stream = activeStream, startPositionMs = clock.positionMs),
+                                    targetPackage = settings.preferredExternalPlayerPackage.takeIf { it.isNotBlank() },
+                                    preferredSubLangIso = settings.subtitleLanguage.isoCode.takeIf { it.isNotBlank() }
+                                )
+                            ) {
+                                ExternalLaunchResult.Launched -> onBack()
+                                is ExternalLaunchResult.TargetNotInstalled -> {
+                                    engineNotice = if (isAr) {
+                                        "تطبيق ${res.displayName} غير مثبت — يتم التشغيل عبر Media3 ExoPlayer"
+                                    } else {
+                                        "${res.displayName} is not installed — playing via Media3 ExoPlayer"
+                                    }
+                                }
+                                ExternalLaunchResult.NoExternalPlayerAvailable,
+                                ExternalLaunchResult.Failed -> {
+                                    engineNotice = if (isAr) {
+                                        "لا يوجد مشغل خارجي متاح — يتم التشغيل عبر Media3 ExoPlayer"
+                                    } else {
+                                        "No external video player available — playing via Media3 ExoPlayer"
+                                    }
+                                }
+                            }
+                        }
+                    )
+                    PlayerPillButton(
+                        label = if (isAr) "الرجوع للمصادر" else "Back to Sources",
+                        isPrimary = false,
+                        onClick = { ui.controller.exitPlayer() }
+                    )
+                }
+            }
+        }
+    }
+
+    // Sources can take seconds; without this, pressing Next looks like it did nothing.
+    val switchingTo = episodeSwitch.loadingId
+    if (!showEpisodes && switchingTo != null) {
+        Row(
+            modifier = Modifier.align(Alignment.TopCenter).padding(24.dp)
+                .background(Color.Black.copy(.88f), RoundedCornerShape(12.dp)).padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+            val target = episodes.firstOrNull { it.id == switchingTo }
+            Text(
+                target?.let { "S${it.seasonNumber} E${it.episodeNumber}" }
+                    ?: qString(R.string.a11y_next_episode),
+                color = Color.White
+            )
+        }
+    }
+
+    if (!showEpisodes) {
+        episodeSwitch.missing?.let { ep ->
+            Text(qString(R.string.toast_next_episode_missing, ep.seasonNumber, ep.episodeNumber),
+                modifier = Modifier.align(Alignment.TopCenter).padding(24.dp)
+                    .background(Color.Black.copy(.88f), RoundedCornerShape(12.dp)).padding(14.dp),
+                color = Color.White)
+            LaunchedEffect(ep.id) {
+                delay(4500)
+                onCancelEpisode()
+                // Next failed after the video had already ended: nothing is left to watch here.
+                if (exoPlayer.playbackState == Player.STATE_ENDED) ui.controller.exitPlayer()
+            }
+        }
+    }
+
+    // Non-focusable double-BACK exit confirmation pill.
+    AnimatedVisibility(
+        visible = exitBackPromptAtMs != null && !controlsVisible && !anyModalOpen && errorMessage == null && !seekPreview.active,
+        enter = fadeIn(tween(120)),
+        exit = fadeOut(tween(150)),
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = 28.dp)
+            .focusProperties { canFocus = false }
+    ) {
+        Surface(
+            color = Color(0xD90B101A),
+            shape = RoundedCornerShape(999.dp),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+            modifier = Modifier.focusProperties { canFocus = false }
+        ) {
+            Text(
+                text = qString(R.string.player_back_again_to_exit),
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
+            )
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun BoxScope.PlayerHudLayer(ui: PlayerUi) {
+    val env = ui.env
+    val request = env.args.request
+    val settings = env.args.settings
+    val watchTogetherProfileIds = env.args.watchTogetherProfileIds
+    val episodes = env.args.episodes
+    val episodeSwitch = env.args.episodeSwitch
+    val onCancelEpisode = env.args.onCancelEpisode
+    val onUserInteraction = env.args.onUserInteraction
+    var controlsVisible by env.screen.controlsVisible
+    var controlBarHeightPx by env.screen.controlBarHeightPx
+    var showAudioDialog by env.screen.showAudioDialog
+    var showSubtitleDialog by env.screen.showSubtitleDialog
+    var showSpeedDialog by env.screen.showSpeedDialog
+    var showWatchTogetherDialog by env.screen.showWatchTogetherDialog
+    var showEngineDialog by env.screen.showEngineDialog
+    var showSubtitleSyncBar by env.screen.showSubtitleSyncBar
+    var dialogReturnFocus by env.screen.dialogReturnFocus
+    var pendingDialogReturn by env.screen.pendingDialogReturn
+    var hudInteraction by env.screen.hudInteraction
+    var seekToast by env.session.seekToast
+    var activeStream by env.session.activeStream
+    var isPlaying by env.session.isPlaying
+    var errorMessage by env.session.errorMessage
+    var finishEpisodeAndStop by env.session.finishEpisodeAndStop
+    var showPlaybackInfo by env.session.showPlaybackInfo
+    var nextEpisodeTriggered by env.session.nextEpisodeTriggered
+    var showEpisodes by env.session.showEpisodes
+    var seekPreview by env.stream.seekPreview
+    var previewThumbnailBitmap by env.stream.previewThumbnailBitmap
+    var previewThumbnailStale by env.stream.previewThumbnailStale
+    val episodesFocus = env.focus.episodesFocus
+    val playPauseFocusRequester = env.focus.playPauseFocusRequester
+    val seekBarFocusRequester = env.focus.seekBarFocusRequester
+    val speedFocusRequester = env.focus.speedFocusRequester
+    val subtitlesFocusRequester = env.focus.subtitlesFocusRequester
+    val audioFocusRequester = env.focus.audioFocusRequester
+    val engineFocusRequester = env.focus.engineFocusRequester
+    val watchTogetherFocusRequester = env.focus.watchTogetherFocusRequester
+    val nextRefusedText = env.nextRefusedText
+    val compactEpisodeCode = env.compactEpisodeCode
+    val clock = env.clock
+    val thumbnailProvider = env.thumbnailProvider
+    val seekStepMs = env.seekStepMs
+    val thumbnailStreamDisabled by env.thumbnailStreamDisabledState
+    var resizeMode by env.resizeModeState
+    val effectiveChapters = ui.effectiveChapters
+    val exoPlayer = ui.exoPlayer
+    val effectiveSegments by ui.skip.effectiveSegmentsState
+    val showSkipRecap by ui.skip.showSkipRecapState
+    val showSkipIntro by ui.skip.showSkipIntroState
+    val showNextEpisodeCard by ui.skip.showNextEpisodeCardState
+
+    // Cinema HUD: Top-Start Title Block + Shorter Bottom Control Bar (Seek Bar + Time + Icon Buttons)
+    AnimatedVisibility(
+        visible = controlsVisible && !showSubtitleSyncBar,
+        enter = fadeIn(tween(150)),
+        exit = fadeOut(tween(140)),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        val compactControls = LocalQuernLayout.current == QuernLayoutClass.COMPACT
+        var seekBarWidthPx by remember { mutableIntStateOf(0) }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(PlayerHudBottomGradient)
+        ) {
+            // Static top gradient behind the top-start title block (black 55% -> transparent over 140 dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(140.dp)
+                    .align(Alignment.TopCenter)
+                    .background(PlayerHudTopGradient)
+            )
+
+            // Top-Start Title Block (Title + Stream Meta + ExoPlayer pill), capped at 60% width
+            val isRtlPlayer = LocalLayoutDirection.current == LayoutDirection.Rtl
+            val displayEpisodeCode = compactEpisodeCode?.let { formatEpisodeTagForDisplay(it, isRtlPlayer) }
+            val headlineTitle = if (!displayEpisodeCode.isNullOrBlank()) {
+                "${bidiIsolate(request.title)} · $displayEpisodeCode"
+            } else {
+                bidiIsolate(request.title)
+            }
+            val streamMetaParts = remember(
+                activeStream.id,
+                activeStream.qualityBadges,
+                activeStream.sizeBytes,
+                activeStream.providerName,
+                activeStream.title,
+                activeStream.subtitle
+            ) {
+                buildList {
+                    activeStream.qualityBadges.take(3).forEach { badge ->
+                        val clean = badge.trim()
+                        if (clean.isNotEmpty()) add(clean)
+                    }
+                    extractCompactSourceSize(activeStream)?.let { add(it) }
+                    activeStream.providerName.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+                    if (isEmpty()) {
+                        activeStream.title.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+                    }
+                }.distinct().joinToString(" · ")
+            }
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .then(if (compactControls) Modifier.statusBarsPadding() else Modifier)
+                    .padding(start = 26.dp, top = 22.dp)
+                    .fillMaxWidth(0.60f)
+            ) {
+                Text(
+                    text = headlineTitle,
+                    color = Color.White,
+                    fontSize = 23.sp,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (streamMetaParts.isNotBlank()) {
+                        Text(
+                            text = streamMetaParts,
+                            color = PlayerEpisodeLabelTint,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    }
+                    Surface(
+                        color = Color(0xFF0E2920),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, LumaGreen.copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            text = "ExoPlayer",
+                            color = LumaGreen,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            // Floating Seek Preview Overlay (thumbnail + time + chapter) above the seek marker.
+            // Sibling of the bottom Column so toggling preview never shifts the bar or changes controlBarHeightPx.
+            if (seekPreview.active) {
+                PlayerSeekPreviewOverlay(
+                    clock = clock,
+                    seekPreview = seekPreview,
+                    previewThumbnail = previewThumbnailBitmap,
+                    isThumbnailStale = previewThumbnailStale,
+                    imagesPossible = settings.seekPreviewImagesEnabled && !thumbnailStreamDisabled,
+                    effectiveSegments = effectiveSegments,
+                    effectiveChapters = effectiveChapters,
+                    seekBarWidthPx = seekBarWidthPx,
+                    controlBarHeightPx = controlBarHeightPx,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 26.dp)
+                )
+            }
+
+            // Shorter Bottom Control Bar (Seek Bar + Time + Fixed Hint/Segment Slot + Circular Icon Buttons)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .onSizeChanged { size ->
+                        if (size.height > 0 && size.height != controlBarHeightPx) {
+                            controlBarHeightPx = size.height
+                        }
+                    }
+                    .padding(horizontal = 26.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                // Fixed-height slot above the seek bar (so the buttons sit close under it): shows the
+                // preview hint or chapter/segment label without changing the bottom column's height.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(16.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (seekPreview.active && !compactControls) {
+                        Text(
+                            text = qString(R.string.player_seek_preview_hint),
+                            color = PlayerEpisodeLabelTint.copy(alpha = 0.85f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else {
+                        PlayerSegmentLabel(
+                            clock = clock,
+                            effectiveSegments = effectiveSegments,
+                            effectiveChapters = effectiveChapters
+                        )
+                    }
+                }
+
+                // Progress bar + elapsed/total time at the end of the bar row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PlayerSeekBar(
+                        clock = clock,
+                        exoPlayer = exoPlayer,
+                        seekBarFocusRequester = seekBarFocusRequester,
+                        seekStepMs = seekStepMs,
+                        seekPreview = seekPreview,
+                        effectiveSegments = effectiveSegments,
+                        effectiveChapters = effectiveChapters,
+                        onBarWidthChanged = { w ->
+                            if (w > 0 && w != seekBarWidthPx) seekBarWidthPx = w
+                        },
+                        onSeekPreviewChanged = { updated ->
+                            val justEntered = !seekPreview.active && updated.active
+                            seekPreview = updated
+                            if (updated.active) {
+                                hudInteraction++
+                                if (justEntered) {
+                                    runCatching { seekBarFocusRequester.requestFocus() }
+                                }
+                            }
+                        },
+                        onCommitSeek = { targetMs ->
+                            thumbnailProvider.onScrubbingEnded()
+                            exoPlayer.seekTo(targetMs)
+                            clock.positionMs = targetMs
+                            seekPreview = SeekPreviewPolicy.cancel(seekPreview)
+                            previewThumbnailBitmap = null
+                            previewThumbnailStale = false
+                            hudInteraction++
+                        },
+                        onSeekToast = { seekToast = it },
+                        onTopRowUp = {
+                            if (seekPreview.active) {
+                                seekPreview = SeekPreviewPolicy.cancel(seekPreview)
+                                previewThumbnailBitmap = null
+                                true
+                            } else {
+                                val hideBar = PlayerBackPolicy.shouldHideControlsOnTopRowUp(
+                                    hasVisibleSkipRecap = showSkipRecap && errorMessage == null,
+                                    hasVisibleSkipIntro = showSkipIntro && errorMessage == null,
+                                    hasVisibleNextEpisodeCard = showNextEpisodeCard && errorMessage == null
+                                )
+                                if (hideBar) {
+                                    controlsVisible = false
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    PlayerTimeLabel(clock = clock)
+                }
+
+                val zoomLabel = qString(R.string.playback_aspect_zoom)
+                val stretchLabel = qString(R.string.playback_aspect_stretch)
+                val fitLabel = qString(R.string.playback_aspect_fit)
+                Row(
+                    modifier = Modifier.fillMaxWidth().then(
+                        if (compactControls) Modifier.horizontalScroll(rememberScrollState()) else Modifier
+                    ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (compactControls) 6.dp else 14.dp)
+                ) {
+                    // 1. Play/Pause Circle (matches Quern PC primary button using active theme accent)
+                    PlayerCircleIconButton(
+                        icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = qString(R.string.a11y_play_pause),
+                        size = 44.dp,
+                        iconSize = 24.dp,
+                        isPrimary = true,
+                        primaryColorOverride = null,
+                        modifier = Modifier.focusRequester(playPauseFocusRequester),
+                        onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }
+                    )
+
+                    // 1b. Next Episode (shown for series whenever a next episode exists)
+                    if (!request.nextEpisodeTitle.isNullOrBlank()) {
+                        PlayerMinimalIconButton(
+                            icon = Icons.Default.SkipNext,
+                            contentDescription = qString(R.string.a11y_next_episode),
+                            onClick = {
+                                if (episodeSwitch.loadingId == null) {
+                                    onUserInteraction()
+                                    nextEpisodeTriggered = ui.controller.switchEpisode(null, EpisodeReason.MANUAL)
+                                if (!nextEpisodeTriggered) seekToast = nextRefusedText
+                                }
+                            }
+                        )
+                    }
+
+                    if (PlayerEpisodes.visible(request.mediaType, episodes)) {
+                        PlayerMinimalIconButton(
+                            icon = Icons.Default.VideoLibrary,
+                            contentDescription = qString(R.string.detail_episodes),
+                            modifier = Modifier.focusRequester(episodesFocus),
+                            onClick = {
+                                seekPreview = SeekPreviewPolicy.cancel(seekPreview)
+                                previewThumbnailBitmap = null
+                                if (nextEpisodeTriggered) onCancelEpisode()
+                                nextEpisodeTriggered = false
+                                showEpisodes = true
+                            }
+                        )
+                    }
+
+                    // 2. Aspect Ratio [ ]
+                    PlayerMinimalIconButton(
+                        icon = Icons.Default.AspectRatio,
+                        contentDescription = qString(R.string.a11y_aspect),
+                        onClick = {
+                            resizeMode = when (resizeMode) {
+                                AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                                else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            }
+                            seekToast = when (resizeMode) {
+                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> zoomLabel
+                                AspectRatioFrameLayout.RESIZE_MODE_FILL -> stretchLabel
+                                else -> fitLabel
+                            }
+                        }
+                    )
+
+                    // 3. Playback Speed
+                    PlayerMinimalIconButton(
+                        icon = Icons.Default.Speed,
+                        contentDescription = qString(R.string.a11y_speed),
+                        modifier = Modifier.focusRequester(speedFocusRequester),
+                        onClick = {
+                            dialogReturnFocus = speedFocusRequester
+                            pendingDialogReturn = true
+                            showSpeedDialog = true
+                        }
+                    )
+
+                    // 4. Subtitles (CC)
+                    PlayerMinimalIconButton(
+                        icon = Icons.Default.ClosedCaption,
+                        contentDescription = qString(R.string.a11y_subtitles),
+                        modifier = Modifier.focusRequester(subtitlesFocusRequester),
+                        onClick = {
+                            dialogReturnFocus = subtitlesFocusRequester
+                            pendingDialogReturn = true
+                            showSubtitleDialog = true
+                        }
+                    )
+
+                    // 5. Audio Tracks (Speaker)
+                    PlayerMinimalIconButton(
+                        icon = Icons.Default.Speaker,
+                        contentDescription = qString(R.string.a11y_audio),
+                        modifier = Modifier.focusRequester(audioFocusRequester),
+                        onClick = {
+                            dialogReturnFocus = audioFocusRequester
+                            pendingDialogReturn = true
+                            showAudioDialog = true
+                        }
+                    )
+
+                    // 6. Cloud / Sources / mpv Switch
+                    PlayerMinimalIconButton(
+                        icon = Icons.Default.CloudQueue,
+                        contentDescription = qString(R.string.a11y_sources),
+                        modifier = Modifier.focusRequester(engineFocusRequester),
+                        onClick = {
+                            dialogReturnFocus = engineFocusRequester
+                            pendingDialogReturn = true
+                            showEngineDialog = true
+                        }
+                    )
+
+                    // 6b. Finish Episode & Stop (Sleep timer at end of current episode/movie)
+                    val finishStopOnText = qString(R.string.player_finish_episode_stop_on)
+                    val finishStopOffText = qString(R.string.player_finish_episode_stop_off)
+                    PlayerMinimalIconButton(
+                        icon = Icons.Default.Bedtime,
+                        contentDescription = qString(R.string.player_finish_episode_stop_cd),
+                        highlighted = finishEpisodeAndStop,
+                        onClick = {
+                            finishEpisodeAndStop = !finishEpisodeAndStop
+                            seekToast = if (finishEpisodeAndStop) finishStopOnText else finishStopOffText
+                        }
+                    )
+
+                    // 6c. Watch Together (multi-profile sync when household has > 1 profile)
+                    if (settings.profiles.size > 1) {
+                        PlayerMinimalIconButton(
+                            icon = Icons.Default.Group,
+                            contentDescription = qString(R.string.player_watch_together_title),
+                            highlighted = watchTogetherProfileIds.isNotEmpty(),
+                            modifier = Modifier.focusRequester(watchTogetherFocusRequester),
+                            onClick = {
+                                dialogReturnFocus = watchTogetherFocusRequester
+                                pendingDialogReturn = true
+                                showWatchTogetherDialog = true
+                            }
+                        )
+                    }
+
+                    // 7. Playback Info (i)
+                    PlayerMinimalIconButton(
+                        icon = Icons.Default.Info,
+                        contentDescription = qString(if (showPlaybackInfo) R.string.player_info_hide else R.string.player_info_title),
+                        highlighted = showPlaybackInfo,
+                        onClick = {
+                            showPlaybackInfo = !showPlaybackInfo
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun PlayerEngineDialog(ui: PlayerUi) {
+    val env = ui.env
+    val request = env.args.request
+    val settings = env.args.settings
+    var engineNotice by env.screen.engineNotice
+    var showEngineDialog by env.screen.showEngineDialog
+    var dialogReturnFocus by env.screen.dialogReturnFocus
+    var pendingDialogReturn by env.screen.pendingDialogReturn
+    var activeStream by env.session.activeStream
+    var showSwitchSourceDialog by env.session.showSwitchSourceDialog
+    var switchDialogNotice by env.session.switchDialogNotice
+    var showPlaybackInfo by env.session.showPlaybackInfo
+    val engineFocusRequester = env.focus.engineFocusRequester
+    val context = env.context
+    val palette = env.palette
+    val isAr = env.isAr
+    val clock = env.clock
+    val exoPlayer = ui.exoPlayer
 
     if (showEngineDialog) {
         val installedPlayers = remember(context) { ExternalPlayerHelper.detectInstalledPlayers(context) }
@@ -3135,7 +3996,7 @@ fun QuernPlayerScreen(
                         isPrimary = false,
                         onClick = {
                             showEngineDialog = false
-                            exitPlayer()
+                            ui.controller.exitPlayer()
                         }
                     )
                 }
@@ -3145,6 +4006,24 @@ fun QuernPlayerScreen(
             }
         )
     }
+}
+
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun PlayerSwitchSourceDialog(ui: PlayerUi) {
+    val env = ui.env
+    val request = env.args.request
+    val onResolveStream = env.args.onResolveStream
+    val onRecordSourceResult = env.args.onRecordSourceResult
+    var activeStream by env.session.activeStream
+    var failedSourceIds by env.session.failedSourceIds
+    var failoverJob by env.session.failoverJob
+    var manualResolveJob by env.session.manualResolveJob
+    var showSwitchSourceDialog by env.session.showSwitchSourceDialog
+    var switchDialogNotice by env.session.switchDialogNotice
+    var resolvingManualSourceId by env.session.resolvingManualSourceId
+    val scope = env.scope
 
     if (showSwitchSourceDialog && request.availableSources.isNotEmpty()) {
         val unplayableText = qString(R.string.player_source_unplayable)
@@ -3183,7 +4062,7 @@ fun QuernPlayerScreen(
                         resolvingManualSourceId = null
                         if (resolved != null && resolved.isDirectlyPlayable) {
                             showSwitchSourceDialog = false
-                            switchToResolvedStream(
+                            ui.controller.switchToResolvedStream(
                                 next = resolved,
                                 isAutoFailover = false,
                                 resetAutoBudget = true
@@ -3210,12 +4089,31 @@ fun QuernPlayerScreen(
             }
         )
     }
+}
+
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun PlayerEpisodeDialogs(ui: PlayerUi) {
+    val env = ui.env
+    val request = env.args.request
+    val settings = env.args.settings
+    val episodes = env.args.episodes
+    val watchedEpisodes = env.args.watchedEpisodes
+    val episodeProgress = env.args.episodeProgress
+    val episodeSwitch = env.args.episodeSwitch
+    val onUserInteraction = env.args.onUserInteraction
+    var showStillWatchingDialog by env.session.showStillWatchingDialog
+    var stillWatchingSecondsLeft by env.session.stillWatchingSecondsLeft
+    var showEpisodes by env.session.showEpisodes
+    val palette = env.palette
+    val exoPlayer = ui.exoPlayer
 
     if (showEpisodes) {
         PlayerEpisodePanel(episodes, request.episodeId, watchedEpisodes, episodeProgress,
             settings.hideUnreleasedContent, settings.hideEpisodeSpoilers, episodeSwitch,
-            onDismiss = ::handleBackAction,
-            onChoose = { switchEpisode(it.id, EpisodeReason.MANUAL) })
+            onDismiss = ui.controller::handleBackAction,
+            onChoose = { ui.controller.switchEpisode(it.id, EpisodeReason.MANUAL) })
     }
 
     if (showStillWatchingDialog) {
@@ -3227,7 +4125,7 @@ fun QuernPlayerScreen(
         AlertDialog(
             onDismissRequest = {
                 showStillWatchingDialog = false
-                exitPlayer()
+                ui.controller.exitPlayer()
             },
             containerColor = palette.surfaceElevated,
             title = {
@@ -3275,12 +4173,32 @@ fun QuernPlayerScreen(
                     isPrimary = false,
                     onClick = {
                         showStillWatchingDialog = false
-                        exitPlayer()
+                        ui.controller.exitPlayer()
                     }
                 )
             }
         )
     }
+}
+
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun PlayerTrackDialogs(ui: PlayerUi) {
+    val env = ui.env
+    val settings = env.args.settings
+    val onSaveSeriesAudio = env.args.onSaveSeriesAudio
+    val onSaveSeriesSubtitle = env.args.onSaveSeriesSubtitle
+    var controlsVisible by env.screen.controlsVisible
+    var showAudioDialog by env.screen.showAudioDialog
+    var showSubtitleDialog by env.screen.showSubtitleDialog
+    var showSubtitleSyncBar by env.screen.showSubtitleSyncBar
+    var dialogReturnFocus by env.screen.dialogReturnFocus
+    var pendingDialogReturn by env.screen.pendingDialogReturn
+    var trackPref by env.session.trackPref
+    val context = env.context
+    val isAr = env.isAr
+    val exoPlayer = ui.exoPlayer
 
     if (showAudioDialog) {
         val trackLabelFormatter: (Int) -> String = { context.getString(R.string.player_track_numbered, it) }
@@ -3362,6 +4280,23 @@ fun QuernPlayerScreen(
             onDismiss = { showSubtitleDialog = false }
         )
     }
+}
+
+@OptIn(UnstableApi::class)
+@NonRestartableComposable
+@Composable
+private fun PlayerSessionDialogs(ui: PlayerUi) {
+    val env = ui.env
+    val settings = env.args.settings
+    val watchTogetherProfileIds = env.args.watchTogetherProfileIds
+    val onToggleWatchTogetherProfile = env.args.onToggleWatchTogetherProfile
+    var showSpeedDialog by env.screen.showSpeedDialog
+    var showWatchTogetherDialog by env.screen.showWatchTogetherDialog
+    val accent = env.accent
+    val palette = env.palette
+    val isAr = env.isAr
+    var playbackSpeed by env.playbackSpeedState
+    val exoPlayer = ui.exoPlayer
 
     if (showWatchTogetherDialog && settings.profiles.size > 1) {
         AlertDialog(
