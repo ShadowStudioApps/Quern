@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { decryptPayload, encryptPayload } from "../js/crypto.js";
 import { ConflictError, UndecryptableError } from "../js/sync.js";
+import { updateUserPassword } from "../js/supabase.js";
 import {
   editSection, enableServer, loadLibrary, removeItem, removeServer, sectionView, setSetting, updateStats,
 } from "../js/account-data.js";
@@ -120,4 +121,14 @@ test("overview counts follow an edited section", () => {
     {profileId: "main", contentId: "b", deleted: true}]}));
   updateStats(stats, "favorites", {status: "unreadable"});
   assert.deepEqual(stats, {progress: 1, saved: 3, completed: 0});
+});
+
+test("reusing the old password is recognised, so the reset page can treat it as done", async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({error_code: "same_password"}), {status: 422});
+  try {
+    await assert.rejects(updateUserPassword("token", "secret"), {code: "SAME_PASSWORD"});
+  } finally {
+    globalThis.fetch = real;
+  }
 });

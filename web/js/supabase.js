@@ -81,6 +81,8 @@ function classifyServerError(status, bodyText) {
     code = "EMAIL_NOT_CONFIRMED";
   } else if (errorCode === "weak_password") {
     code = "WEAK_PASSWORD";
+  } else if (errorCode === "same_password") {
+    code = "SAME_PASSWORD";
   } else if (
     errorCode === "invalid_credentials" ||
     errorCode === "refresh_token_not_found" ||

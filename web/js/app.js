@@ -900,7 +900,12 @@ function renderResetPage() {
         render();
         try {
           const keys = await deriveKeys(email, pw);
-          await updateUserPassword(token, keys.authSecret);
+          try {
+            await updateUserPassword(token, keys.authSecret);
+          } catch (err) {
+            // The page recommends reusing the old password, which the server refuses to set again.
+            if (err?.code !== "SAME_PASSWORD") throw err;
+          }
           keys.encKeyBytes.fill(0);
           appState.resetRecoveryToken = "";
           appState.resetDone = true;
