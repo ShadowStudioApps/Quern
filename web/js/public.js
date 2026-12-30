@@ -1,5 +1,9 @@
 import { t, getLang } from "./i18n.js";
-import { repo, latest, releases, downloadOptions, releaseAction, notes } from "./releases.js";
+import {
+  repo, latest, releases, downloadOptions, releaseAction, notes,
+  windowsReleasesUrl, windowsReleases, windowsDownloadOptions, windowsReleaseAction,
+  platformOrder, mergeReleases
+} from "./releases.js";
 
 const paths = {
   skip:"M4 5l11 7-11 7zM19 5v14",
@@ -16,7 +20,8 @@ const paths = {
   search:"M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6",
   library:"M4 4h4v16H4zM12 4v16M16 4l4 16",
   settings:"M4 6h6m4 0h6M4 12h10m4 0h2M4 18h3m4 0h9M10 4v4h4V4zM14 10v4h4v-4zM7 16v4h4v-4z",
-  download:"M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"
+  download:"M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
+  windows:"M3 5.5l8-1.1v7.1H3zM13 4.1 21 3v8.5h-8zM3 12.5h8v7.1l-8-1.1zM13 12.5h8V21l-8-1.1z"
 };
 
 function icon(key) {
@@ -81,21 +86,55 @@ export function landing(el) {
     crystal.onpointerleave = () => crystal.style.transform = "";
   }
   document.querySelector('meta[name="description"]').content = t("heroBody");
-  const download = el("a",{class:"cta",href:latest},[icon("download"),t("download")]);
-  const info = el("div",{class:"build-info"});
-  const actions = el("div",{class:"hero-actions"},[el("div",{},[download,info])]);
+  const order = platformOrder();
+  const androidBtn = el("a",{class:order[0]==="android"?"cta":"secondary",href:latest},[icon("download"),t("downloadAndroid")]);
+  const androidInfo = el("div",{class:"build-info"});
+  const androidSlot = el("div",{class:"download-slot","data-platform":"android"},[androidBtn,androidInfo]);
+  const windowsBtn = el("a",{class:order[0]==="windows"?"cta":"secondary",href:windowsReleasesUrl},[icon("windows"),t("downloadWindows")]);
+  const windowsInfo = el("div",{class:"build-info"});
+  const windowsSlot = el("div",{class:"download-slot","data-platform":"windows"},[
+    windowsBtn,windowsInfo,el("p",{class:"smartscreen-note",text:t("windowsSmartScreen")})
+  ]);
+  const windowsSectionBtn = el("a",{class:"secondary",href:windowsReleasesUrl},[icon("windows"),t("downloadWindows")]);
+  const windowsSectionInfo = el("div",{class:"build-info"});
+  const slots = {android:androidSlot, windows:windowsSlot};
+  const actions = el("div",{class:"hero-actions"},order.map(platform => slots[platform]));
   releases().then(items => {
     const result = downloadOptions(items);
-    download.href = result.url;
-    if (result.version) info.append(el("bdi",{text:result.version}),el("time",{datetime:result.date,text:date(result.date)}));
-    if (result.beta) actions.append(el("div",{},[
+    androidBtn.href = result.url;
+    androidInfo.replaceChildren();
+    if (result.version) androidInfo.append(el("bdi",{text:result.version}),el("time",{datetime:result.date,text:date(result.date)}));
+    if (result.beta) androidSlot.append(el("div",{class:"beta-wrap"},[
       el("a",{class:"secondary",href:result.beta.url},[icon("download"),t("downloadBeta")]),
       el("div",{class:"build-info"},[el("bdi",{text:result.beta.version}),el("time",{datetime:result.beta.date,text:date(result.beta.date)})]),
       el("div",{class:"beta-note",text:t("betaNote")})
     ]));
   });
+  windowsReleases().then(items => {
+    const result = windowsDownloadOptions(items);
+    windowsBtn.href = result.url;
+    windowsSectionBtn.href = result.url;
+    const label = result.prerelease ? t("downloadWindowsBeta") : t("downloadWindows");
+    windowsBtn.replaceChildren(icon("windows"),label);
+    windowsSectionBtn.replaceChildren(icon("windows"),label);
+    windowsInfo.replaceChildren();
+    windowsSectionInfo.replaceChildren();
+    if (result.version) {
+      for (const target of [windowsInfo, windowsSectionInfo]) {
+        target.append(el("bdi",{text:result.version}));
+        if (result.date) target.append(el("time",{datetime:result.date,text:date(result.date)}));
+        if (result.prerelease) target.append(el("span",{class:"pill",text:t("beta")}));
+      }
+    }
+    if (result.beta) windowsSlot.append(el("div",{class:"beta-wrap"},[
+      el("a",{class:"secondary",href:result.beta.url},[icon("windows"),t("downloadWindowsBeta")]),
+      el("div",{class:"build-info"},[el("bdi",{text:result.beta.version})]),
+      el("div",{class:"beta-note",text:t("betaNote")})
+    ]));
+  });
   const links = el("div",{class:"release-info"},[
-    el("a",{href:repo+"/releases",text:t("allReleases")})
+    el("a",{href:repo+"/releases",text:t("allReleases")}),
+    el("a",{href:windowsReleasesUrl,text:t("windowsReleasesLink")})
   ]);
   const title = key => el("h2",{text:t(key)});
   return el("div",{class:"landing"},[
@@ -108,6 +147,17 @@ export function landing(el) {
     ]),
     product(el),
     el("aside",{class:"install"},[el("strong",{text:t("alsoPhone")}),el("span",{text:t("installTv")}),el("span",{text:t("installPhone")})]),
+    el("section",{class:"windows-showcase grid",id:"windows"},[
+      el("div",{class:"windows-copy"},[
+        title("windowsSectionTitle"),
+        el("p",{text:t("windowsSectionBody")}),
+        el("div",{class:"windows-cta"},[windowsSectionBtn,windowsSectionInfo]),
+        el("p",{class:"smartscreen-note",text:t("windowsSmartScreen")})
+      ]),
+      el("figure",{class:"windows-shot"},[
+        el("img",{src:"/assets/windows-home.webp",alt:t("windowsScreenshotAlt"),width:2000,height:1050,loading:"lazy"})
+      ])
+    ]),
     el("section",{class:"benefits"},[title("features"),
       el("ul",{},["skip","seek","continue","profiles","link","servers","plugins","backup","vision","languages"].map(key =>
         el("li",{},[icon(key),el("div",{},[el("h3",{text:t(key+"Head")}),el("p",{text:t(key+"Copy")})])])))
@@ -121,17 +171,27 @@ export function landing(el) {
 
 export function newsPage(el) {
   const feed = el("div",{class:"feed",text:t("newsLoading")});
-  releases().then(items=>{
+  Promise.all([releases(), windowsReleases()]).then(([androidItems, windowsItems]) => {
     feed.replaceChildren();
-    if (!items.length) feed.append(el("p",{text:t("newsEmpty")}),el("a",{href:latest,text:t("releases")}));
-    const options = downloadOptions(items);
+    const items = mergeReleases(androidItems, windowsItems);
+    if (!items.length) {
+      feed.append(el("p",{text:t("newsEmpty")}),el("div",{class:"release-info"},[
+        el("a",{href:latest,text:t("platformAndroid")+" - "+t("releases")}),
+        el("a",{href:windowsReleasesUrl,text:t("platformWindows")+" - "+t("releases")})
+      ]));
+      return;
+    }
+    const options = downloadOptions(androidItems);
     for (const r of items) {
-      const action = releaseAction(r, options);
+      const isWindows = r.platform === "windows";
+      const action = isWindows ? windowsReleaseAction(r) : releaseAction(r, options);
       const link = !action ? null : action.version
-        ? el("a",{class:"cta",href:action.url},[icon("download"),t("downloadBuild")+" ",el("bdi",{text:action.version})])
+        ? el("a",{class:"cta",href:action.url},[icon(isWindows?"windows":"download"),t(isWindows?"downloadSetup":"downloadBuild")+" ",el("bdi",{text:action.version})])
         : el("a",{class:"tag-link",href:action.url,text:t("viewOnGithub")});
-      feed.append(el("article",{},[
-        el("div",{class:"release-meta"},[el("h2",{dir:"ltr",text:r.tag_name}),el("time",{datetime:r.published_at,text:date(r.published_at)}),
+      feed.append(el("article",{"data-platform":r.platform},[
+        el("div",{class:"release-meta"},[
+          el("span",{class:"pill pill-platform",text:t(isWindows?"platformWindows":"platformAndroid")}),
+          el("h2",{dir:"ltr",text:r.tag_name}),el("time",{datetime:r.published_at,text:date(r.published_at)}),
           r.prerelease ? el("span",{class:"pill",text:t("beta")}) : null]),
         el("div",{class:"release-body"},[notes(el,String(r.body || "")),link])
       ]));

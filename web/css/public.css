@@ -280,3 +280,24 @@ h1,.public h2{font:400 clamp(36px,3.6vw,52px)/1.16 var(--font-serif);letter-spac
  .portal-content .row-actions{width:100%}
  .portal-content .inline-form .input{max-width:100%}
 }
+
+/* Windows downloads and news */
+.hero-actions{align-items:start}
+.download-slot{display:flex;flex-direction:column;gap:8px;min-width:0}
+.smartscreen-note{font-size:13px;color:var(--mist);line-height:1.5;text-align:center;margin:0}
+.beta-wrap{display:flex;flex-direction:column;align-items:center;gap:2px}
+.windows-showcase{align-items:center;margin-block:var(--air);gap:32px}
+.windows-copy{grid-column:span 5;display:flex;flex-direction:column;gap:16px;align-items:flex-start}
+.windows-copy p{margin:0}
+.windows-cta{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-top:4px}
+.windows-cta .build-info{justify-content:flex-start}
+.windows-copy .smartscreen-note{text-align:start}
+.windows-shot{grid-column:6/-1;margin:0;border-radius:16px;overflow:hidden;border:1px solid #2b3a4a;background:#080f19}
+.windows-shot img{display:block;width:100%;height:auto}
+.pill-platform{display:inline-block;margin-bottom:8px}
+@media(max-width:970px){
+ .windows-showcase{display:flex;flex-direction:column;gap:32px}
+ .windows-copy,.windows-cta{align-items:stretch}
+ .windows-cta .build-info{justify-content:center}
+ .windows-copy .smartscreen-note{text-align:center}
+}
