@@ -11,7 +11,7 @@ export const SECTIONS = Object.keys(ENCRYPTED);
 
 // Allowed values mirror the enums and ranges the Android app accepts.
 export const DEVICE_SETTINGS = [
-  {key:"preferredQuality", options:["HIGHEST","P1080","P720","P480"]},
+  {key:"preferredQuality", options:["HIGHEST","P1080","P720","P480"], onlyIfSynced:true},
   {key:"maxResolutionCap", options:["UNLIMITED","P1080","P720"]},
   {key:"hideDolbyVision", options:[true,false]},
   {key:"hideRemux", options:[true,false]},

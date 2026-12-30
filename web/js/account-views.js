@@ -100,6 +100,8 @@ export function settingsPage(el, state, device, commit) {
   for (const setting of DEVICE_SETTINGS) {
     if (setting.tvOnly && device !== "tv") continue;
     const current = loaded.data[setting.key];
+    // Older app versions neither send nor apply this one, so it is offered only once a device has synced it.
+    if (setting.onlyIfSynced && current === undefined) continue;
     const known = setting.options.includes(current);
     const id = "setting-"+setting.key;
     const select = el("select",{id,class:"input",disabled:state.busy},[
