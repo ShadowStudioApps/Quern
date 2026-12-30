@@ -63,6 +63,8 @@
     <string name="addons_health_btn">فحص</string>
     <string name="addons_catalogs_label">إظهار كتالوجات الرئيسية</string>
     <string name="addons_catalogs_help">اختر الكتالوجات التي تظهر من هذه الإضافة في الشاشة الرئيسية.</string>
+    <string name="addons_catalogs_all_off">أطفئ الكل</string>
+    <string name="addons_catalogs_all_on">شغّل الكل</string>
     <string name="addons_move_up">للأعلى</string>
     <string name="addons_move_down">للأسفل</string>
     <string name="addons_remove">حذف</string>

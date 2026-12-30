@@ -63,6 +63,8 @@
     <string name="addons_health_btn">État</string>
     <string name="addons_catalogs_label">Visibilité des catalogues</string>
     <string name="addons_catalogs_help">Choisissez les catalogues de cet addon affichés sur l\'accueil.</string>
+    <string name="addons_catalogs_all_off">Tout désactiver</string>
+    <string name="addons_catalogs_all_on">Tout activer</string>
     <string name="addons_move_up">Monter</string>
     <string name="addons_move_down">Descendre</string>
     <string name="addons_remove">Retirer</string>

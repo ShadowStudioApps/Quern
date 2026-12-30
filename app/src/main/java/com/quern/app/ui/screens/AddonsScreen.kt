@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -124,6 +125,7 @@ fun AddonsScreen(
     onCheckAllHealth: () -> Unit = {},
     onRefreshAddons: () -> Unit = {},
     onToggleCatalogVisibility: (String) -> Unit = {},
+    onSetCatalogsVisible: (List<String>, Boolean) -> Unit = { _, _ -> },
     listState: LazyListState = rememberLazyListState()
 ) {
     val palette = LocalQuernPalette.current
@@ -206,7 +208,8 @@ fun AddonsScreen(
                             onMoveDown = { onMoveDown(addon.manifestUrl) },
                             onRemove = { onRemove(addon.manifestUrl) },
                             onCheckHealth = { onCheckHealth(addon.manifestUrl) },
-                            onToggleCatalogVisibility = onToggleCatalogVisibility
+                            onToggleCatalogVisibility = onToggleCatalogVisibility,
+                            onSetCatalogsVisible = onSetCatalogsVisible
                         )
                     }
                 }
@@ -322,7 +325,8 @@ fun AddonsScreen(
                             onMoveDown = { onMoveDown(addon.manifestUrl) },
                             onRemove = { onRemove(addon.manifestUrl) },
                             onCheckHealth = { onCheckHealth(addon.manifestUrl) },
-                            onToggleCatalogVisibility = onToggleCatalogVisibility
+                            onToggleCatalogVisibility = onToggleCatalogVisibility,
+                            onSetCatalogsVisible = onSetCatalogsVisible
                         )
                     }
                 }
@@ -638,12 +642,14 @@ private fun InstalledAddonCard(
     onMoveDown: () -> Unit,
     onRemove: () -> Unit,
     onCheckHealth: () -> Unit,
-    onToggleCatalogVisibility: (String) -> Unit
+    onToggleCatalogVisibility: (String) -> Unit,
+    onSetCatalogsVisible: (List<String>, Boolean) -> Unit
 ) {
     val palette = LocalQuernPalette.current
     var toggleFocused by remember { mutableStateOf(false) }
     var catalogsExpanded by remember { mutableStateOf(false) }
     var expandFocused by remember { mutableStateOf(false) }
+    var allCatalogsFocused by remember { mutableStateOf(false) }
 
     val homeCatalogs = remember(addon) { addon.manifest.catalogs.filter { it.isHomeEligible } }
 
@@ -781,38 +787,80 @@ private fun InstalledAddonCard(
             // Expandable per-addon Home Catalog Visibility controls
             if (homeCatalogs.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
+                val catalogKeys = homeCatalogs.map { it.visibilityKey(addon.manifest.id) }
+                val anyCatalogVisible = catalogKeys.any { it !in hiddenCatalogKeys }
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (expandFocused) palette.accent.copy(alpha = 0.22f) else Color.Transparent)
-                        .tvClickable(
-                            onFocusChangedState = { expandFocused = it },
-                            onClick = { catalogsExpanded = !catalogsExpanded }
-                        )
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = qString(R.string.addons_catalogs_label),
-                            color = if (expandFocused) Color.White else LumaTextPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = qString(R.string.addons_catalogs_help),
-                            color = LumaTextSecondary,
-                            fontSize = 10.5.sp
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (expandFocused) palette.accent.copy(alpha = 0.22f) else Color.Transparent)
+                            .tvClickable(
+                                onFocusChangedState = { expandFocused = it },
+                                onClick = { catalogsExpanded = !catalogsExpanded }
+                            )
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = qString(R.string.addons_catalogs_label),
+                                color = if (expandFocused) Color.White else LumaTextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = qString(R.string.addons_catalogs_help),
+                                color = LumaTextSecondary,
+                                fontSize = 10.5.sp
+                            )
+                        }
+                        Icon(
+                            imageVector = if (catalogsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = if (expandFocused) palette.focusRing else LumaTextSecondary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    Icon(
-                        imageVector = if (catalogsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = null,
-                        tint = if (expandFocused) palette.focusRing else LumaTextSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    // One button whose label flips, so focus stays on it after a press.
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (allCatalogsFocused) palette.accent.copy(alpha = 0.25f) else palette.surfaceElevated)
+                            .then(
+                                if (allCatalogsFocused) Modifier.border(1.5.dp, palette.focusRing, RoundedCornerShape(10.dp))
+                                else Modifier
+                            )
+                            .tvClickable(
+                                onFocusChangedState = { allCatalogsFocused = it },
+                                onClick = { onSetCatalogsVisible(catalogKeys, !anyCatalogVisible) }
+                            )
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (anyCatalogVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = null,
+                            tint = if (allCatalogsFocused) palette.focusRing else LumaTextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = qString(
+                                if (anyCatalogVisible) R.string.addons_catalogs_all_off
+                                else R.string.addons_catalogs_all_on
+                            ),
+                            color = LumaTextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
                 }
 
                 AnimatedVisibility(visible = catalogsExpanded) {

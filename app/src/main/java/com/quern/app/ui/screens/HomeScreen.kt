@@ -79,6 +79,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -127,6 +128,7 @@ import com.quern.app.player.SeriesPlaybackPolicy
 import java.util.Calendar
 import com.quern.app.ui.HOME_ROW_CONTINUE
 import com.quern.app.ui.HOME_ROW_HERO
+import com.quern.app.ui.HeroSlidePolicy
 import com.quern.app.ui.ScreenMemory
 import com.quern.app.ui.components.AmbientBlurredBackdrop
 import com.quern.app.ui.components.HomeAmbientBackdropState
@@ -169,7 +171,6 @@ fun HomeScreen(
     onOpenServers: () -> Unit,
     onRefresh: () -> Unit,
     emptyTvQr: (@Composable () -> Unit)? = null,
-    activeServiceBadge: String? = null,
     showHeroBanner: Boolean = true,
     showPosterLabels: Boolean = true,
     hideUnreleasedContent: Boolean = false,
@@ -361,12 +362,30 @@ fun HomeScreen(
     // Single 220ms dwell debounce + gentle auto-cycle driving BOTH AmbientBlurredBackdrop and
     // HomeHeroSection via activeHeroState (StateFlow) with zero recomposition of HomeScreen or rows.
     // Preserves the current hero/backdrop without replaying animation when returning from Detail/Player.
+    // Bumped by LEFT/RIGHT on the hero so the auto-cycle restarts from the chosen slide.
+    val heroNavTick = remember { MutableStateFlow(0) }
+    val onStepHeroSlide: (Boolean) -> Boolean = remember(featuredSlides) {
+        { forward ->
+            val currentId = activeHeroState.value?.first?.id
+            val target = HeroSlidePolicy.targetIndex(
+                currentIndex = featuredSlides.indexOfFirst { it.id == currentId },
+                forward = forward,
+                slideCount = featuredSlides.size
+            )
+            if (target != null) {
+                pendingHeroFocus.value = null
+                activeHeroState.value = featuredSlides[target] to target
+                heroNavTick.value += 1
+            }
+            target != null
+        }
+    }
     LaunchedEffect(featuredSlides, heroResetSignal) {
         if (featuredSlides.isEmpty()) {
             activeHeroState.value = null
             return@LaunchedEffect
         }
-        pendingHeroFocus.collectLatest { pending ->
+        combine(pendingHeroFocus, heroNavTick) { pending, _ -> pending }.collectLatest { pending ->
             if (pending != null) {
                 if (activeHeroState.value?.first?.id != pending.first.id) {
                     delay(220L)
@@ -750,7 +769,7 @@ fun HomeScreen(
                             onRefresh = onRefresh,
                             selectedCategory = selectedCategory,
                             onCategorySelected = onSelectCategory,
-                            activeServiceBadge = activeServiceBadge,
+                            onStepSlide = onStepHeroSlide,
                             firstRowFocusRequester = if (hasAnyContentRow) firstRowFocusRequester else null,
                             isFirstRowAttached = { attachedFirstRowTag == expectedFirstRowTag },
                             onHeroFocused = {
@@ -939,7 +958,7 @@ fun HomeScreen(
                                 onRefresh = onRefresh,
                                 selectedCategory = selectedCategory,
                                 onCategorySelected = onSelectCategory,
-                                activeServiceBadge = activeServiceBadge,
+                                onStepSlide = onStepHeroSlide,
                                 firstRowFocusRequester = null,
                                 isFirstRowAttached = { false },
                                 onHeroFocused = { screenMemory?.recordHomeTarget(HOME_ROW_HERO, HERO_CTA_PRIMARY, 0) },
@@ -1415,7 +1434,7 @@ private fun HomeHeroSection(
     onRefresh: () -> Unit,
     selectedCategory: String,
     onCategorySelected: (String) -> Unit,
-    activeServiceBadge: String?,
+    onStepSlide: (Boolean) -> Boolean,
     firstRowFocusRequester: FocusRequester?,
     isFirstRowAttached: () -> Boolean,
     onHeroFocused: (() -> Unit)? = null,
@@ -1453,7 +1472,7 @@ private fun HomeHeroSection(
         onRefresh = onRefresh,
         selectedCategory = selectedCategory,
         onCategorySelected = onCategorySelected,
-        activeServiceBadge = activeServiceBadge,
+        onStepSlide = onStepSlide,
         firstRowFocusRequester = firstRowFocusRequester,
         isFirstRowAttached = isFirstRowAttached,
         totalSlides = totalSlides,

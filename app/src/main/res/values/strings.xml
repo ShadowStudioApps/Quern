@@ -65,6 +65,8 @@
     <string name="addons_health_btn">Health</string>
     <string name="addons_catalogs_label">Home Catalog Visibility</string>
     <string name="addons_catalogs_help">Toggle which catalogs from this addon appear on Home.</string>
+    <string name="addons_catalogs_all_off">Turn all off</string>
+    <string name="addons_catalogs_all_on">Turn all on</string>
     <string name="addons_move_up">Move Up</string>
     <string name="addons_move_down">Move Down</string>
     <string name="addons_remove">Remove</string>

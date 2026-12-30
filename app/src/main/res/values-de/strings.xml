@@ -63,6 +63,8 @@
     <string name="addons_health_btn">Status</string>
     <string name="addons_catalogs_label">Startseiten-Kataloge</string>
     <string name="addons_catalogs_help">Wähle aus, welche Kataloge dieses Addons auf der Startseite erscheinen.</string>
+    <string name="addons_catalogs_all_off">Alle ausschalten</string>
+    <string name="addons_catalogs_all_on">Alle einschalten</string>
     <string name="addons_move_up">Nach oben</string>
     <string name="addons_move_down">Nach unten</string>
     <string name="addons_remove">Entfernen</string>

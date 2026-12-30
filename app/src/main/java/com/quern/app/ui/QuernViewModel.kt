@@ -3457,6 +3457,18 @@ class QuernViewModel(
         }
     }
 
+    fun setCatalogsVisible(catalogKeys: List<String>, visible: Boolean) {
+        settingsStore.update { curr ->
+            val next = if (visible) {
+                curr.hiddenCatalogKeys - catalogKeys.toSet()
+            } else {
+                curr.hiddenCatalogKeys + catalogKeys
+            }
+            curr.copy(hiddenCatalogKeys = next)
+        }
+        refreshHome()
+    }
+
     fun toggleCatalogVisibility(catalogKey: String) {
         settingsStore.update { curr ->
             val next = if (catalogKey in curr.hiddenCatalogKeys) {

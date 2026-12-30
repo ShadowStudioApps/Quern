@@ -392,6 +392,7 @@ fun SettingsScreen(
     onCheckAllAddonsHealth: () -> Unit = {},
     onRefreshAddons: () -> Unit = {},
     onToggleCatalogVisibility: (String) -> Unit = {},
+    onSetCatalogsVisible: (List<String>, Boolean) -> Unit = { _, _ -> },
     onRefreshHome: () -> Unit = {},
     onShowToast: (String) -> Unit = {},
     onApplyPreset: (QuernDevicePreset, String) -> Unit = { _, _ -> },
@@ -712,6 +713,7 @@ fun SettingsScreen(
                             onCheckAllHealth = onCheckAllAddonsHealth,
                             onRefreshAddons = onRefreshAddons,
                             onToggleCatalogVisibility = onToggleCatalogVisibility,
+                            onSetCatalogsVisible = onSetCatalogsVisible,
                             listState = screenMemory?.settingsListState(SettingsGroup.ADDONS) ?: rememberLazyListState()
                         )
                     }

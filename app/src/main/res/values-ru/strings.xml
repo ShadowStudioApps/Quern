@@ -63,6 +63,8 @@
     <string name="addons_health_btn">Статус</string>
     <string name="addons_catalogs_label">Видимость каталогов на главной</string>
     <string name="addons_catalogs_help">Выберите, какие каталоги этого аддона показывать на главном экране.</string>
+    <string name="addons_catalogs_all_off">Выключить все</string>
+    <string name="addons_catalogs_all_on">Включить все</string>
     <string name="addons_move_up">Вверх</string>
     <string name="addons_move_down">Вниз</string>
     <string name="addons_remove">Удалить</string>

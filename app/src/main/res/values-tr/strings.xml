@@ -63,6 +63,8 @@
     <string name="addons_health_btn">Durum</string>
     <string name="addons_catalogs_label">Ana Sayfa Katalog Görünürlüğü</string>
     <string name="addons_catalogs_help">Bu eklentiden hangi katalogların Ana Sayfa\'da görüneceğini seçin.</string>
+    <string name="addons_catalogs_all_off">Tümünü kapat</string>
+    <string name="addons_catalogs_all_on">Tümünü aç</string>
     <string name="addons_move_up">Yukarı Taşı</string>
     <string name="addons_move_down">Aşağı Taşı</string>
     <string name="addons_remove">Kaldır</string>

@@ -874,10 +874,6 @@ fun QuernApp(
                                 val isLoadingHome by viewModel.isLoadingHome.collectAsState()
                                 val continueWatchingOverlay by viewModel.homeContinueWatchingOverlay.collectAsState()
                                 val companionSession by viewModel.companionSession.collectAsState()
-                                val debridStatuses by viewModel.debridStatuses.collectAsState()
-                                val activeBadge = remember(debridStatuses) {
-                                    debridStatuses.entries.firstOrNull { it.value.isConnected }?.key?.displayName
-                                }
                                 val homeAccount by viewModel.accountState.collectAsState()
                                 val homeSync by viewModel.syncStatus.collectAsState()
                                 val waitingForFirstPull = homeAccount.isSignedIn &&
@@ -986,7 +982,6 @@ fun QuernApp(
                                             )
                                         }
                                     } else null,
-                                    activeServiceBadge = activeBadge,
                                     showHeroBanner = settings.showHeroBanner,
                                     showPosterLabels = settings.showPosterLabels,
                                     hideUnreleasedContent = settings.hideUnreleasedContent,
@@ -1241,6 +1236,7 @@ fun QuernApp(
                                         )
                                     },
                                     onToggleCatalogVisibility = { key -> viewModel.toggleCatalogVisibility(key) },
+                                    onSetCatalogsVisible = { keys, visible -> viewModel.setCatalogsVisible(keys, visible) },
                                     onRefreshHome = { viewModel.refreshHome() },
                                     onShowToast = { viewModel.showToast(it) },
                                     onApplyPreset = { preset, label ->

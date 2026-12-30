@@ -112,8 +112,7 @@ fun QuernPhoneHomePreview() {
                 onContinueClick = {},
                 onOpenAddons = {},
                 onOpenServers = {},
-                onRefresh = {},
-                activeServiceBadge = "TorBox"
+                onRefresh = {}
             )
             QuernFloatingPhoneDock(
                 currentTab = QuernTab.HOME,
@@ -149,8 +148,7 @@ fun QuernTvHomePreview() {
                     onContinueClick = {},
                     onOpenAddons = {},
                     onOpenServers = {},
-                    onRefresh = {},
-                    activeServiceBadge = "TorBox Pro"
+                    onRefresh = {}
                 )
             }
         }

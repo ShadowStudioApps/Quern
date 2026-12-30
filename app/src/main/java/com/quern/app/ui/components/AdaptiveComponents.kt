@@ -69,7 +69,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -93,6 +92,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -791,7 +791,7 @@ fun LumaHeroBanner(
     onRefresh: (() -> Unit)? = null,
     selectedCategory: String = "All",
     onCategorySelected: ((String) -> Unit)? = null,
-    activeServiceBadge: String? = null,
+    onStepSlide: ((Boolean) -> Boolean)? = null,
     firstRowFocusRequester: FocusRequester? = null,
     isFirstRowAttached: () -> Boolean = { false },
     totalSlides: Int = 1,
@@ -815,14 +815,9 @@ fun LumaHeroBanner(
     val endPad = QuernHomeSpacing.contentEndPadding(isTv)
     val contentFocusMemory = LocalContentFocusMemory.current
     var primaryCtaAttached by remember { mutableStateOf(false) }
-    val resumeCtaSafeFocus = rememberSafeFocusRequester()
-    val viewDetailsCtaSafeFocus = rememberSafeFocusRequester()
+    val primaryCtaSafeFocus = rememberSafeFocusRequester()
     val activePrimaryCtaDestination: () -> FocusRequester = {
-        when {
-            resumeCtaSafeFocus.isAttached -> resumeCtaSafeFocus.destination()
-            viewDetailsCtaSafeFocus.isAttached -> viewDetailsCtaSafeFocus.destination()
-            else -> FocusRequester.Default
-        }
+        if (primaryCtaSafeFocus.isAttached) primaryCtaSafeFocus.destination() else FocusRequester.Default
     }
     if (isTv && contentFocusMemory != null) {
         DisposableEffect(contentFocusMemory, primaryCtaFocus) {
@@ -940,22 +935,6 @@ fun LumaHeroBanner(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (!activeServiceBadge.isNullOrBlank()) {
-                            Surface(
-                                color = LumaGreen.copy(alpha = 0.18f),
-                                shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(1.dp, LumaGreen.copy(alpha = 0.5f))
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Default.Bolt, null, tint = LumaGreen, modifier = Modifier.size(10.dp))
-                                    Spacer(Modifier.width(2.dp))
-                                    Text(activeServiceBadge, color = Color.White, fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
                         if (onRefresh != null) {
                             var refFocused by remember { mutableStateOf(false) }
                             Surface(
@@ -1119,69 +1098,93 @@ fun LumaHeroBanner(
                         )
                     )
                 }
-                if (resolvedResume != null && onResumeDirect != null) {
-                    val minsLeft = resolvedResume.minutesLeft
+                val resume = resolvedResume?.takeIf { onResumeDirect != null }
+                val primaryLabel = if (resume == null) {
+                    viewDetailsLabel
+                } else {
                     val isArabicUi = LocalLayoutDirection.current == LayoutDirection.Rtl
-                    val episodeTag = resolvedResume.episodeTag?.let { formatEpisodeTagForDisplay(it, isArabicUi) }
+                    val episodeTag = resume.episodeTag?.let { formatEpisodeTagForDisplay(it, isArabicUi) }
                     val resumeAction = if (episodeTag == null) {
                         qString(R.string.home_resume)
                     } else {
                         qString(R.string.home_resume_episode, episodeTag)
                     }
-                    val resumeLabel = if (minsLeft > 0) {
-                        qString(R.string.home_resume_minutes_left, resumeAction, minsLeft)
+                    if (resume.minutesLeft > 0) {
+                        qString(R.string.home_resume_minutes_left, resumeAction, resume.minutesLeft)
                     } else resumeAction
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                }
+                val forwardKey = if (isRtl) Key.DirectionLeft else Key.DirectionRight
+                val backKey = if (isRtl) Key.DirectionRight else Key.DirectionLeft
+                val stepForward = onStepSlide?.let { step -> { step(true) } }
+                val stepBack = onStepSlide?.let { step -> { step(false) } }
+                var detailsFocused by remember { mutableStateOf(false) }
+                // Auto-advance can reach a title with no Details button while it has focus.
+                // Read during composition: removing the button reports its blur before SideEffect.
+                val detailsVanishedWhileFocused = resume == null && detailsFocused
+                SideEffect {
+                    if (detailsVanishedWhileFocused) {
+                        detailsFocused = false
+                        runCatching { primaryCtaFocus.requestFocus() }
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    var primaryFocused by remember { mutableStateOf(false) }
+                    Surface(
+                        color = Color.White,
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier
+                            .then(ctaMinHeightMod)
+                            .heroPrimaryFocus { primaryFocused }
+                            .focusRequester(primaryCtaFocus)
+                            .safeFocusRequester(primaryCtaSafeFocus)
+                            .onGloballyPositioned { coords -> primaryCtaAttached = coords.isAttached }
+                            .then(downTargetMod)
+                            // With a Details button beside it, forward moves focus there first.
+                            .heroSlideKeys(
+                                forwardKey = forwardKey,
+                                backKey = backKey,
+                                onForward = stepForward.takeIf { resume == null },
+                                onBack = stepBack
+                            )
+                            .clip(RoundedCornerShape(999.dp))
+                            .tvClickable(
+                                onFocusChangedState = { primaryFocused = it },
+                                onFocused = { onHeroFocused?.invoke() },
+                                onClick = {
+                                    onHeroFocused?.invoke()
+                                    if (resume != null) onResumeDirect?.invoke(resume.progress) else onSelect(item)
+                                }
+                            )
                     ) {
-                        var resumeFocused by remember { mutableStateOf(false) }
-                        Surface(
-                            color = Color.White,
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier
-                                .then(ctaMinHeightMod)
-                                .heroPrimaryFocus { resumeFocused }
-                                .focusRequester(primaryCtaFocus)
-                                .safeFocusRequester(resumeCtaSafeFocus)
-                                .onGloballyPositioned { coords -> primaryCtaAttached = coords.isAttached }
-                                .then(downTargetMod)
-                                .clip(RoundedCornerShape(999.dp))
-                                .tvClickable(
-                                    onFocusChangedState = { resumeFocused = it },
-                                    onFocused = { onHeroFocused?.invoke() },
-                                    onClick = {
-                                        onHeroFocused?.invoke()
-                                        onResumeDirect(resolvedResume.progress)
-                                    }
-                                )
+                        Row(
+                            modifier = Modifier.padding(
+                                horizontal = if (resume == null || isCompactLayout) 18.dp else 16.dp,
+                                vertical = if (resume != null && isCompactLayout) 12.dp else 8.dp
+                            ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(
-                                    horizontal = if (isCompactLayout) 18.dp else 16.dp,
-                                    vertical = if (isCompactLayout) 12.dp else 8.dp
-                                ),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.PlayArrow,
-                                    contentDescription = null,
-                                    tint = Color.Black,
-                                    modifier = Modifier.size(if (isCompactLayout) 18.dp else 16.dp)
-                                )
-                                Text(
-                                    text = resumeLabel,
-                                    color = Color.Black,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = if (isCompactLayout) 13.sp else 11.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Icon(
+                                if (resume != null) Icons.Default.PlayArrow else Icons.Default.Info,
+                                contentDescription = null,
+                                tint = Color.Black,
+                                modifier = Modifier.size(if (resume != null && isCompactLayout) 18.dp else 16.dp)
+                            )
+                            Text(
+                                text = primaryLabel,
+                                color = Color.Black,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = if (isCompactLayout) 13.sp else 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
+                    }
 
-                        var detailsFocused by remember { mutableStateOf(false) }
+                    if (resume != null) {
                         Surface(
                             color = if (detailsFocused) palette.accent else Color.Black.copy(alpha = 0.45f),
                             shape = RoundedCornerShape(999.dp),
@@ -1193,6 +1196,18 @@ fun LumaHeroBanner(
                                 .then(ctaMinHeightMod)
                                 .focusRequester(detailsCtaFocus)
                                 .then(downTargetMod)
+                                .heroSlideKeys(
+                                    forwardKey = forwardKey,
+                                    backKey = backKey,
+                                    onForward = stepForward?.let { step ->
+                                        {
+                                            // The next slide may have no Details button: leave it first.
+                                            runCatching { primaryCtaFocus.requestFocus() }
+                                            step()
+                                        }
+                                    },
+                                    onBack = null
+                                )
                                 .clip(RoundedCornerShape(999.dp))
                                 .tvClickable(
                                     onFocusChangedState = { detailsFocused = it },
@@ -1220,46 +1235,6 @@ fun LumaHeroBanner(
                                     fontSize = if (isCompactLayout) 13.sp else 11.sp
                                 )
                             }
-                        }
-                    }
-                } else {
-                    var detailsFocused by remember { mutableStateOf(false) }
-                    Surface(
-                        color = Color.White,
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier
-                            .then(ctaMinHeightMod)
-                            .heroPrimaryFocus { detailsFocused }
-                            .focusRequester(primaryCtaFocus)
-                            .safeFocusRequester(viewDetailsCtaSafeFocus)
-                            .onGloballyPositioned { coords -> primaryCtaAttached = coords.isAttached }
-                            .then(downTargetMod)
-                            .clip(RoundedCornerShape(999.dp))
-                            .tvClickable(
-                                onFocusChangedState = { detailsFocused = it },
-                                onFocused = { onHeroFocused?.invoke() },
-                                onClick = {
-                                    onHeroFocused?.invoke()
-                                    onSelect(item)
-                                }
-                            )
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Info, null,
-                                tint = Color.Black,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = viewDetailsLabel,
-                                color = Color.Black,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = if (isCompactLayout) 13.sp else 11.5.sp
-                            )
                         }
                     }
                 }
@@ -1299,6 +1274,25 @@ fun LumaHeroBanner(
     }
 }
 
+/**
+ * LEFT/RIGHT on a hero button switches slides. A null handler, or one returning false, lets
+ * focus move normally. A held key acts once, even when that first press moved focus between
+ * the two buttons.
+ */
+private fun Modifier.heroSlideKeys(
+    forwardKey: Key,
+    backKey: Key,
+    onForward: (() -> Boolean)?,
+    onBack: (() -> Boolean)?
+): Modifier = onPreviewKeyEvent { event ->
+    when {
+        event.type != KeyEventType.KeyDown -> false
+        event.key != forwardKey && event.key != backKey -> false
+        event.nativeKeyEvent.repeatCount > 0 -> true
+        else -> (if (event.key == forwardKey) onForward else onBack)?.invoke() ?: false
+    }
+}
+
 private fun Modifier.heroPrimaryFocus(isFocused: () -> Boolean): Modifier =
     graphicsLayer {
         val scale = if (isFocused()) 1.04f else 1f
@@ -1322,12 +1316,12 @@ private fun Modifier.heroPrimaryFocus(isFocused: () -> Boolean): Modifier =
     }
 
 /**
- * Isolated low-contrast HH:mm clock for top-right of TV Home; updates only at minute boundaries so
+ * Isolated low-contrast 12-hour clock for top-right of TV Home; updates only at minute boundaries so
  * neither HomeScreen nor LumaHeroBanner recomposes.
  */
 @Composable
 private fun TvTopRightClock() {
-    val formatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val formatter = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
     var timeText by remember { mutableStateOf(formatter.format(Date())) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -1343,7 +1337,11 @@ private fun TvTopRightClock() {
         fontSize = 13.sp,
         fontWeight = FontWeight.Medium,
         letterSpacing = 0.8.sp,
-        style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 1f), 3f))
+        // "8:09 PM" must not turn into "PM 8:09" in the Arabic layout.
+        style = TextStyle(
+            shadow = Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 1f), 3f),
+            textDirection = TextDirection.Content
+        )
     )
 }
 

@@ -63,6 +63,8 @@
     <string name="addons_health_btn">Estado</string>
     <string name="addons_catalogs_label">Catálogos visibles en Inicio</string>
     <string name="addons_catalogs_help">Elige qué catálogos de este addon aparecen en Inicio.</string>
+    <string name="addons_catalogs_all_off">Desactivar todos</string>
+    <string name="addons_catalogs_all_on">Activar todos</string>
     <string name="addons_move_up">Subir</string>
     <string name="addons_move_down">Bajar</string>
     <string name="addons_remove">Quitar</string>
