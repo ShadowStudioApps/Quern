@@ -29,6 +29,7 @@ class TranslationsIntegrityTest {
         val map = LinkedHashMap<String, String>()
         for (i in 0 until nodes.length) {
             val el = nodes.item(i) as org.w3c.dom.Element
+            if (el.getAttribute("translatable") == "false") continue
             val name = el.getAttribute("name")
             map[name] = el.textContent.orEmpty()
         }

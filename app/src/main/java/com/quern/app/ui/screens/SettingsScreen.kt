@@ -98,8 +98,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -240,6 +240,7 @@ import com.quern.app.ui.theme.LumaRed
 import com.quern.app.ui.theme.LumaTextPrimary
 import com.quern.app.ui.theme.LumaTextSecondary
 import com.quern.app.ui.theme.frostedSheen
+import com.quern.app.ui.theme.qPlural
 import com.quern.app.ui.theme.qString
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -279,7 +280,8 @@ enum class SettingsSubPage {
     TRACKING,
     HOME_ROW_ORDER,
     COLLECTIONS,
-    PLUGINS
+    PLUGINS,
+    SOURCE_ORDER
 }
 
 private data class SettingsSearchEntry(
@@ -334,6 +336,7 @@ private fun isGroupModified(
             settings.stillWatchingEnabled != d.stillWatchingEnabled ||
             settings.stillWatchingEpisodes != d.stillWatchingEpisodes ||
             settings.preferredQuality != d.preferredQuality ||
+            !settings.sourceOrder.isNullOrEmpty() ||
             settings.maxResolutionCap != d.maxResolutionCap ||
             settings.hideDolbyVision != d.hideDolbyVision ||
             settings.hideRemux != d.hideRemux ||
@@ -640,6 +643,7 @@ fun SettingsScreen(
         entry(qString(R.string.playback_sub_lang_title), "caption language لغة الترجمة", SettingsGroup.PLAYBACK, 5)
         entry(qString(R.string.playback_sub_style_title), "preview subtitle appearance معاينة مظهر الترجمة", SettingsGroup.PLAYBACK, 5)
         entry(qString(R.string.playback_device_filter_title), "source filter device preferred quality highest 4k 1080p 720p 480p dolby vision remux cached فلتر مصادر جودة مفضلة دقة كاش دولبي", SettingsGroup.PLAYBACK, 7)
+        entry(qString(R.string.source_order_title), "source order priority addons sort ترتيب مصادر التشغيل الأولوية", SettingsGroup.PLAYBACK, subPage = SettingsSubPage.SOURCE_ORDER)
         entry(qString(R.string.playback_buffer_title), "buffer network ram cache 4k تخزين مؤقت", SettingsGroup.PLAYBACK, 8)
 
         entry(qString(R.string.services_debrid_title), "debrid services خدمات ديبريد", SettingsGroup.INTEGRATIONS, subPage = SettingsSubPage.INTEGRATIONS)
@@ -804,6 +808,22 @@ fun SettingsScreen(
                 )
             }
 
+            targetSubPage == SettingsSubPage.SOURCE_ORDER -> {
+                SourceOrderSubPage(
+                    addons = addons,
+                    mediaServers = mediaServers,
+                    sourceOrder = settings.sourceOrder.orEmpty(),
+                    isTv = isTv,
+                    listState = screenMemory?.settingsSubPageListState(SettingsSubPage.SOURCE_ORDER) ?: rememberLazyListState(),
+                    screenMemory = screenMemory,
+                    onUpdateSourceOrder = { nextOrder ->
+                        onUpdateSettings { it.copy(sourceOrder = nextOrder) }
+                    },
+                    onShowToast = onShowToast,
+                    onBack = closeSubPage
+                )
+            }
+
             targetGroup == SettingsGroup.PLAYBACK && targetSubPage == SettingsSubPage.NONE -> {
                 PlaybackSectionPane(
                     settings = settings,
@@ -811,6 +831,7 @@ fun SettingsScreen(
                     listState = screenMemory?.settingsListState(SettingsGroup.PLAYBACK) ?: rememberLazyListState(),
                     screenMemory = screenMemory,
                     expandRequest = expandOnSearch(SettingsGroup.PLAYBACK, 7),
+                    onOpenSourceOrder = { setActiveSubPage(SettingsSubPage.SOURCE_ORDER) },
                     onUpdateSettings = onUpdateSettings,
                     onResetSection = {
                         val d = AppSettings()
@@ -838,6 +859,7 @@ fun SettingsScreen(
                                 stillWatchingEnabled = d.stillWatchingEnabled,
                                 stillWatchingEpisodes = d.stillWatchingEpisodes,
                                 preferredQuality = d.preferredQuality,
+                                sourceOrder = it.sourceOrder?.let { emptyList() },
                                 maxResolutionCap = d.maxResolutionCap,
                                 hideDolbyVision = d.hideDolbyVision,
                                 hideRemux = d.hideRemux,
@@ -1741,8 +1763,11 @@ private fun AppearanceSectionPane(
                                     val hasPermNow = Build.VERSION.SDK_INT < ReleaseAlertHelper.ANDROID_13_SDK_INT ||
                                         notifContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
                                     when (ReleaseAlertHelper.decideOptInAction(Build.VERSION.SDK_INT, hasPermNow)) {
-                                        ReleaseAlertHelper.NotificationPermissionRequestDecision.REQUEST_RUNTIME_PERMISSION ->
-                                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        ReleaseAlertHelper.NotificationPermissionRequestDecision.REQUEST_RUNTIME_PERMISSION -> {
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            }
+                                        }
                                         ReleaseAlertHelper.NotificationPermissionRequestDecision.ENABLE_IMMEDIATELY -> {
                                             notifPermissionDeniedNotice = false
                                             onUpdateSettings { it.copy(releaseAlertsEnabled = true) }
@@ -2053,6 +2078,7 @@ private fun PlaybackSectionPane(
     listState: LazyListState = rememberLazyListState(),
     screenMemory: ScreenMemory? = null,
     expandRequest: Int = 0,
+    onOpenSourceOrder: () -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onResetSection: () -> Unit
 ) {
@@ -2367,7 +2393,7 @@ private fun PlaybackSectionPane(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(2, 3, 4).forEach { count ->
                             SelectablePillOption(
-                                label = qString(R.string.playback_still_watching_episodes, count),
+                                label = qPlural(R.plurals.playback_still_watching_episodes, count, count),
                                 selected = settings.stillWatchingEpisodes == count,
                                 modifier = Modifier.focusProperties {
                                     up = stillWatchingFocus
@@ -2406,6 +2432,13 @@ private fun PlaybackSectionPane(
             val dvToggleFocus = remember { FocusRequester() }
             val maxResFocus = remember { FocusRequester() }
             SettingSectionCard(title = qString(R.string.playback_device_filter_title)) {
+                SelectablePillOption(
+                    label = qString(R.string.source_order_title),
+                    selected = false,
+                    onClick = onOpenSourceOrder
+                )
+                HelpTextLine(qString(R.string.source_order_help))
+                Spacer(Modifier.height(10.dp))
                 Text(
                     text = qString(R.string.playback_quality_title),
                     color = LumaTextSecondary,
@@ -2464,7 +2497,7 @@ private fun PlaybackSectionPane(
                 }
                 Spacer(Modifier.height(10.dp))
                 SettingToggleRow(
-                    label = qString(R.string.playback_device_filter_hide_dv),
+                    label = qString(R.string.playback_device_filter_hide_dv, "Dolby Vision"),
                     checked = settings.hideDolbyVision,
                     modifier = Modifier.focusRequester(dvToggleFocus),
                     onCheckedChange = { v -> onUpdateSettings { it.copy(hideDolbyVision = v) } }
@@ -2561,8 +2594,9 @@ private fun SystemSectionPane(
     val palette = LocalQuernPalette.current
     val isAr = settings.effectiveLanguage == AppLanguage.ARABIC
     var cacheRefreshTick by remember { mutableIntStateOf(0) }
-    val cacheSizeText by produceState(initialValue = "…", key1 = cacheRefreshTick) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    var cacheSizeText by remember(context) { mutableStateOf("…") }
+    LaunchedEffect(context, cacheRefreshTick) {
+        cacheSizeText = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             formatBytesReadable(calculateDirBytes(context.cacheDir))
         }
     }
@@ -3208,11 +3242,9 @@ private fun SystemSectionPane(
     }
 
     if (showLicensesDialog) {
-        val licenseRows by produceState(
-            initialValue = OPEN_SOURCE_COMPONENT_ATTRIBUTIONS,
-            key1 = context
-        ) {
-            value = loadOpenSourceLicenseRows(context.resources)
+        var licenseRows by remember(context) { mutableStateOf(OPEN_SOURCE_COMPONENT_ATTRIBUTIONS) }
+        LaunchedEffect(context) {
+            licenseRows = loadOpenSourceLicenseRows(context.resources)
         }
         val licensesListState = rememberLazyListState()
         val licensesScope = rememberCoroutineScope()
@@ -3494,9 +3526,9 @@ private fun SettingsCategoryRailItem(
     label: String,
     icon: GemIcon,
     selected: Boolean,
+    modifier: Modifier = Modifier,
     isModified: Boolean = false,
     selectOnFocus: Boolean = true,
-    modifier: Modifier = Modifier,
     onSelect: () -> Unit
 ) {
     val palette = LocalQuernPalette.current
@@ -3719,8 +3751,9 @@ private fun SettingsSubPageContent(
                         openerFocus = if (portable) exportPortableFocus else exportBtnFocus)
                     DialogFocusReturnEffect(isOpen = showImportDialog, isTv = isTv,
                         openerFocus = if (portable) importPortableFocus else importBtnFocus)
-                    val exportedCode by produceState("", showExportDialog, portable) {
-                        value = when {
+                    var exportedCode by remember(showExportDialog, portable) { mutableStateOf("") }
+                    LaunchedEffect(showExportDialog, portable) {
+                        exportedCode = when {
                             !showExportDialog -> ""
                             portable -> onExportPortableCode()
                             else -> onExportSettingsCode()
@@ -4083,7 +4116,7 @@ internal fun SubPageTopBar(
             color = if (focused) palette.accent else palette.surfaceElevated,
             shape = CircleShape,
             border = BorderStroke(if (focused) 2.5.dp else 1.dp, if (focused) palette.focusRing else palette.border),
-            modifier = Modifier.then(compactTouchTarget())
+            modifier = Modifier.compactTouchTarget()
                 .size(42.dp)
                 .then(if (backFocusRequester != null) Modifier.focusRequester(backFocusRequester) else Modifier)
                 .clip(CircleShape)
@@ -4231,7 +4264,7 @@ internal fun DestructiveSettingsPill(label: String, modifier: Modifier = Modifie
                     }
                 }
             }
-            .then(compactTouchTarget())
+            .compactTouchTarget()
             .clip(shape)
             .tvClickable(onFocusChangedState = { focused = it }, onClick = onClick)
     ) {
@@ -4355,7 +4388,7 @@ internal fun SelectablePillOption(
                 }
             }
             .rememberSettingsControlFocus("pill:$label", searchPreferred = selected)
-            .then(compactTouchTarget())
+            .compactTouchTarget()
             .clip(RoundedCornerShape(999.dp))
             .tvClickable(
                 enabled = enabled,
@@ -4385,8 +4418,8 @@ internal fun SelectablePillOption(
 private fun SettingToggleRow(
     label: String,
     checked: Boolean,
-    enabled: Boolean = true,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
     val palette = LocalQuernPalette.current
@@ -5471,7 +5504,7 @@ private fun MiniActionChip(
         color = if (focused) palette.accent else palette.surfaceElevated,
         shape = RoundedCornerShape(999.dp),
         border = BorderStroke(if (focused) 2.dp else 1.dp, if (focused) palette.focusRing else palette.border),
-        modifier = modifier.then(compactTouchTarget())
+        modifier = modifier.compactTouchTarget()
             .clip(RoundedCornerShape(999.dp))
             .tvClickable(
                 onFocusChangedState = { focused = it },
@@ -5604,7 +5637,7 @@ internal fun CreateProfileDialog(
         0xFF10B981L,
         0xFFD3D3D3L
     )
-    var selectedColor by remember { mutableStateOf(avatarColors.first()) }
+    var selectedColor by remember { mutableLongStateOf(avatarColors.first()) }
 
     LaunchedEffect(isTvDevice) {
         if (isTvDevice) {
@@ -5783,7 +5816,7 @@ internal fun CreateProfileDialog(
                         var focused by remember { mutableStateOf(false) }
                         Box(
                             modifier = Modifier
-                                .then(compactTouchTarget()).size(36.dp)
+                                .compactTouchTarget().size(36.dp)
                                 .then(
                                     if (idx == 0) {
                                         Modifier
@@ -6064,7 +6097,7 @@ internal fun PinKeypadDialog(
     var entered by remember { mutableStateOf("") }
     var wrongPin by remember { mutableStateOf(false) }
     var isVerifying by remember { mutableStateOf(false) }
-    var lockoutSec by remember(profileId) { mutableStateOf(PinAttemptTracker.lockoutRemainingSec(profileId)) }
+    var lockoutSec by remember(profileId) { mutableLongStateOf(PinAttemptTracker.lockoutRemainingSec(profileId)) }
 
     LaunchedEffect(profileId, lockoutSec) {
         while (lockoutSec > 0L) {

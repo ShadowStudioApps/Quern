@@ -162,6 +162,7 @@ class ScreenMemory {
     private val settingsSubPageListStates = mutableMapOf<SettingsSubPage, LazyListState>()
     val serversListState = LazyListState()
     var homeRowOrderLastFocusedKey: String? = null
+    var sourceOrderLastFocusedKey: String? = null
     private val settingsLastFocus = mutableMapOf<SettingsGroup, SettingsFocusTarget>()
     var settingsSubPageReturnTarget by mutableStateOf<SettingsSubPage?>(null)
     var settingsRestoreFocusToContent by mutableStateOf(false)

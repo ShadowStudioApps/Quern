@@ -528,7 +528,7 @@ internal fun TvDeviceLinkQrPanel(
     account: AccountUi,
     titleRes: Int = R.string.qr_link_title,
     stepsRes: Int = R.string.qr_link_steps,
-    refreshModifier: Modifier = Modifier
+    refreshRequester: FocusRequester? = null
 ) {
     val context = LocalContext.current
     if (!isTvHardware(context)) return
@@ -688,7 +688,7 @@ internal fun TvDeviceLinkQrPanel(
                         width = if (refreshFocused) 2.5.dp else 1.dp,
                         color = if (refreshFocused) palette.focusRing else palette.border
                     ),
-                    modifier = refreshModifier
+                    modifier = (refreshRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
                         .clip(RoundedCornerShape(999.dp))
                         .tvClickable(
                             onFocusChangedState = { refreshFocused = it },

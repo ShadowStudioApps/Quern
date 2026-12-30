@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.VerticalAlignTop
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.quern.app.R
+import com.quern.app.data.SourceOrder
 import com.quern.app.domain.model.HomeRowDescriptor
 import com.quern.app.domain.model.InstalledAddon
 import com.quern.app.domain.model.MediaServerConfig
@@ -78,7 +80,6 @@ import com.quern.app.ui.theme.LumaTextSecondary
 import com.quern.app.ui.theme.frostedSheen
 import com.quern.app.ui.theme.qString
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun HomeRowOrderSubPage(
     addons: List<InstalledAddon>,
@@ -94,9 +95,6 @@ internal fun HomeRowOrderSubPage(
     onShowToast: (String) -> Unit,
     onBack: () -> Unit
 ) {
-    val palette = LocalQuernPalette.current
-    val isCompact = LocalQuernLayout.current == QuernLayoutClass.COMPACT
-
     val defaultRows = remember(addons, mediaServers, tmdbConfig, hiddenCatalogKeys, collectionRows) {
         buildDefaultHomeRowDescriptors(
             addons = addons,
@@ -105,6 +103,131 @@ internal fun HomeRowOrderSubPage(
             hiddenCatalogKeys = hiddenCatalogKeys
         ) + collectionRows
     }
+
+    ReorderSubPage(
+        defaultRows = defaultRows,
+        order = homeRowOrder,
+        texts = ReorderTexts(
+            title = qString(R.string.home_row_order_title),
+            notes = listOf(
+                qString(R.string.home_row_order_hide_note),
+                qString(R.string.home_row_order_cw_fixed_note)
+            ),
+            reset = qString(R.string.home_row_order_reset_btn),
+            resetTitle = qString(R.string.home_row_order_reset_confirm_title),
+            resetBody = qString(R.string.home_row_order_reset_confirm_body),
+            resetDone = qString(R.string.home_row_order_reset_done),
+            empty = qString(R.string.home_row_order_empty)
+        ),
+        isTv = isTv,
+        listState = listState,
+        savedFocusKey = { screenMemory?.homeRowOrderLastFocusedKey },
+        onFocusKey = { screenMemory?.homeRowOrderLastFocusedKey = it },
+        onUpdateOrder = onUpdateHomeRowOrder,
+        onShowToast = onShowToast,
+        onBack = onBack
+    )
+}
+
+/** Where playback sources come from, in the order the user wants them listed and played. */
+@Composable
+internal fun SourceOrderSubPage(
+    addons: List<InstalledAddon>,
+    mediaServers: List<MediaServerConfig>,
+    sourceOrder: List<String>,
+    isTv: Boolean,
+    listState: LazyListState = rememberLazyListState(),
+    screenMemory: ScreenMemory? = null,
+    onUpdateSourceOrder: (List<String>) -> Unit,
+    onShowToast: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    val addonKind = qString(R.string.source_order_kind_addon)
+    val serverKind = qString(R.string.source_order_kind_server)
+    val defaultRows = remember(addons, mediaServers, addonKind, serverKind) {
+        val servers = mediaServers.filter { it.enabled }.map {
+            HomeRowDescriptor(SourceOrder.serverKey(it), it.name, serverKind)
+        }
+        val sources = addons.filter { it.enabled && it.manifest.supportsResource("stream") }.map {
+            HomeRowDescriptor(SourceOrder.addonKey(it), it.manifest.name, addonKind)
+        }
+        val rows = servers + sources
+        val counts = rows.groupingBy { it.displayLabel }.eachCount()
+        val seen = mutableMapOf<String, Int>()
+        rows.map { row ->
+            if (counts[row.displayLabel] == 1) row else {
+                val index = seen.getOrDefault(row.displayLabel, 0) + 1
+                seen[row.displayLabel] = index
+                row.copy(title = "${row.title} ($index)")
+            }
+        }
+    }
+
+    ReorderSubPage(
+        defaultRows = defaultRows,
+        order = remember(sourceOrder, addons, mediaServers) {
+            SourceOrder.expandLegacy(sourceOrder, addons, mediaServers)
+        },
+        texts = ReorderTexts(
+            title = qString(R.string.source_order_title),
+            notes = listOf(qString(R.string.source_order_note), qString(R.string.source_order_others_note)),
+            reset = qString(R.string.source_order_automatic),
+            resetTitle = qString(R.string.source_order_reset_title),
+            resetBody = qString(R.string.source_order_reset_body),
+            resetDone = qString(R.string.source_order_reset_done),
+            empty = qString(R.string.source_order_empty),
+            explicit = ExplicitOrderTexts(
+                use = qString(R.string.source_order_use),
+                on = qString(R.string.source_order_on),
+                off = qString(R.string.source_order_off)
+            )
+        ),
+        isTv = isTv,
+        listState = listState,
+        savedFocusKey = { screenMemory?.sourceOrderLastFocusedKey },
+        onFocusKey = { screenMemory?.sourceOrderLastFocusedKey = it },
+        onUpdateOrder = onUpdateSourceOrder,
+        onShowToast = onShowToast,
+        onBack = onBack
+    )
+}
+
+/** The wording that differs between the lists that are ordered by hand. */
+internal data class ReorderTexts(
+    val title: String,
+    val notes: List<String>,
+    val reset: String,
+    val resetTitle: String,
+    val resetBody: String,
+    val resetDone: String,
+    val empty: String,
+    val explicit: ExplicitOrderTexts? = null
+)
+
+/** Extra wording for a list where the default order is not itself a chosen one. */
+internal data class ExplicitOrderTexts(val use: String, val on: String, val off: String)
+
+/**
+ * A list the user orders by hand; an empty [order] means the default. With [ReorderTexts.explicit],
+ * a chosen order is stored even when it matches the default, because the default behaves
+ * differently there.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ReorderSubPage(
+    defaultRows: List<HomeRowDescriptor>,
+    order: List<String>,
+    texts: ReorderTexts,
+    isTv: Boolean,
+    listState: LazyListState,
+    savedFocusKey: () -> String?,
+    onFocusKey: (String) -> Unit,
+    onUpdateOrder: (List<String>) -> Unit,
+    onShowToast: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    val palette = LocalQuernPalette.current
+    val isCompact = LocalQuernLayout.current == QuernLayoutClass.COMPACT
     val defaultKeys = remember(defaultRows) { defaultRows.map { it.key } }
 
     var movingRowKey by remember { mutableStateOf<String?>(null) }
@@ -117,14 +240,56 @@ internal fun HomeRowOrderSubPage(
     val rowRequesters = remember { mutableMapOf<String, FocusRequester>() }
     DialogFocusReturnEffect(isOpen = showResetDialog, isTv = isTv, openerFocus = resetBtnFocus)
 
-    val activeOrder = draftOrder ?: homeRowOrder
+    // Remote presses can arrive before the screen recomposes, so key and click handlers work from
+    // state written here at once rather than from values captured by the last composition.
+    var committedOrder by remember(order) { mutableStateOf(order) }
+    var focusedRowKey by remember { mutableStateOf<String?>(null) }
+
+    val activeOrder = draftOrder ?: committedOrder
     val displayedRows = remember(defaultRows, activeOrder) {
         applyHomeRowOrder(defaultRows, activeOrder) { it.key }
     }
 
+    fun currentKeys(): List<String> =
+        applyHomeRowOrder(defaultRows, draftOrder ?: committedOrder) { it.key }.map { it.key }
+
     fun commitOrder(newKeys: List<String>) {
-        val normalized = if (newKeys == defaultKeys) emptyList() else newKeys
-        onUpdateHomeRowOrder(normalized)
+        val next = if (texts.explicit != null) {
+            // Picking a row up and dropping it where it was is not a choice of an order.
+            val before = applyHomeRowOrder(defaultRows, committedOrder) { it.key }.map { it.key }
+            if (newKeys == before) return
+            SourceOrder.merge(newKeys, committedOrder)
+        } else {
+            if (newKeys == defaultKeys) emptyList() else newKeys
+        }
+        committedOrder = next
+        onUpdateOrder(next)
+    }
+
+    fun togglePickUp(rowKey: String) {
+        val moving = movingRowKey
+        if (moving == null) {
+            draftOrder = currentKeys()
+            movingRowKey = rowKey
+        } else {
+            val finalOrder = draftOrder
+            movingRowKey = null
+            draftOrder = null
+            pendingFocusKey = moving
+            if (finalOrder != null) commitOrder(finalOrder)
+        }
+    }
+
+    fun stepMovingRow(delta: Int) {
+        val moving = movingRowKey ?: return
+        val current = draftOrder ?: return
+        val from = current.indexOf(moving)
+        val to = from + delta
+        if (from < 0 || to !in current.indices) return
+        draftOrder = current.toMutableList().also {
+            it[from] = it[to]
+            it[to] = moving
+        }
     }
 
     // Back cancels an active TV move without saving.
@@ -139,7 +304,7 @@ internal fun HomeRowOrderSubPage(
     LaunchedEffect(Unit) {
         if (!isTv) return@LaunchedEffect
         withFrameNanos { }
-        val savedKey = screenMemory?.homeRowOrderLastFocusedKey
+        val savedKey = savedFocusKey()
         val targetRow = displayedRows.firstOrNull { it.key == savedKey } ?: displayedRows.firstOrNull()
         if (targetRow != null) {
             val targetIdx = displayedRows.indexOfFirst { it.key == targetRow.key }
@@ -162,7 +327,7 @@ internal fun HomeRowOrderSubPage(
     }
 
     // Keep the moved row scrolled into view and focused after every move, drop, cancel, or Move-to-top.
-    LaunchedEffect(movingRowKey, draftOrder, pendingFocusKey) {
+    LaunchedEffect(movingRowKey, draftOrder, committedOrder, pendingFocusKey) {
         if (!isTv) return@LaunchedEffect
         val targetKey = movingRowKey ?: pendingFocusKey ?: return@LaunchedEffect
         val idx = displayedRows.indexOfFirst { it.key == targetKey }
@@ -177,11 +342,11 @@ internal fun HomeRowOrderSubPage(
             } else if (idx == 0) {
                 listState.scrollToItem(0)
             }
-            withFrameNanos { }
-            val ok = runCatching { rowRequesters[targetKey]?.requestFocus(); true }.getOrDefault(false)
-            if (!ok) {
+            // A request can be refused without an error while the list is still settling.
+            for (attempt in 0 until 5) {
                 withFrameNanos { }
                 runCatching { rowRequesters[targetKey]?.requestFocus() }
+                if (focusedRowKey == targetKey) break
             }
         }
         if (movingRowKey == null && pendingFocusKey != null) {
@@ -189,15 +354,17 @@ internal fun HomeRowOrderSubPage(
         }
     }
 
-    val hasCustomOrder = homeRowOrder.isNotEmpty()
-    val resetDoneToast = qString(R.string.home_row_order_reset_done)
+    val hasCustomOrder = order.isNotEmpty()
+    // One button with two jobs, so remote focus stays on it when the list turns on or off.
+    val offerUse = texts.explicit != null && !hasCustomOrder
+    val notes = listOfNotNull(texts.explicit?.let { if (hasCustomOrder) it.on else it.off }) + texts.notes
 
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         SubPageTopBar(
-            title = qString(R.string.home_row_order_title),
+            title = texts.title,
             onBack = {
                 if (movingRowKey != null) {
                     val canceled = movingRowKey
@@ -223,16 +390,13 @@ internal fun HomeRowOrderSubPage(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = qString(R.string.home_row_order_hide_note),
-                    color = LumaTextSecondary,
-                    fontSize = 12.sp
-                )
-                Text(
-                    text = qString(R.string.home_row_order_cw_fixed_note),
-                    color = LumaTextSecondary,
-                    fontSize = 11.5.sp
-                )
+                notes.forEachIndexed { index, note ->
+                    Text(
+                        text = note,
+                        color = LumaTextSecondary,
+                        fontSize = if (index == 0) 12.sp else 11.5.sp
+                    )
+                }
                 if (isTv && displayedRows.size > 1) {
                     Text(
                         text = qString(R.string.home_row_order_tv_hint),
@@ -249,12 +413,14 @@ internal fun HomeRowOrderSubPage(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     HomeRowOrderActionPill(
-                        label = qString(R.string.home_row_order_reset_btn),
-                        icon = Icons.Default.RestartAlt,
-                        enabled = hasCustomOrder && movingRowKey == null,
+                        label = if (offerUse) texts.explicit!!.use else texts.reset,
+                        icon = if (offerUse) Icons.Default.Check else Icons.Default.RestartAlt,
+                        enabled = movingRowKey == null && (hasCustomOrder || (offerUse && defaultKeys.isNotEmpty())),
                         isCompact = isCompact,
                         modifier = Modifier.focusRequester(resetBtnFocus),
-                        onClick = { showResetDialog = true }
+                        onClick = {
+                            if (offerUse) onUpdateOrder(SourceOrder.merge(defaultKeys, order)) else showResetDialog = true
+                        }
                     )
                 }
             }
@@ -267,7 +433,7 @@ internal fun HomeRowOrderSubPage(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = qString(R.string.home_row_order_empty),
+                    text = texts.empty,
                     color = LumaTextSecondary,
                     fontSize = 13.sp,
                     modifier = Modifier.padding(20.dp)
@@ -295,41 +461,17 @@ internal fun HomeRowOrderSubPage(
                         isMoving = isMoving,
                         isAnyMoving = movingRowKey != null,
                         rowFocusRequester = rowRequester,
-                        onFocused = { screenMemory?.homeRowOrderLastFocusedKey = row.key },
-                        onTvTogglePickUp = {
-                            if (movingRowKey == null) {
-                                movingRowKey = row.key
-                                draftOrder = displayedRows.map { it.key }
-                            } else if (movingRowKey == row.key) {
-                                val finalOrder = draftOrder
-                                movingRowKey = null
-                                draftOrder = null
-                                pendingFocusKey = row.key
-                                if (finalOrder != null) {
-                                    commitOrder(finalOrder)
-                                }
+                        onFocusChanged = { focused ->
+                            if (focused) {
+                                focusedRowKey = row.key
+                                onFocusKey(row.key)
+                            } else if (focusedRowKey == row.key) {
+                                focusedRowKey = null
                             }
                         },
-                        onTvStepUp = {
-                            val cur = draftOrder ?: return@HomeRowOrderItemRow
-                            val pos = cur.indexOf(row.key)
-                            if (pos > 0) {
-                                val next = cur.toMutableList()
-                                next[pos] = next[pos - 1]
-                                next[pos - 1] = row.key
-                                draftOrder = next
-                            }
-                        },
-                        onTvStepDown = {
-                            val cur = draftOrder ?: return@HomeRowOrderItemRow
-                            val pos = cur.indexOf(row.key)
-                            if (pos in 0 until cur.lastIndex) {
-                                val next = cur.toMutableList()
-                                next[pos] = next[pos + 1]
-                                next[pos + 1] = row.key
-                                draftOrder = next
-                            }
-                        },
+                        onTvTogglePickUp = { togglePickUp(row.key) },
+                        isPickingNow = { movingRowKey != null },
+                        onTvStep = ::stepMovingRow,
                         onPhoneMoveUp = {
                             if (index > 0) {
                                 val next = displayedRows.map { it.key }.toMutableList()
@@ -347,13 +489,13 @@ internal fun HomeRowOrderSubPage(
                             }
                         },
                         onMoveToTop = {
-                            if (index > 0) {
-                                val next = displayedRows.map { it.key }.toMutableList()
-                                next.removeAt(index)
-                                next.add(0, row.key)
-                                screenMemory?.homeRowOrderLastFocusedKey = row.key
+                            val keys = currentKeys()
+                            if (keys.indexOf(row.key) > 0) {
+                                // The button leaves with the move, so focus goes to the row first.
+                                runCatching { rowRequester.requestFocus() }
+                                onFocusKey(row.key)
                                 pendingFocusKey = row.key
-                                commitOrder(next)
+                                commitOrder(listOf(row.key) + (keys - row.key))
                             }
                         }
                     )
@@ -375,14 +517,14 @@ internal fun HomeRowOrderSubPage(
             containerColor = palette.surfaceElevated,
             title = {
                 Text(
-                    text = qString(R.string.home_row_order_reset_confirm_title),
+                    text = texts.resetTitle,
                     color = LumaTextPrimary,
                     fontWeight = FontWeight.Bold
                 )
             },
             text = {
                 Text(
-                    text = qString(R.string.home_row_order_reset_confirm_body),
+                    text = texts.resetBody,
                     color = LumaTextSecondary,
                     fontSize = 13.sp
                 )
@@ -399,8 +541,8 @@ internal fun HomeRowOrderSubPage(
                         showResetDialog = false
                         movingRowKey = null
                         draftOrder = null
-                        onUpdateHomeRowOrder(emptyList())
-                        onShowToast(resetDoneToast)
+                        onUpdateOrder(emptyList())
+                        onShowToast(texts.resetDone)
                     }
                 )
             },
@@ -428,10 +570,10 @@ private fun HomeRowOrderItemRow(
     isMoving: Boolean,
     isAnyMoving: Boolean,
     rowFocusRequester: FocusRequester,
-    onFocused: () -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
     onTvTogglePickUp: () -> Unit,
-    onTvStepUp: () -> Unit,
-    onTvStepDown: () -> Unit,
+    isPickingNow: () -> Boolean,
+    onTvStep: (Int) -> Unit,
     onPhoneMoveUp: () -> Unit,
     onPhoneMoveDown: () -> Unit,
     onMoveToTop: () -> Unit
@@ -460,15 +602,17 @@ private fun HomeRowOrderItemRow(
             .focusRequester(rowFocusRequester)
             .clip(RoundedCornerShape(14.dp))
             .then(
-                if (isTv && isMoving) {
+                if (isTv) {
+                    // Always attached: an arrow can follow OK before the row is redrawn as moving.
                     Modifier.onPreviewKeyEvent { ev ->
+                        if (!isPickingNow()) return@onPreviewKeyEvent false
                         when (ev.key) {
                             Key.DirectionUp -> {
-                                if (ev.type == KeyEventType.KeyDown) onTvStepUp()
+                                if (ev.type == KeyEventType.KeyDown) onTvStep(-1)
                                 true
                             }
                             Key.DirectionDown -> {
-                                if (ev.type == KeyEventType.KeyDown) onTvStepDown()
+                                if (ev.type == KeyEventType.KeyDown) onTvStep(1)
                                 true
                             }
                             Key.DirectionLeft, Key.DirectionRight -> true
@@ -481,11 +625,12 @@ private fun HomeRowOrderItemRow(
             )
             .then(
                 if (isTv) {
+                    // Every row stays focusable during a move: disabling the focused one drops
+                    // focus out of the page.
                     Modifier.tvClickable(
-                        enabled = !isAnyMoving || isMoving,
                         onFocusChangedState = { focused ->
                             rowFocused = focused
-                            if (focused) onFocused()
+                            onFocusChanged(focused)
                         },
                         onClick = onTvTogglePickUp
                     )
@@ -622,8 +767,8 @@ private fun HomeRowOrderActionPill(
     icon: ImageVector?,
     enabled: Boolean,
     isCompact: Boolean,
-    selected: Boolean = false,
     modifier: Modifier = Modifier,
+    selected: Boolean = false,
     onClick: () -> Unit
 ) {
     val palette = LocalQuernPalette.current

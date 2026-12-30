@@ -1,5 +1,7 @@
 package com.quern.app.player
 
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -19,6 +21,7 @@ internal fun streamHeadersFor(stream: StreamSource, url: String): Map<String, St
     return if (url.toHttpUrlOrNull()?.sameOrigin(server) == true) stream.headers else emptyMap()
 }
 
+@OptIn(UnstableApi::class)
 internal fun createStreamDataSource(client: OkHttpClient, stream: StreamSource): DataSource {
     val upstream = OkHttpDataSource.Factory(client)
     if (stream.headers.isEmpty()) return upstream.createDataSource()

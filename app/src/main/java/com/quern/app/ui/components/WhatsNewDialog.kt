@@ -371,8 +371,8 @@ private fun WhatsNewActionPill(
     label: String,
     isPrimary: Boolean,
     isCompact: Boolean,
-    enabled: Boolean = true,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     val palette = LocalQuernPalette.current

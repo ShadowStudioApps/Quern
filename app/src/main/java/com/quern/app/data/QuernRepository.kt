@@ -89,13 +89,21 @@ class QuernRepository(
         preferredService: SourceOrigin? = null,
         deviceFilter: DeviceSourceFilter = DeviceSourceFilter(),
         preferredAddonId: String? = null
-    ): List<StreamSource> {
+    ): List<StreamSource> = playbackRanking(title, sources, preferredService, deviceFilter, preferredAddonId).sources
+
+    internal suspend fun playbackRanking(
+        title: MediaItem,
+        sources: List<StreamSource>,
+        preferredService: SourceOrigin?,
+        deviceFilter: DeviceSourceFilter,
+        preferredAddonId: String?
+    ): PlaybackRanking {
         val memory = sourceMemoryDao.forTitle(sourceMemoryTitleId(title))
             .associateBy { Triple(it.addonId, it.quality, it.service) }
         val codecStats = codecMemoryStore?.snapshot().orEmpty()
         // Hundreds of sources are matched against several patterns: keep that off the UI thread.
         return withContext(Dispatchers.Default) {
-            rankPlaybackSourcesWithMemory(
+            playbackRankingWithMemory(
                 sources = sources,
                 memory = memory,
                 preferredService = preferredService,
@@ -104,36 +112,6 @@ class QuernRepository(
                 preferredAddonId = preferredAddonId
             )
         }
-    }
-
-    suspend fun explainBestSourceReason(
-        title: MediaItem,
-        chosen: StreamSource,
-        allSources: List<StreamSource>,
-        preferredService: SourceOrigin? = null,
-        deviceFilter: DeviceSourceFilter = DeviceSourceFilter(),
-        preferredAddonId: String? = null
-    ): SourceSelectionReason {
-        val memory = sourceMemoryDao.forTitle(sourceMemoryTitleId(title))
-            .associateBy { Triple(it.addonId, it.quality, it.service) }
-        val result = memory[sourceMemoryKey(chosen)]
-        val baseTitleScore = if (result == null) 0.0 else {
-            (result.successes.toDouble() - result.failures) /
-                (result.successes.toDouble() + result.failures + 2.0)
-        }
-        val titleScore = if (!preferredAddonId.isNullOrBlank() && chosen.addonId == preferredAddonId) {
-            maxOf(baseTitleScore, 0.25)
-        } else {
-            baseTitleScore
-        }
-        return HonestSourceInfo.explainSelectionReason(
-            chosen = chosen,
-            allSources = allSources,
-            titleMemoryScore = titleScore,
-            codecStats = codecMemoryStore?.snapshot().orEmpty(),
-            preferredService = preferredService,
-            deviceFilter = deviceFilter
-        )
     }
 
     fun recordDeviceCodecResult(source: StreamSource, succeeded: Boolean) {
@@ -748,12 +726,7 @@ class QuernRepository(
                 }
             }
 
-            val addonLookupId = when {
-                episodeId != null && !episodeId.startsWith("srv:") -> episodeId
-                !item.imdbId.isNullOrBlank() -> item.imdbId
-                !item.id.startsWith("srv:") && !item.id.startsWith("dav:") -> item.id
-                else -> null
-            }
+            val addonLookupId = playbackAddonLookupId(item, episodeId)
 
             val addonStreamsTask = async {
                 if (addonLookupId != null) {
@@ -1279,12 +1252,7 @@ class QuernRepository(
             }
         }
 
-        val addonLookupId = when {
-            episodeId != null && !episodeId.startsWith("srv:") -> episodeId
-            !item.imdbId.isNullOrBlank() -> item.imdbId
-            !item.id.startsWith("srv:") && !item.id.startsWith("dav:") -> item.id
-            else -> null
-        }
+        val addonLookupId = playbackAddonLookupId(item, episodeId)
 
         val serverJob = launch {
             if (!item.sourceId.isNullOrBlank() && item.origin in setOf(
@@ -1349,13 +1317,23 @@ class QuernRepository(
     )
 }
 
+/** The UI's early-start gate must consider exactly the IDs sent to addons. */
+internal fun playbackAddonLookupId(item: MediaItem, episodeId: String?): String? = when {
+    episodeId != null && !episodeId.startsWith("srv:") -> episodeId
+    !item.imdbId.isNullOrBlank() -> item.imdbId
+    !item.id.startsWith("srv:") && !item.id.startsWith("dav:") -> item.id
+    else -> null
+}
+
 private data class RankedStreamCandidate(
     val source: StreamSource,
+    val titleScore: Double,
     val isSuspect: Boolean,
     val matchesDeviceFilter: Boolean,
     val score: Double,
     val isKnownBad: Boolean,
     val isReady: Boolean,
+    val orderRank: Int,
     val qualityRank: Int
 )
 
@@ -1369,8 +1347,9 @@ private const val KNOWN_BAD_TITLE_SCORE = -0.5
 
 /**
  * Order: placeholders last, then sources outside the device filter. With a preferred quality set,
- * sources known to fail come next, then sources that are not ready, then resolution. Playback
- * history, the series' addon and the debrid service decide between sources that are still equal.
+ * sources known to fail come next, then sources that are not ready, then the user's source order,
+ * then resolution. Playback history, the series' addon and the debrid service decide between
+ * sources that are still equal.
  */
 internal fun rankPlaybackSourcesWithMemory(
     sources: List<StreamSource>,
@@ -1379,9 +1358,22 @@ internal fun rankPlaybackSourcesWithMemory(
     codecStats: Map<String, CodecStat> = emptyMap(),
     deviceFilter: DeviceSourceFilter = DeviceSourceFilter(),
     preferredAddonId: String? = null
-): List<StreamSource> {
+): List<StreamSource> = playbackRankingWithMemory(
+    sources, memory, preferredService, codecStats, deviceFilter, preferredAddonId
+).sources
+
+internal data class PlaybackRanking(val sources: List<StreamSource>, val reason: SourceSelectionReason?)
+
+internal fun playbackRankingWithMemory(
+    sources: List<StreamSource>,
+    memory: Map<Triple<String, String, String>, SourceMemoryEntity>,
+    preferredService: SourceOrigin? = null,
+    codecStats: Map<String, CodecStat> = emptyMap(),
+    deviceFilter: DeviceSourceFilter = DeviceSourceFilter(),
+    preferredAddonId: String? = null
+): PlaybackRanking {
     val suspectIds = SourceStreamGuard.findSuspectSourceIds(sources)
-    return sources
+    val candidates = sources
         .mapNotNull { source ->
             if (!source.isDirectlyPlayable && !source.needsDebridResolution) return@mapNotNull null
             val result = memory[sourceMemoryKey(source)]
@@ -1394,30 +1386,46 @@ internal fun rankPlaybackSourcesWithMemory(
                 source.addonId == preferredAddonId &&
                 codecScore >= 0.0
             ) 0.35 else 0.0
-            val byQuality = deviceFilter.preferredQuality != null
+            // A chosen order must not put a broken or unready source ahead of one that plays.
+            val byQuality = deviceFilter.preferredQuality != null || deviceFilter.sourceOrder.isNotEmpty()
             RankedStreamCandidate(
                 source = source,
+                titleScore = titleScore,
                 isSuspect = source.id in suspectIds,
                 matchesDeviceFilter = HonestSourceInfo.matchesDeviceFilter(source, deviceFilter),
                 score = titleScore + codecScore + addonBoost,
                 isKnownBad = byQuality &&
                     (codecScore < KNOWN_BAD_CODEC_SCORE || titleScore <= KNOWN_BAD_TITLE_SCORE),
                 isReady = !byQuality || HonestSourceInfo.isReady(source),
+                orderRank = SourceOrder.rank(source, deviceFilter.sourceOrder),
                 qualityRank = HonestSourceInfo.qualityRank(source, deviceFilter)
             )
         }
-        .sortedWith(
-            compareBy<RankedStreamCandidate> { it.isSuspect }
-                .thenBy { !it.matchesDeviceFilter }
-                .thenBy { it.isKnownBad }
-                .thenBy { !it.isReady }
-                .thenBy { it.qualityRank }
-                .thenByDescending { it.score }
-                .thenByDescending { !preferredAddonId.isNullOrBlank() && it.source.addonId == preferredAddonId }
-                .thenByDescending { it.source.origin == preferredService }
-                .thenByDescending { it.source.isCached }
-        )
-        .map { it.source }
+    fun comparator(useOrder: Boolean) = compareBy<RankedStreamCandidate> { it.isSuspect }
+        .thenBy { !it.matchesDeviceFilter }
+        .thenBy { it.isKnownBad }
+        .thenBy { !it.isReady }
+        .thenBy { if (useOrder) it.orderRank else 0 }
+        .thenBy { it.qualityRank }
+        .thenByDescending { it.score }
+        .thenByDescending { !preferredAddonId.isNullOrBlank() && it.source.addonId == preferredAddonId }
+        .thenByDescending { it.source.origin == preferredService }
+        .thenByDescending { it.source.isCached }
+
+    val sorted = candidates.sortedWith(comparator(useOrder = true))
+    val ranked = sorted.map { it.source }
+    val best = sorted.firstOrNull { !it.isSuspect } ?: return PlaybackRanking(ranked, null)
+    // Compare the same candidates in their original arrival order, changing only the order criterion.
+    val orderDecided = deviceFilter.sourceOrder.isNotEmpty() &&
+        candidates.minWithOrNull(comparator(useOrder = false)) !== best
+    val preferred = !preferredAddonId.isNullOrBlank() && best.source.addonId == preferredAddonId
+    val reason = HonestSourceInfo.explainSelectionReason(
+        chosen = best.source, allSources = sources,
+        titleMemoryScore = if (preferred) maxOf(best.titleScore, 0.25) else best.titleScore,
+        codecStats = codecStats, preferredService = preferredService, deviceFilter = deviceFilter,
+        orderDecided = orderDecided
+    )
+    return PlaybackRanking(ranked, reason)
 }
 
 internal suspend fun cleanupSuspectSourceMemoryEntries(sourceMemoryDao: SourceMemoryDao): Int {

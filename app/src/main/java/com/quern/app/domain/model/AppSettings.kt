@@ -389,6 +389,11 @@ data class AppSettings(
     val stillWatchingEnabled: Boolean = true,
     val stillWatchingEpisodes: Int = 3,
     val preferredQuality: PreferredQuality = PreferredQuality.HIGHEST,
+    /**
+     * The user's own order of playback sources. Null was never set; empty was set back to
+     * automatic, which other devices of the same class need to hear about.
+     */
+    val sourceOrder: List<String>? = null,
     val maxResolutionCap: MaxResolutionCap = MaxResolutionCap.UNLIMITED,
     val hideDolbyVision: Boolean = false,
     val hideRemux: Boolean = false,

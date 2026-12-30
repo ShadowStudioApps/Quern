@@ -23,7 +23,9 @@ data class DeviceSourceFilter(
     val hideRemux: Boolean = false,
     val cachedOnly: Boolean = false,
     /** Orders sources by resolution. Never filters, so it does not count towards [isActive]. */
-    val preferredQuality: PreferredQuality? = null
+    val preferredQuality: PreferredQuality? = null,
+    /** The user's own order of addons and servers (see [SourceOrder]). Never filters. */
+    val sourceOrder: List<String> = emptyList()
 ) {
     val isActive: Boolean
         get() = maxResolutionCap != MaxResolutionCap.UNLIMITED ||
@@ -37,6 +39,7 @@ enum class SourceSelectionReason {
     PREFERRED_CACHED,
     DEVICE_COMPATIBLE,
     CACHED_BEST_QUALITY,
+    YOUR_ORDER,
     BEST_AVAILABLE
 }
 
@@ -189,8 +192,10 @@ object HonestSourceInfo {
         titleMemoryScore: Double,
         codecStats: Map<String, CodecStat>,
         preferredService: SourceOrigin?,
-        deviceFilter: DeviceSourceFilter
+        deviceFilter: DeviceSourceFilter,
+        orderDecided: Boolean = false
     ): SourceSelectionReason {
+        if (orderDecided) return SourceSelectionReason.YOUR_ORDER
         if (titleMemoryScore > 0.05) return SourceSelectionReason.WORKED_BEFORE
         val hadIncompatibleAlternative = allSources.any { other ->
             other.id != chosen.id && (

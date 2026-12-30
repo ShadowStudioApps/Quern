@@ -39,7 +39,7 @@ class ReleaseNotifier(private val context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             ?: return ReleaseAlertHelper.ReleaseNotificationResult.FAILED
         val systemEnabled = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) manager.areNotificationsEnabled() else true
+            manager.areNotificationsEnabled()
         }.getOrDefault(true)
 
         val todayEpisodes = OutTodayPolicy.filterEpisodesForTodayNotification(outTodayEpisodes, todayIso)
@@ -80,8 +80,9 @@ class ReleaseNotifier(private val context: Context) {
                     }
                 } else {
                     val firstLabel = firstEpisode?.seriesItem?.title ?: eligibleItems.first().title
-                    context.getString(
-                        R.string.notif_released_today_body_multi,
+                    context.resources.getQuantityString(
+                        R.plurals.notif_released_today_body_multi,
+                        eligibleItems.size - 1,
                         firstLabel,
                         eligibleItems.size - 1
                     )

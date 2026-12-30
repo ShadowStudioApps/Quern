@@ -36,10 +36,10 @@
     <application
         android:name=".QuernApplication"
         android:allowBackup="false"
+        android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:banner="@drawable/prism_tv_banner_glossy"
         android:icon="@mipmap/ic_launcher_amoled"
-        android:roundIcon="@mipmap/ic_launcher_amoled"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.Quern"
@@ -96,7 +96,6 @@
             android:exported="true"
             android:banner="@drawable/prism_tv_banner_platinum"
             android:icon="@mipmap/ic_launcher_gray"
-            android:roundIcon="@mipmap/ic_launcher_gray"
             android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -116,7 +115,6 @@
             android:exported="true"
             android:banner="@drawable/prism_tv_banner_glossy"
             android:icon="@mipmap/ic_launcher_amoled"
-            android:roundIcon="@mipmap/ic_launcher_amoled"
             android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -136,7 +134,6 @@
             android:exported="true"
             android:banner="@drawable/prism_tv_banner_ocean"
             android:icon="@mipmap/ic_launcher_ocean"
-            android:roundIcon="@mipmap/ic_launcher_ocean"
             android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -156,7 +153,6 @@
             android:exported="true"
             android:banner="@drawable/prism_tv_banner_aurora"
             android:icon="@mipmap/ic_launcher_aurora"
-            android:roundIcon="@mipmap/ic_launcher_aurora"
             android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -176,7 +172,6 @@
             android:exported="true"
             android:banner="@drawable/prism_tv_banner_sunset"
             android:icon="@mipmap/ic_launcher_sunset"
-            android:roundIcon="@mipmap/ic_launcher_sunset"
             android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -196,7 +191,6 @@
             android:exported="true"
             android:banner="@drawable/prism_tv_banner_emerald"
             android:icon="@mipmap/ic_launcher_emerald"
-            android:roundIcon="@mipmap/ic_launcher_emerald"
             android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -216,7 +210,6 @@
             android:exported="true"
             android:banner="@drawable/prism_tv_banner_rosegold"
             android:icon="@mipmap/ic_launcher_rosegold"
-            android:roundIcon="@mipmap/ic_launcher_rosegold"
             android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>

@@ -38,30 +38,21 @@
     <string name="common_ok">حسناً</string>
 
     <!-- 7 Top-Level Settings Groups -->
-    <string name="group_addons">الإضافات</string>
-    <string name="group_addons_desc">التثبيت بالرابط أو QR، فحص الحالة، الترتيب، وإظهار الكتالوجات</string>
     <string name="group_addons_desc_phone">التثبيت بالرابط، فحص الحالة، الترتيب، وإظهار الكتالوجات</string>
-    <string name="group_appearance">المظهر</string>
-    <string name="group_appearance_desc">السمة، الشريط الجانبي، لون التمييز، الخلفية، التخطيط، اللغة، وأيقونة التطبيق</string>
-    <string name="group_home">الرئيسية والتخطيط</string>
-    <string name="group_home_desc">البانر العلوي، بطاقات البوسترات، التسميات، ومتابعة المشاهدة</string>
     <string name="group_playback">التشغيل</string>
     <string name="group_playback_desc">محرك المشغل، اللغات، الترجمة، السرعة، الأبعاد، تخطي العلامات، والتخزين المؤقت</string>
     <string name="group_services">الخدمات</string>
-    <string name="group_accounts">الحسابات والمزامنة</string>
-    <string name="group_system">النظام</string>
-    <string name="group_system_desc">التخزين والكاش، التشخيص، قناة التحديث، التراخيص، وحول التطبيق</string>
 
     <!-- Section 1: Addons -->
     <string name="addons_install_btn">إضافة رابط</string>
-    <string name="addons_url_placeholder">اضغط OK لإدخال رابط الإضافة (https://.../manifest.json)</string>
+    <string name="addons_url_placeholder">اضغط OK لإدخال رابط الإضافة</string>
     <string name="addons_dialog_title">إضافة رابط إضافة Stremio</string>
     <string name="addons_dialog_tip">الصق رابط manifest.json أو stremio:// أو امسح رمز QR من هاتفك.</string>
     <string name="addons_check_all">فحص جميع الإضافات</string>
     <string name="addons_checking">جاري الفحص…</string>
     <string name="addons_refresh_btn">تحديث الإضافات</string>
     <string name="addons_refreshing">جاري التحديث…</string>
-    <string name="addons_refreshed_toast">تم تحديث %1$d من %2$d إضافات</string>
+    <string name="addons_refreshed_toast">الإضافات المحدّثة: %1$d من %2$d</string>
     <string name="addons_refresh_empty_toast">لا توجد إضافات مثبتة لتحديثها</string>
     <string name="addons_installed_count">الإضافات المثبتة (%1$d)</string>
     <string name="addons_empty_state">لا توجد إضافات مثبتة. أضف رابط manifest.json أو امسح رمز QR من هاتفك.</string>
@@ -82,10 +73,6 @@
     <string name="appearance_sidebar_title">الشريط الجانبي</string>
     <string name="appearance_sidebar_always">ظاهر دائماً</string>
     <string name="appearance_sidebar_auto_hide">إخفاء تلقائي</string>
-    <string name="appearance_accent_title">اللون المميز (Accent)</string>
-    <string name="appearance_accent_help">تغيير لون التحديد والتركيز بشكل مستقل عن الثيم.</string>
-    <string name="appearance_nav_title">نمط شريط التنقل</string>
-    <string name="appearance_nav_help">اختر بين شريط جانبي دائم أو مخفي تلقائياً أو شريط علوي.</string>
     <string name="appearance_font_title">الخط وحجم النص</string>
     <string name="appearance_font_help">تعديل نوع الخط وحجمه للوضوح على التلفاز والهاتف.</string>
     <string name="appearance_lang_title">اللغة</string>
@@ -134,16 +121,11 @@
     <string name="playback_audio_boost_help">يرفع مستوى الصوت المنخفض بمقدار +6 dB عبر Android LoudnessEnhancer (رفع للصوت وليس موازنة ديناميكية). معطّل افتراضياً.</string>
 
     <!-- Section 5: Services -->
-    <string name="services_notice">لا يحتوي Quern على أي خدمات أو مفاتيح أو روابط مدمجة. جميع المفاتيح مشفّرة داخل Android Keystore.</string>
     <string name="services_debrid_title">خدمات Debrid</string>
-    <string name="services_debrid_desc">TorBox و Real-Debrid و AllDebrid و Premiumize (بمفاتيحك الخاصة)</string>
     <string name="services_media_servers_title">سيرفرات الميديا الخاصة</string>
-    <string name="services_media_servers_desc">Jellyfin و Emby و Plex و WebDAV (بعناوين سيرفراتك الخاصة)</string>
 
     <!-- Section 6: Accounts & Sync -->
     <string name="accounts_tracking_title">البيانات والتتبع (TMDB و Trakt)</string>
-    <string name="accounts_cloud_title">المزامنة السحابية والكود المحمول</string>
-    <string name="accounts_profiles_title">ملفات المستخدمين وقفل PIN</string>
 
     <!-- Section 7: System -->
     <string name="system_storage_title">التخزين والكاش</string>
@@ -173,9 +155,9 @@
     <string name="servers_hub_eyebrow">مركز الاتصالات</string>
     <string name="servers_hub_title">السيرفرات والخدمات السحابية</string>
     <string name="servers_stat_debrid">ديبريد</string>
-    <string name="servers_stat_active">%1$d نشط</string>
+    <string name="servers_stat_active">النشطة: %1$d</string>
     <string name="servers_stat_servers">السيرفرات</string>
-    <string name="servers_stat_linked">%1$d متصل</string>
+    <string name="servers_stat_linked">المرتبطة: %1$d</string>
     <string name="servers_stat_sync">المزامنة</string>
     <string name="servers_tab_debrid">سحابة Debrid</string>
     <string name="servers_tab_media">سيرفرات الميديا</string>
@@ -184,7 +166,7 @@
     <string name="servers_desc_emby">سجّل الدخول بعنوان سيرفر Emby وحسابك.</string>
     <string name="servers_desc_plex">سجّل الدخول بسيرفر Plex ورمز X-Plex-Token.</string>
     <string name="servers_desc_webdav">اربط أي مجلد وسائط WebDAV أو NAS أو HTTP.</string>
-    <string name="servers_connected_count">%1$d متصل</string>
+    <string name="servers_connected_count">المتصلة: %1$d</string>
     <string name="servers_connected_header">سيرفرات الميديا المتصلة</string>
     <string name="servers_signed_in_as">متصل باسم %1$s</string>
     <string name="servers_verify_save">تحقق وحفظ</string>
@@ -220,8 +202,6 @@
     <string name="servers_field_password">كلمة المرور (اختياري)</string>
     <string name="servers_test_connect">اختبار واتصال</string>
 
-    <string name="account_stremio_json_backup_title">الاستيراد من نسخة احتياطية أو حساب Stremio</string>
-    <string name="account_stremio_json_backup_desc">استورد إضافاتك ومكتبتك وسجل المشاهدة من حساب Stremio أو نسخة JSON احتياطية (تُقبل النسخ الاحتياطية بصيغة JSON من التطبيقات المتوافقة مع Stremio؛ متاح أيضاً عبر %1$s/#import).</string>
     <string name="account_sync_stremio_btn">مزامنة من Stremio</string>
     <string name="account_import_json_backup_btn">استيراد نسخة JSON</string>
     <string name="account_stremio_dialog_title">مزامنة حساب Stremio</string>
@@ -255,12 +235,7 @@
     <string name="profile_avatar_custom_url_apply">استخدام الرابط</string>
     <string name="profile_avatar_custom_url_clear">مسح الرابط</string>
     <string name="profile_avatar_custom_url_invalid">يجب أن يبدأ الرابط بـ https:// ويحتوي على نطاق صالح</string>
-    <string name="profile_background_label">الخلفية</string>
     <string name="profile_choose_background">اختر خلفية</string>
-    <string name="profile_bg_crystal_onyx">أونيكس</string>
-    <string name="profile_bg_crystal_silver">فضي</string>
-    <string name="profile_bg_crystal_slate">سليت</string>
-    <string name="profile_bg_crystal_sapphire">ياقوت أزرق</string>
     <string name="profile_bg_crystal_aurora">الشفق</string>
     <string name="profile_bg_crystal_amber">الغروب</string>
     <string name="profile_bg_crystal_ruby">ياقوت أحمر</string>
@@ -283,7 +258,6 @@
     <string name="profile_create_btn">إنشاء</string>
     <string name="profile_pin_wrong">الرمز غير صحيح، حاول مجدداً</string>
     <string name="profile_pin_locked_out">محاولات كثيرة خاطئة — انتظر %1$d ثانية</string>
-    <string name="profile_delete_cd">حذف البروفايل</string>
     <string name="a11y_main_profile">الملف الرئيسي</string>
     <string name="profile_edit_name">تعديل الاسم</string>
     <string name="profile_lock_action">قفل</string>
@@ -296,8 +270,6 @@
     <string name="profile_add_new_row">إضافة ملف جديد</string>
 
     <!-- شاشة البحث -->
-    <string name="search_title">البحث الشامل</string>
-    <string name="search_subtitle">يبحث عبر إضافات Stremio و TMDB و Jellyfin و Emby و Plex و WebDAV</string>
     <string name="search_placeholder">ابحث عن الأفلام والمسلسلات في إضافاتك…</string>
     <string name="search_button">بحث</string>
     <string name="search_no_results">لا توجد نتائج لـ «%1$s».</string>
@@ -312,7 +284,14 @@
     <string name="library_tab_webdav">ملفات WebDAV</string>
     <string name="library_empty_favorites">لا توجد عناصر في المفضلة بعد.</string>
     <string name="library_empty_cloud">لا توجد ملفات سحابية. اربط TorBox أو Real-Debrid أو AllDebrid أو Premiumize من الإعدادات ← الخدمات.</string>
-    <string name="debrid_days_left">باقي %1$d يوم</string>
+    <plurals name="debrid_days_left">
+        <item quantity="zero">باقي %1$d يوم</item>
+        <item quantity="one">باقي يوم واحد</item>
+        <item quantity="two">باقي يومين</item>
+        <item quantity="few">باقي %1$d أيام</item>
+        <item quantity="many">باقي %1$d يومًا</item>
+        <item quantity="other">باقي %1$d يوم</item>
+    </plurals>
     <string name="debrid_expires_today">ينتهي اليوم</string>
     <string name="debrid_expired">منتهي</string>
     <string name="debrid_queue_section">طابور الملفات غير المكاش (%1$d)</string>
@@ -326,7 +305,14 @@
     <string name="notif_released_today_channel">إصدارات اليوم</string>
     <string name="notif_released_today_title">نزل اليوم في Quern</string>
     <string name="notif_released_today_body_single">%1$s نزل اليوم.</string>
-    <string name="notif_released_today_body_multi">%1$s و %2$d عناوين أخرى نزلت اليوم.</string>
+    <plurals name="notif_released_today_body_multi">
+        <item quantity="zero">صدر اليوم %1$s</item>
+        <item quantity="one">صدر اليوم %1$s وعنوان آخر.</item>
+        <item quantity="two">صدر اليوم %1$s وعنوانان آخران.</item>
+        <item quantity="few">صدر اليوم %1$s و%2$d عناوين أخرى.</item>
+        <item quantity="many">صدر اليوم %1$s و%2$d عنوانًا آخر.</item>
+        <item quantity="other">صدر اليوم %1$s و%2$d عنوان آخر.</item>
+    </plurals>
     <string name="notif_released_today_episode_single">الحلقة %1$s من %2$s صدرت اليوم.</string>
     <string name="out_today_new_badge">جديد</string>
     <string name="cw_new_episode_badge">جديد · %1$s</string>
@@ -346,8 +332,8 @@
     <string name="detail_spoiler_hidden">تم إخفاء الحرق</string>
     <string name="detail_previously_on_title">سابقاً في %1$s</string>
     <string name="player_paused_badge">متوقف مؤقتاً</string>
-    <string name="player_starting_stream">جاري بدء التشغيل...</string>
-    <string name="player_buffering">جاري التحميل...</string>
+    <string name="player_starting_stream">جاري بدء التشغيل…</string>
+    <string name="player_buffering">جاري التحميل…</string>
     <string name="player_segment_recap">ملخص</string>
     <string name="player_segment_intro">المقدمة</string>
     <string name="player_segment_credits">الشارة</string>
@@ -372,7 +358,6 @@
     <string name="detail_remove_favorite">إزالة من المفضلة</string>
     <string name="detail_watch_trailer">الإعلان التشويقي</string>
     <string name="detail_play">تشغيل</string>
-    <string name="detail_play_count">تشغيل (%1$d)</string>
     <string name="detail_resume_time">استمرار • %1$s</string>
     <string name="addons_phone_qr_btn">إعداد عبر QR الهاتف</string>
     <string name="detail_movie_origin">فيلم • %1$s</string>
@@ -393,8 +378,6 @@
     <string name="detail_mark_series_unwatched">تمييز المسلسل كغير مُشاهَد</string>
     <string name="card_action_open_details">فتح التفاصيل</string>
     <string name="card_action_remove_cw">إزالة من متابعة المشاهدة</string>
-    <string name="detail_trailer_chip">إعلان</string>
-    <string name="detail_official_trailer">الإعلان الرسمي</string>
     <string name="detail_series_details">تفاصيل المسلسل</string>
     <string name="detail_movie_details">تفاصيل الفيلم</string>
     <string name="detail_release_info">الإصدار</string>
@@ -403,13 +386,17 @@
     <string name="detail_director">الإخراج</string>
     <string name="detail_available_sources">المصادر المتاحة</string>
     <string name="detail_resolving">جاري التحميل…</string>
-    <string name="detail_streams_count">%1$d مصدر</string>
     <string name="detail_subtitles">الترجمة</string>
-    <string name="detail_subtitles_languages">%1$d لغة</string>
+    <plurals name="detail_subtitles_languages">
+        <item quantity="zero">لا توجد لغات</item>
+        <item quantity="one">لغة واحدة</item>
+        <item quantity="two">لغتان</item>
+        <item quantity="few">%1$d لغات</item>
+        <item quantity="many">%1$d لغة</item>
+        <item quantity="other">%1$d لغة</item>
+    </plurals>
     <string name="detail_filter_all">الكل</string>
     <string name="detail_filter_cached">⚡ فوري</string>
-    <string name="detail_active_sources_count">المصادر النشطة • %1$d مصدر</string>
-    <string name="detail_filtered_sources_count">%1$s • %2$d مصدر</string>
     <string name="episode_short_tag">م%1$d ح%2$d</string>
     <string name="season_short_tag">م%1$d</string>
     <string name="episode_only_tag">ح%1$d</string>
@@ -437,7 +424,14 @@
         <item quantity="many">%1$s • %2$d مصدرًا</item>
         <item quantity="other">%1$s • %2$d مصدر</item>
     </plurals>
-    <string name="detail_subtitles_ready">%1$d ترجمة جاهزة</string>
+    <plurals name="detail_subtitles_ready">
+        <item quantity="zero">لا توجد ترجمات جاهزة</item>
+        <item quantity="one">ترجمة واحدة جاهزة</item>
+        <item quantity="two">ترجمتان جاهزتان</item>
+        <item quantity="few">%1$d ترجمات جاهزة</item>
+        <item quantity="many">%1$d ترجمة جاهزة</item>
+        <item quantity="other">%1$d ترجمة جاهزة</item>
+    </plurals>
     <string name="detail_fetching_streams">جاري جلب المصادر من الإضافات و Debrid والسيرفرات…</string>
     <string name="detail_no_matching_streams">لا توجد مصادر مطابقة لهذا الفلتر.</string>
     <string name="detail_resolve_via_debrid">فتح عبر Debrid</string>
@@ -455,7 +449,7 @@
     <string name="playback_device_filter_title">فلتر المصادر (لهذا الجهاز)</string>
     <string name="playback_device_filter_help">يُنزّل المصادر غير المتوافقة أو الضخمة في الترتيب على هذا الجهاز مع إبقائها متاحة للاختيار عند الحاجة.</string>
     <string name="playback_device_filter_max_res">أقصى دقة</string>
-    <string name="playback_device_filter_hide_dv">تجنّب Dolby Vision</string>
+    <string name="playback_device_filter_hide_dv">تجنّب %1$s</string>
     <string name="playback_device_filter_hide_remux">تجنّب ملفات REMUX الضخمة</string>
     <string name="playback_device_filter_cached_only">تفضيل المصادر الجاهزة (كاش) فقط</string>
     <!-- حساب Quern (سيرفر Shadow Studio) -->
@@ -490,7 +484,6 @@
     <string name="qa_delete_confirm_body">هذا يحذف حسابك والبيانات المتزامنة نهائياً ويمسح بيانات الحساب من هذا الجهاز. ما يمكن التراجع عنه.</string>
     <string name="qa_delete_confirm_btn">احذف نهائياً</string>
     <string name="qa_working">جاري التنفيذ…</string>
-    <string name="qa_not_signed_in">غير مسجّل</string>
     <string name="qa_msg_signed_in">تم تسجيل الدخول. هذا التلفزيون صار مربوط بحسابك.</string>
     <string name="qa_msg_signed_in_phone">تم تسجيل الدخول. هذا الجهاز صار مربوطاً بحسابك.</string>
     <string name="qa_msg_signed_up">انعمل الحساب وتم تسجيل الدخول.</string>
@@ -499,7 +492,7 @@
     <string name="qa_msg_signed_out">تم تسجيل الخروج ومسح بيانات الحساب من هذا الجهاز.</string>
     <string name="qa_msg_deleted">انحذف الحساب.</string>
     <string name="qa_err_invalid_email">الإيميل مكتوب غلط.</string>
-    <string name="qa_err_weak_password">كلمة السر لازم تكون %1$d أحرف على الأقل.</string>
+    <string name="qa_err_weak_password">الحد الأدنى لطول كلمة المرور: %1$d</string>
     <string name="qa_err_wrong">الإيميل أو كلمة السر غلط.</string>
     <string name="qa_err_not_confirmed">أكّد إيميلك أول (افتح الرابط اللي أرسلناه)، وبعدين سجّل دخول.</string>
     <string name="qa_err_rate">محاولات كثيرة. انتظر كم دقيقة وجرّب مرة ثانية.</string>
@@ -598,7 +591,6 @@
     <string name="link_tv_scan_camera_error">تعذّر تشغيل الكاميرا. أغلق الماسح لاستخدام الاكتشاف التلقائي أو العنوان اليدوي.</string>
     <string name="addons_empty_state_phone">لا توجد إضافات مثبتة. الصق رابط manifest.json أو stremio:// أعلاه للبدء.</string>
     <string name="addons_dialog_tip_phone">الصق رابط Stremio v3 manifest.json أو stremio://.</string>
-    <string name="account_stremio_json_backup_desc_phone">استورد إضافاتك المثبتة مباشرة من حساب Stremio أو من نسخة JSON احتياطية.</string>
     <string name="account_json_backup_dialog_desc_phone">الصق النسخة الاحتياطية بصيغة JSON أدناه لاستيراد الإضافات والمفضلة وسجل المشاهدة.</string>
     <string name="home_qr_sign_in">سجّل الدخول أو أنشئ حساباً</string>
     <string name="home_qr_sign_in_steps">امسح الرمز بكاميرا هاتفك. يجب أن يكون هاتفك مسجّلاً الدخول في Quern.</string>
@@ -610,22 +602,18 @@
     <string name="player_still_watching_body">سيتوقف التشغيل خلال %1$d ثانية في حال عدم الاستجابة.</string>
     <string name="player_still_watching_keep">متابعة المشاهدة</string>
     <string name="player_still_watching_stop">إيقاف</string>
-    <string name="player_skip_timings_title">توقيت التخطي (لكل المسلسل)</string>
-    <string name="player_skip_timings_subtitle">حدده مرة واحدة لهذا المسلسل ليُطبّق على جميع الحلقات. الوقت الحالي: %1$s</string>
-    <string name="player_skip_recap_label">الملخص</string>
-    <string name="player_skip_intro_label">المقدمة</string>
-    <string name="player_skip_outro_label">بداية الشارة (الحلقة التالية)</string>
-    <string name="player_skip_set_start">تحديد البداية</string>
-    <string name="player_skip_set_end">تحديد النهاية</string>
-    <string name="player_skip_outro_here">تبدأ من هنا</string>
-    <string name="player_skip_not_set">غير محدد</string>
-    <string name="player_skip_outro_last">آخر %1$s</string>
     <string name="player_skip_recap_button">تخطي الملخص</string>
     <string name="player_skipped_recap">تم تخطي الملخص</string>
-    <string name="a11y_skip_timings">توقيت التخطي لهذا المسلسل</string>
     <string name="playback_still_watching_label">السؤال إن كنت ما زلت تشاهد</string>
     <string name="playback_still_watching_count_label">اسأل بعد عدد الحلقات المتتالية</string>
-    <string name="playback_still_watching_episodes">%1$d حلقات</string>
+    <plurals name="playback_still_watching_episodes">
+        <item quantity="zero">لا توجد حلقات</item>
+        <item quantity="one">حلقة واحدة</item>
+        <item quantity="two">حلقتان</item>
+        <item quantity="few">%1$d حلقات</item>
+        <item quantity="many">%1$d حلقة</item>
+        <item quantity="other">%1$d حلقة</item>
+    </plurals>
     <string name="player_switching_source">جاري التبديل لمصدر آخر…</string>
     <string name="player_switch_source">تبديل المصدر</string>
     <string name="player_switch_source_title">تبديل المصدر</string>
@@ -646,10 +634,6 @@
     <string name="player_info_buffer">المخزن المؤقت · %1$s ث  |  الإطارات المفقودة · %2$s</string>
     <string name="player_info_source">المصدر · %1$s</string>
     <string name="home_row_order_title">ترتيب صفوف الرئيسية</string>
-    <string name="home_row_order_desc">رتّب كل صف ظاهر في الشاشة الرئيسية بحرية مع إمكانية المزج بين الإضافات وTMDB وخوادم الوسائط.</string>
-    <string name="home_row_order_open_btn">ترتيب الصفوف</string>
-    <string name="home_row_order_summary_default">الترتيب الافتراضي • %1$d صفوف ظاهرة</string>
-    <string name="home_row_order_summary_custom">ترتيب مخصّص • %1$d صفوف ظاهرة</string>
     <string name="home_row_order_hide_note">لإخفاء أي صف، استخدم الإعدادات &gt; الإضافات &gt; ظهور قوائم الصفحة الرئيسية.</string>
     <string name="home_row_order_cw_fixed_note">صف متابعة المشاهدة يبقى أولاً دائماً.</string>
     <string name="home_row_order_tv_hint">اضغط OK على أي صف لالتقاطه، و ↑/↓ لتحريكه، و OK لتثبيته، أو رجوع للإلغاء.</string>
@@ -716,14 +700,9 @@
     <string name="home_hero_details">التفاصيل</string>
     <string name="search_everywhere_title">البحث في كل المصادر</string>
     <string name="library_favorites_tab_label">المفضلة</string>
-    <string name="settings_account_sync_group">الحساب والمزامنة</string>
-    <string name="settings_account_sync_desc">مزامنة حساب Quern، الخدمات، كود النسخ الاحتياطي، والاستيراد</string>
     <string name="settings_addons_catalogs_group">الإضافات والكتالوجات</string>
     <string name="settings_subtitles_group">الترجمة</string>
-    <string name="settings_subtitles_desc">اللغة الافتراضية، حجم النص، اللون، الخلفية، وإزاحة التوقيت</string>
-    <string name="settings_profiles_group">البروفايلات</string>
     <string name="settings_profiles_desc">تبديل البروفايلات، والصور الرمزية، وأقفال PIN، وسجل المشاهدة</string>
-    <string name="settings_home_appearance_group">الرئيسية والمظهر</string>
     <string name="settings_seek_step">خطوة التقديم والترجيع</string>
     <string name="settings_seconds">%1$d ث</string>
     <string name="settings_show_rating_badges">إظهار شارات التقييم</string>
@@ -765,7 +744,7 @@
     <string name="settings_portable_code_help">انسخ الإعدادات وروابط الإضافات المفعّلة باستخدام رمز محمول.</string>
     <string name="collections_title">المجموعات</string>
     <string name="collections_manage">إدارة المجموعات</string>
-    <string name="collections_summary">%1$d مجموعات · %2$d مجلدات</string>
+    <string name="collections_summary">المجموعات: %1$d · المجلدات: %2$d</string>
     <string name="collections_new">مجموعة جديدة</string>
     <string name="collections_folders">المجلدات</string>
     <string name="collections_new_folder">مجلد جديد</string>
@@ -868,10 +847,9 @@
     <string name="player_line_sync_addon_only">تعمل مع ترجمة الإضافات فقط</string>
     <string name="player_watch_credits">مشاهدة الشارة</string>
     <string name="player_up_next_in">الحلقة التالية (%1$d)</string>
-    <string name="player_up_next">الحلقة التالية</string>
     <string name="player_track_numbered">المسار %1$d</string>
     <string name="hero_view_details">عرض التفاصيل</string>
-    <string name="addons_catalogs_count_badge">%1$d/%2$d كتالوج</string>
+    <string name="addons_catalogs_count_badge">الكتالوجات: %1$d/%2$d</string>
     <string name="plugins_err_load_repo">تعذر تحميل المستودع</string>
     <string name="plugins_err_update_failed">فشل التحديث</string>
     <string name="plugins_err_invalid_manifest">ملف تعريف المستودع غير صالح</string>
@@ -948,4 +926,19 @@
     <string name="companion_confirm_sync_import">استيراد كود مزامنة</string>
     <string name="companion_confirm_sync_export">إظهار كود المزامنة</string>
     <string name="companion_confirm_server_remove">إزالة خادم وسائط</string>
+    <string name="source_order_title">ترتيب مصادر التشغيل</string>
+    <string name="source_order_help">اختر أي إضافة أو خادم يظهر ويشتغل أولاً.</string>
+    <string name="source_order_note">تظهر المصادر وتشتغل بهذا الترتيب. ترتيبك يسبق الجودة.</string>
+    <string name="source_order_others_note">البلجنات وأي شيء غير مذكور هنا يأتي بعدها.</string>
+    <string name="source_order_kind_addon">إضافة</string>
+    <string name="source_order_kind_server">خادم وسائط</string>
+    <string name="source_order_automatic">تلقائي (الجودة أولاً)</string>
+    <string name="source_order_reset_title">الرجوع إلى التلقائي؟</string>
+    <string name="source_order_reset_body">ستُختار المصادر حسب الجودة من جديد.</string>
+    <string name="source_order_reset_done">رجع ترتيب المصادر إلى التلقائي</string>
+    <string name="source_order_empty">ثبّت إضافة توفّر مصادر، أو اربط خادم وسائط.</string>
+    <string name="stream_reason_your_order">حسب ترتيبك</string>
+    <string name="source_order_use">استخدم هذا الترتيب</string>
+    <string name="source_order_on">مفعّل: يُستخدم ترتيبك الآن.</string>
+    <string name="source_order_off">غير مفعّل: تُختار المصادر حسب الجودة. حرّك صفاً، أو اضغط استخدم هذا الترتيب.</string>
 </resources>

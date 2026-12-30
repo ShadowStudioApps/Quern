@@ -7,6 +7,7 @@ import com.quern.app.data.local.SecureVault
 import com.quern.app.domain.model.CatalogRow
 import com.quern.app.domain.model.MediaDetail
 import com.quern.app.domain.model.MediaItem
+import com.quern.app.data.SourceOrder
 import com.quern.app.domain.model.MediaServerConfig
 import com.quern.app.domain.model.MediaServerType
 import com.quern.app.domain.model.StreamSource
@@ -170,7 +171,9 @@ class MediaServerManager(
 
     suspend fun getStreams(serverId: String, itemId: String): List<StreamSource> {
         val srv = getServerById(serverId) ?: return emptyList()
-        return clientFor(srv.type).getStreams(srv, itemId)
+        return clientFor(srv.type).getStreams(srv, itemId).map {
+            it.copy(sourceOrderKey = SourceOrder.serverKey(srv))
+        }
     }
 
     suspend fun browseWebDav(serverId: String, directoryUrl: String? = null): List<WebDavEntry> {

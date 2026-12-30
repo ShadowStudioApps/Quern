@@ -1,6 +1,7 @@
 package com.quern.app.data.addons
 
 import com.quern.app.data.PosterArtworkResolver
+import com.quern.app.data.SourceOrder
 import com.quern.app.data.awaitDiscoverPage
 import com.quern.app.data.cancellable
 import com.quern.app.data.runSuspendCatching
@@ -249,6 +250,7 @@ class StremioAddonClient(
                 }
                 body?.let { text ->
                     val parsed = json.decodeFromString<StremioStreamResponse>(text)
+                    val installation = SourceOrder.addonKey(addon)
                     parsed.streams.mapIndexedNotNull { idx, dto ->
                         val playableUrl = dto.url?.takeIf { it.isNotBlank() }
                         val hash = dto.infoHash?.takeIf { it.isNotBlank() }
@@ -266,7 +268,8 @@ class StremioAddonClient(
                             )
                         }
                         StreamSource(
-                            id = "${addon.manifest.id}_${id}_$idx",
+                            id = "${installation}_${id}_$idx",
+                            sourceOrderKey = installation,
                             title = headerName.replace('\n', ' ').trim(),
                             subtitle = rawTitle.trim(),
                             url = playableUrl,

@@ -37,7 +37,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -725,8 +724,9 @@ internal fun PluginsEditor(
             val trimmed = base.trimEnd('/')
             "$trimmed/?tab=addons"
         }
-        val qrBitmapState by produceState<Bitmap?>(initialValue = null, key1 = qrUrl) {
-            value = qrUrl?.let { url ->
+        var qrBitmapState by remember(qrUrl) { mutableStateOf<Bitmap?>(null) }
+        LaunchedEffect(qrUrl) {
+            qrBitmapState = qrUrl?.let { url ->
                 withContext(Dispatchers.Default) { renderPluginQrBitmap(url, 320) }
             }
         }

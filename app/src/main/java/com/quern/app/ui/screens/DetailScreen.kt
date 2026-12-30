@@ -1993,7 +1993,7 @@ fun DetailScreen(
                                 } else {
                                     qPlural(R.plurals.detail_streams_count, state.streams.size, state.streams.size)
                                 }
-                                val valSubtitles = qString(R.string.detail_subtitles_languages, state.subtitles.size)
+                                val valSubtitles = qPlural(R.plurals.detail_subtitles_languages, state.subtitles.size, state.subtitles.size)
 
                                 val rows = buildList {
                                     item.year?.takeIf { it.isNotBlank() }?.let { add(labelRelease to it) }
@@ -2236,7 +2236,7 @@ private fun StreamsPanelCard(
                 }
                 if (subtitlesCount > 0) {
                     Text(
-                        text = qString(R.string.detail_subtitles_ready, subtitlesCount),
+                        text = qPlural(R.plurals.detail_subtitles_ready, subtitlesCount, subtitlesCount),
                         color = LumaGreen,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
@@ -2649,10 +2649,10 @@ private fun DetailFilterPill(
 private fun StreamSourceCard(
     stream: StreamSource,
     isResolving: Boolean,
+    modifier: Modifier = Modifier,
     isSuspect: Boolean = false,
     recommendedReason: SourceSelectionReason? = null,
     outsideDeviceFilter: Boolean = false,
-    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val palette = LocalQuernPalette.current
@@ -2666,6 +2666,7 @@ private fun StreamSourceCard(
             SourceSelectionReason.PREFERRED_CACHED -> qString(R.string.stream_reason_preferred_cached)
             SourceSelectionReason.DEVICE_COMPATIBLE -> qString(R.string.stream_reason_device_compatible)
             SourceSelectionReason.CACHED_BEST_QUALITY -> qString(R.string.stream_reason_cached_best)
+            SourceSelectionReason.YOUR_ORDER -> qString(R.string.stream_reason_your_order)
             SourceSelectionReason.BEST_AVAILABLE -> qString(R.string.stream_reason_best_available)
         }
     }

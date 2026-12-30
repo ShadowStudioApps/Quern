@@ -568,11 +568,11 @@ fun currentQuernLayout(override: UiModeOverride = UiModeOverride.AUTO): QuernLay
 }
 
 @Composable
-internal fun compactTouchTarget(): Modifier =
+internal fun Modifier.compactTouchTarget(): Modifier =
     if (LocalQuernLayout.current == QuernLayoutClass.COMPACT) {
-        Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+        sizeIn(minWidth = 48.dp, minHeight = 48.dp)
     } else {
-        Modifier
+        this
     }
 
 @Composable
@@ -598,7 +598,7 @@ internal fun QuernFocusTextButton(
                     )
                 }
             } else Modifier
-        ).then(compactTouchTarget()),
+        ).compactTouchTarget(),
         content = content
     )
 }
@@ -966,7 +966,7 @@ fun LumaHeroBanner(
                                     color = if (refFocused) palette.focusRing else LumaGlassBorder
                                 ),
                                 modifier = Modifier
-                                    .then(compactTouchTarget()).size(30.dp)
+                                    .compactTouchTarget().size(30.dp)
                                     .focusProperties { down = activePrimaryCtaDestination() }
                                     .clip(CircleShape)
                                     .tvClickable(
@@ -1455,6 +1455,7 @@ internal fun HomeEdgeScrolling(
 fun LumaMediaCarouselRow(
     row: CatalogRow,
     isTv: Boolean,
+    modifier: Modifier = Modifier,
     cardSize: CardSizePreset = CardSizePreset.STANDARD,
     cardShape: CardShapePreset = CardShapePreset.PORTRAIT,
     cardCorner: CardCornerPreset = CardCornerPreset.ROUNDED,
@@ -1477,7 +1478,6 @@ fun LumaMediaCarouselRow(
     restoreNonce: Int = 0,
     isVisible: Boolean = true,
     onRestoreConsumed: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
 ) {
     val palette = LocalQuernPalette.current
     val startPad = QuernHomeSpacing.contentStartPadding(isTv)
@@ -1641,6 +1641,7 @@ fun LumaMediaCarouselRow(
 @Composable
 fun LumaPosterCard(
     item: MediaItem,
+    modifier: Modifier = Modifier,
     cardSize: CardSizePreset = CardSizePreset.STANDARD,
     cardShape: CardShapePreset = CardShapePreset.PORTRAIT,
     cardCorner: CardCornerPreset = CardCornerPreset.ROUNDED,
@@ -1652,7 +1653,6 @@ fun LumaPosterCard(
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
     onFocused: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val palette = LocalQuernPalette.current

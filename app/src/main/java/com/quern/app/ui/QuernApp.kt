@@ -964,7 +964,7 @@ fun QuernApp(
                                                         account = accountUi(),
                                                         titleRes = R.string.home_qr_sign_in,
                                                         stepsRes = R.string.home_qr_sign_in_steps,
-                                                        refreshModifier = Modifier.focusRequester(refreshRequester)
+                                                        refreshRequester = refreshRequester
                                                     )
                                                 },
                                                 addonQr = {
@@ -1380,11 +1380,8 @@ fun QuernApp(
                             currentTab = QuernTab.SEARCH
                         },
                         onDebugTestFailover = if (com.quern.app.BuildConfig.DEBUG) {
-                            val fixtureId = context.resources.getIdentifier("debug_failover_url", "string", context.packageName)
-                            if (fixtureId == 0) null else {
-                                { onNoPlayable ->
-                                    viewModel.debugPlayWithBrokenFirstSource(context.getString(fixtureId), onNoPlayable)
-                                }
+                            { onNoPlayable ->
+                                viewModel.debugPlayWithBrokenFirstSource(context.getString(R.string.debug_failover_url), onNoPlayable)
                             }
                         } else {
                             null
@@ -1459,7 +1456,7 @@ fun QuernApp(
         val inputModeManager = androidx.compose.ui.platform.LocalInputModeManager.current
         CompositionLocalProvider(LocalHomeAmbientBackdrop provides homeAmbientBackdrop) {
         if (layoutClass != QuernLayoutClass.COMPACT) {
-            var handledSidebarFocusSignal by remember { mutableStateOf(0) }
+    var handledSidebarFocusSignal by remember { mutableIntStateOf(0) }
             var contentHasFocus by remember { mutableStateOf(false) }
             val homeBackTarget = HomeBackRoutingPolicy.resolveTarget(
                 showingDetail = showingDetail,
@@ -1960,9 +1957,9 @@ fun QuernTvTopNavBar(
 @Composable
 fun QuernFloatingPhoneDock(
     currentTab: QuernTab,
+    modifier: Modifier = Modifier,
     hasSettingsUpdateDot: Boolean = false,
     onSelectTab: (QuernTab) -> Unit,
-    modifier: Modifier = Modifier
 ) {
     val palette = LocalQuernPalette.current
     Surface(

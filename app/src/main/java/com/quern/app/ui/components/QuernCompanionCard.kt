@@ -72,10 +72,10 @@ fun QuernCompanionSignInCard(
     url: String,
     session: CompanionSessionState,
     onRefreshSession: () -> Unit,
+    modifier: Modifier = Modifier,
     onBindServer: () -> Unit = {},
     onUnbindServer: () -> Unit = {},
     compactVertical: Boolean = false,
-    modifier: Modifier = Modifier,
     titleRes: Int = R.string.companion_card_title
 ) {
     if (!isTvHardware(LocalContext.current)) return

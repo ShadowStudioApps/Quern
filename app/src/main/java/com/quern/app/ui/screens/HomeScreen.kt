@@ -2019,7 +2019,7 @@ private fun EmptyHomeActions(
 
                     Box(
                         modifier = Modifier
-                            .then(compactTouchTarget()).size(40.dp)
+                            .compactTouchTarget().size(40.dp)
                             .clip(CircleShape)
                             .background(if (refreshFocused) palette.accent else palette.surfaceElevated)
                             .border(

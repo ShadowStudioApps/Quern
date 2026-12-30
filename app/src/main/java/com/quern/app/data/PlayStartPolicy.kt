@@ -11,6 +11,12 @@ internal object PlayStartPolicy {
     const val LOWER_QUALITY_GRACE_MS = 4_000L
     private const val POLL_MS = 100L
 
+    fun alternatives(
+        ranked: List<StreamSource>, chosenId: String, playingUrl: String?, failedIds: Set<String> = emptySet()
+    ): List<StreamSource> = ranked.filter {
+        it.id != chosenId && it.id !in failedIds && (it.url == null || it.url != playingUrl)
+    }
+
     /**
      * The series' preferred addon while it has not answered yet, else null. Once it has, a better
      * quality from another addon may start early.
@@ -21,12 +27,18 @@ internal object PlayStartPolicy {
     /**
      * Only a source that needs no debrid resolution (hash sources are cache-checked once every
      * addon is in), looks like a real file, and comes from the series' preferred addon if it has one.
+     * With a source order set, [requiredSourceKey] is its first entry for this title and replaces
+     * the series' addon.
      */
-    fun canStartEarly(best: StreamSource?, preferredAddonId: String?): Boolean =
+    fun canStartEarly(best: StreamSource?, preferredAddonId: String?, requiredSourceKey: String? = null): Boolean =
         best != null &&
             best.isDirectlyPlayable &&
             (best.sizeBytes != null || best.qualityBadges.isNotEmpty() || best.origin in HonestSourceInfo.serverOrigins) &&
-            (preferredAddonId == null || best.addonId == preferredAddonId)
+            if (requiredSourceKey != null) {
+                SourceOrder.keyOf(best) == requiredSourceKey
+            } else {
+                preferredAddonId == null || best.addonId == preferredAddonId
+            }
 
     /** Returns once loading finished, or once an early start stayed possible for the grace period. */
     suspend fun await(

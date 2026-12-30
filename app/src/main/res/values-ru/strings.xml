@@ -38,23 +38,14 @@
     <string name="common_ok">ОК</string>
 
     <!-- 7 Top-Level Settings Groups -->
-    <string name="group_addons">Аддоны</string>
-    <string name="group_addons_desc">Установка по URL или QR, проверка статуса, порядок и видимость каталогов</string>
     <string name="group_addons_desc_phone">Установка по URL, проверка статуса, порядок и видимость каталогов</string>
-    <string name="group_appearance">Оформление</string>
-    <string name="group_appearance_desc">Тема, боковая панель, акцент, фон, макет, язык и значок приложения</string>
-    <string name="group_home">Главная и вид</string>
-    <string name="group_home_desc">Главный баннер, карточки постеров, подписи и «Продолжить просмотр»</string>
     <string name="group_playback">Плеер</string>
     <string name="group_playback_desc">Движок плеера, языки, субтитры, скорость, формат, пропуск и буфер</string>
     <string name="group_services">Сервисы</string>
-    <string name="group_accounts">Аккаунт и синхр.</string>
-    <string name="group_system">Система</string>
-    <string name="group_system_desc">Хранилище и кэш, диагностика, обновления, лицензии и сведения</string>
 
     <!-- Section 1: Addons -->
     <string name="addons_install_btn">Добавить URL</string>
-    <string name="addons_url_placeholder">Нажмите ОК, чтобы ввести URL манифеста (https://.../manifest.json)</string>
+    <string name="addons_url_placeholder">Нажмите ОК, чтобы ввести URL манифеста</string>
     <string name="addons_dialog_title">Добавить URL аддона Stremio</string>
     <string name="addons_dialog_tip">Вставьте ссылку Stremio v3 manifest.json или stremio://, либо отсканируйте QR-код с телефона.</string>
     <string name="addons_check_all">Проверить все</string>
@@ -82,10 +73,6 @@
     <string name="appearance_sidebar_title">Боковая панель</string>
     <string name="appearance_sidebar_always">Всегда видна</string>
     <string name="appearance_sidebar_auto_hide">Автоскрытие</string>
-    <string name="appearance_accent_title">Акцентный цвет</string>
-    <string name="appearance_accent_help">Задаёт цвет выделения и рамки фокуса независимо от темы.</string>
-    <string name="appearance_nav_title">Стиль навигации</string>
-    <string name="appearance_nav_help">Выберите постоянную боковую панель, скрываемую панель или верхнюю строку.</string>
     <string name="appearance_font_title">Шрифт и масштаб текста</string>
     <string name="appearance_font_help">Настройте шрифт и размер текста для экранов ТВ и телефона.</string>
     <string name="appearance_lang_title">Язык</string>
@@ -134,16 +121,11 @@
     <string name="playback_audio_boost_help">Усиливает тихие дорожки на +6 дБ через Android LoudnessEnhancer (усиление громкости, не нормализация). По умолчанию выкл.</string>
 
     <!-- Section 5: Services -->
-    <string name="services_notice">Quern поставляется без преднастроенных сервисов, ключей и URL. Все данные шифруются в Android Keystore.</string>
     <string name="services_debrid_title">Сервисы Debrid</string>
-    <string name="services_debrid_desc">TorBox, Real-Debrid, AllDebrid и Premiumize (ваши API-ключи)</string>
     <string name="services_media_servers_title">Личные медиасерверы</string>
-    <string name="services_media_servers_desc">Jellyfin, Emby, Plex и WebDAV (адреса ваших серверов)</string>
 
     <!-- Section 6: Accounts & Sync -->
     <string name="accounts_tracking_title">Метаданные и трекинг (TMDB и Trakt)</string>
-    <string name="accounts_cloud_title">Облачная синхронизация и код</string>
-    <string name="accounts_profiles_title">Профили и блокировка PIN</string>
 
     <!-- Section 7: System -->
     <string name="system_storage_title">Хранилище и кэш</string>
@@ -220,8 +202,6 @@
     <string name="servers_field_password">Пароль (необязательно)</string>
     <string name="servers_test_connect">Тест и вход</string>
 
-    <string name="account_stremio_json_backup_title">Импорт из копии или аккаунта Stremio</string>
-    <string name="account_stremio_json_backup_desc">Импортируйте аддоны, библиотеку и прогресс просмотра из аккаунта Stremio или копии JSON (поддерживаются копии JSON из других Stremio-совместимых приложений; также доступно по адресу %1$s/#import).</string>
     <string name="account_sync_stremio_btn">Синхр. из Stremio</string>
     <string name="account_import_json_backup_btn">Импорт копии JSON</string>
     <string name="account_stremio_dialog_title">Синхронизация с аккаунтом Stremio</string>
@@ -255,12 +235,7 @@
     <string name="profile_avatar_custom_url_apply">Применить</string>
     <string name="profile_avatar_custom_url_clear">Очистить</string>
     <string name="profile_avatar_custom_url_invalid">Ссылка должна начинаться с https:// и содержать корректный хост</string>
-    <string name="profile_background_label">Фон</string>
     <string name="profile_choose_background">Выбрать фон</string>
-    <string name="profile_bg_crystal_onyx">Onyx</string>
-    <string name="profile_bg_crystal_silver">Silver</string>
-    <string name="profile_bg_crystal_slate">Slate</string>
-    <string name="profile_bg_crystal_sapphire">Sapphire</string>
     <string name="profile_bg_crystal_aurora">Aurora</string>
     <string name="profile_bg_crystal_amber">Sunset</string>
     <string name="profile_bg_crystal_ruby">Ruby</string>
@@ -283,7 +258,6 @@
     <string name="profile_create_btn">Создать</string>
     <string name="profile_pin_wrong">Неверный PIN, попробуйте ещё раз</string>
     <string name="profile_pin_locked_out">Слишком много попыток — подождите %1$d с</string>
-    <string name="profile_delete_cd">Удалить профиль</string>
     <string name="a11y_main_profile">Основной профиль</string>
     <string name="profile_edit_name">Изменить имя</string>
     <string name="profile_lock_action">Заблокировать</string>
@@ -296,8 +270,6 @@
     <string name="profile_add_new_row">Добавить профиль</string>
 
     <!-- Search Screen -->
-    <string name="search_title">Поиск везде</string>
-    <string name="search_subtitle">Ищет в аддонах Stremio, TMDB, Jellyfin, Emby, Plex и WebDAV</string>
     <string name="search_placeholder">Поиск фильмов и сериалов по аддонам…</string>
     <string name="search_button">Найти</string>
     <string name="search_no_results">По запросу \"%1$s\" ничего не найдено.</string>
@@ -312,7 +284,12 @@
     <string name="library_tab_webdav">Файлы WebDAV</string>
     <string name="library_empty_favorites">В избранном пока пусто.</string>
     <string name="library_empty_cloud">Облачные файлы не найдены. Подключите TorBox, Real-Debrid, AllDebrid или Premiumize в Настройки → Сервисы.</string>
-    <string name="debrid_days_left">Осталось дней: %1$d</string>
+    <plurals name="debrid_days_left">
+        <item quantity="one">Остался %1$d день</item>
+        <item quantity="few">Осталось %1$d дня</item>
+        <item quantity="many">Осталось %1$d дней</item>
+        <item quantity="other">Осталось %1$d дней</item>
+    </plurals>
     <string name="debrid_expires_today">Истекает сегодня</string>
     <string name="debrid_expired">Истёк</string>
     <string name="debrid_queue_section">Без кэша / загрузка (%1$d)</string>
@@ -326,7 +303,12 @@
     <string name="notif_released_today_channel">Вышло сегодня</string>
     <string name="notif_released_today_title">Новинки в Quern сегодня</string>
     <string name="notif_released_today_body_single">Сегодня вышло: %1$s.</string>
-    <string name="notif_released_today_body_multi">Сегодня вышли %1$s и ещё %2$d.</string>
+    <plurals name="notif_released_today_body_multi">
+        <item quantity="one">Сегодня вышли %1$s и ещё %2$d новинка.</item>
+        <item quantity="few">Сегодня вышли %1$s и ещё %2$d новинки.</item>
+        <item quantity="many">Сегодня вышли %1$s и ещё %2$d новинок.</item>
+        <item quantity="other">Сегодня вышли %1$s и ещё %2$d новинок.</item>
+    </plurals>
     <string name="notif_released_today_episode_single">%1$s сериала «%2$s» уже вышла.</string>
     <string name="out_today_new_badge">Новое</string>
     <string name="cw_new_episode_badge">Новое · %1$s</string>
@@ -346,8 +328,8 @@
     <string name="detail_spoiler_hidden">Спойлер скрыт</string>
     <string name="detail_previously_on_title">Ранее в «%1$s»</string>
     <string name="player_paused_badge">Пауза</string>
-    <string name="player_starting_stream">Запуск потока...</string>
-    <string name="player_buffering">Буферизация...</string>
+    <string name="player_starting_stream">Запуск потока…</string>
+    <string name="player_buffering">Буферизация…</string>
     <string name="player_segment_recap">Повтор</string>
     <string name="player_segment_intro">Заставка</string>
     <string name="player_segment_credits">Титры</string>
@@ -372,7 +354,6 @@
     <string name="detail_remove_favorite">Убрать из избранного</string>
     <string name="detail_watch_trailer">Трейлер</string>
     <string name="detail_play">Смотреть</string>
-    <string name="detail_play_count">Смотреть (%1$d)</string>
     <string name="detail_resume_time">Продолжить • %1$s</string>
     <string name="addons_phone_qr_btn">QR с телефона</string>
     <string name="detail_movie_origin">Фильм • %1$s</string>
@@ -393,8 +374,6 @@
     <string name="detail_mark_series_unwatched">Снять отметку с сериала</string>
     <string name="card_action_open_details">Подробнее</string>
     <string name="card_action_remove_cw">Убрать из «Продолжить»</string>
-    <string name="detail_trailer_chip">Трейлер</string>
-    <string name="detail_official_trailer">ОФИЦИАЛЬНЫЙ ТРЕЙЛЕР</string>
     <string name="detail_series_details">О сериале</string>
     <string name="detail_movie_details">О фильме</string>
     <string name="detail_release_info">О релизе</string>
@@ -403,13 +382,15 @@
     <string name="detail_director">Режиссёр</string>
     <string name="detail_available_sources">Доступные источники</string>
     <string name="detail_resolving">Подготовка…</string>
-    <string name="detail_streams_count">Потоки: %1$d</string>
     <string name="detail_subtitles">Субтитры</string>
-    <string name="detail_subtitles_languages">Языков: %1$d</string>
+    <plurals name="detail_subtitles_languages">
+        <item quantity="one">%1$d язык</item>
+        <item quantity="few">%1$d языка</item>
+        <item quantity="many">%1$d языков</item>
+        <item quantity="other">%1$d языков</item>
+    </plurals>
     <string name="detail_filter_all">Все</string>
     <string name="detail_filter_cached">⚡ Кэш</string>
-    <string name="detail_active_sources_count">Источники • потоков: %1$d</string>
-    <string name="detail_filtered_sources_count">%1$s • потоков: %2$d</string>
     <string name="episode_short_tag">S%1$dE%2$d</string>
     <string name="season_short_tag">S%1$d</string>
     <string name="episode_only_tag">E%1$d</string>
@@ -431,7 +412,12 @@
         <item quantity="many">%1$s • %2$d источников</item>
         <item quantity="other">%1$s • %2$d источника</item>
     </plurals>
-    <string name="detail_subtitles_ready">Субтитров готово: %1$d</string>
+    <plurals name="detail_subtitles_ready">
+        <item quantity="one">Готова %1$d дорожка субтитров</item>
+        <item quantity="few">Готовы %1$d дорожки субтитров</item>
+        <item quantity="many">Готово %1$d дорожек субтитров</item>
+        <item quantity="other">Готово %1$d дорожек субтитров</item>
+    </plurals>
     <string name="detail_fetching_streams">Поиск потоков в аддонах, Debrid и на серверах…</string>
     <string name="detail_no_matching_streams">Нет подходящих потоков для этого фильтра.</string>
     <string name="detail_resolve_via_debrid">Открыть через Debrid</string>
@@ -449,7 +435,7 @@
     <string name="playback_device_filter_title">Фильтр источников (это устройство)</string>
     <string name="playback_device_filter_help">Понижает несовместимые или слишком тяжёлые источники, оставляя их доступными для выбора.</string>
     <string name="playback_device_filter_max_res">Макс. разрешение</string>
-    <string name="playback_device_filter_hide_dv">Избегать Dolby Vision</string>
+    <string name="playback_device_filter_hide_dv">Избегать %1$s</string>
     <string name="playback_device_filter_hide_remux">Избегать REMUX (огромные файлы)</string>
     <string name="playback_device_filter_cached_only">Предпочитать только кэш</string>
     <!-- Quern account (Shadow Studio server) -->
@@ -484,7 +470,6 @@
     <string name="qa_delete_confirm_body">Это навсегда удалит ваш аккаунт и синхронизированные данные, а также очистит данные аккаунта на этом устройстве. Действие необратимо.</string>
     <string name="qa_delete_confirm_btn">Удалить навсегда</string>
     <string name="qa_working">Выполнение…</string>
-    <string name="qa_not_signed_in">Вход не выполнен</string>
     <string name="qa_msg_signed_in">Вход выполнен. Этот ТВ привязан к вашему аккаунту.</string>
     <string name="qa_msg_signed_in_phone">Вход выполнен. Это устройство привязано к вашему аккаунту.</string>
     <string name="qa_msg_signed_up">Аккаунт создан, вход выполнен.</string>
@@ -493,7 +478,7 @@
     <string name="qa_msg_signed_out">Выход выполнен. Данные аккаунта удалены с этого устройства.</string>
     <string name="qa_msg_deleted">Аккаунт удалён.</string>
     <string name="qa_err_invalid_email">Некорректный адрес эл. почты.</string>
-    <string name="qa_err_weak_password">Пароль должен содержать не менее %1$d символов.</string>
+    <string name="qa_err_weak_password">Минимальная длина пароля: %1$d</string>
     <string name="qa_err_wrong">Неверная почта или пароль.</string>
     <string name="qa_err_not_confirmed">Сначала подтвердите почту (откройте ссылку из письма), затем войдите.</string>
     <string name="qa_err_rate">Слишком много попыток. Подождите несколько минут и повторите.</string>
@@ -592,7 +577,6 @@
     <string name="link_tv_scan_camera_error">Не удалось запустить камеру. Закройте сканер для поиска по Wi-Fi или ручного ввода адреса.</string>
     <string name="addons_empty_state_phone">Аддоны не установлены. Вставьте URL manifest.json или stremio:// выше, чтобы начать.</string>
     <string name="addons_dialog_tip_phone">Вставьте URL Stremio v3 manifest.json или stremio://.</string>
-    <string name="account_stremio_json_backup_desc_phone">Импортируйте установленные аддоны напрямую из аккаунта Stremio или копии JSON.</string>
     <string name="account_json_backup_dialog_desc_phone">Вставьте копию JSON ниже для импорта аддонов, избранного и прогресса просмотра.</string>
     <string name="home_qr_sign_in">Войти или создать аккаунт</string>
     <string name="home_qr_sign_in_steps">Отсканируйте камерой телефона. На телефоне должен быть выполнен вход в Quern.</string>
@@ -604,22 +588,16 @@
     <string name="player_still_watching_body">Воспроизведение остановится через %1$d с без ответа.</string>
     <string name="player_still_watching_keep">Смотреть дальше</string>
     <string name="player_still_watching_stop">Стоп</string>
-    <string name="player_skip_timings_title">Метки пропуска (весь сериал)</string>
-    <string name="player_skip_timings_subtitle">Задаётся один раз для сериала и действует на все серии. Текущее время: %1$s</string>
-    <string name="player_skip_recap_label">Повтор</string>
-    <string name="player_skip_intro_label">Заставка</string>
-    <string name="player_skip_outro_label">Начало титров (следующая серия)</string>
-    <string name="player_skip_set_start">Начало</string>
-    <string name="player_skip_set_end">Конец</string>
-    <string name="player_skip_outro_here">Начинается здесь</string>
-    <string name="player_skip_not_set">Не задано</string>
-    <string name="player_skip_outro_last">Последние %1$s</string>
     <string name="player_skip_recap_button">Пропустить повтор</string>
     <string name="player_skipped_recap">Повтор пропущен</string>
-    <string name="a11y_skip_timings">Метки пропуска для сериала</string>
     <string name="playback_still_watching_label">Спрашивать «Вы ещё смотрите?»</string>
     <string name="playback_still_watching_count_label">Спрашивать после серий подряд</string>
-    <string name="playback_still_watching_episodes">Серий: %1$d</string>
+    <plurals name="playback_still_watching_episodes">
+        <item quantity="one">%1$d серия</item>
+        <item quantity="few">%1$d серии</item>
+        <item quantity="many">%1$d серий</item>
+        <item quantity="other">%1$d серий</item>
+    </plurals>
     <string name="player_switching_source">Смена источника…</string>
     <string name="player_switch_source">Сменить источник</string>
     <string name="player_switch_source_title">Сменить источник</string>
@@ -640,10 +618,6 @@
     <string name="player_info_buffer">Буфер · %1$s с  |  Пропущено кадров · %2$s</string>
     <string name="player_info_source">Источник · %1$s</string>
     <string name="home_row_order_title">Порядок рядов на главной</string>
-    <string name="home_row_order_desc">Настройте порядок каждого видимого ряда на главной, смешивая аддоны, TMDB и медиасерверы.</string>
-    <string name="home_row_order_open_btn">Порядок рядов</string>
-    <string name="home_row_order_summary_default">По умолчанию • видимых рядов: %1$d</string>
-    <string name="home_row_order_summary_custom">Свой порядок • видимых рядов: %1$d</string>
     <string name="home_row_order_hide_note">Чтобы скрыть ряд, откройте Настройки &gt; Аддоны &gt; Видимость каталогов на главной.</string>
     <string name="home_row_order_cw_fixed_note">Ряд «Продолжить просмотр» всегда остаётся первым.</string>
     <string name="home_row_order_tv_hint">Нажмите ОК на ряде для захвата, ↑/↓ для перемещения, ОК для фиксации или Назад для отмены.</string>
@@ -692,11 +666,11 @@
     <string name="toast_tmdb_auth_failed">Ошибка авторизации TMDB</string>
     <string name="toast_trakt_device_code">Откройте %1$s и введите код: %2$s</string>
     <string name="toast_trakt_auth_failed">Ошибка входа Trakt</string>
-    <string name="toast_activation_pending">Ожидание активации...</string>
+    <string name="toast_activation_pending">Ожидание активации…</string>
     <string name="toast_trakt_disconnected">Trakt отключён</string>
-    <string name="toast_stremio_syncing">Синхронизация со Stremio...</string>
+    <string name="toast_stremio_syncing">Синхронизация со Stremio…</string>
     <string name="toast_stremio_failed">Ошибка синхронизации Stremio</string>
-    <string name="toast_backup_importing">Импорт копии...</string>
+    <string name="toast_backup_importing">Импорт копии…</string>
     <string name="toast_backup_import_failed">Ошибка импорта копии</string>
     <string name="profile_pin_migration_pending">Обновление защиты PIN профиля…</string>
     <string name="profile_pin_migration_retry">Не удалось обновить PIN профиля. Попробуйте снова.</string>
@@ -710,14 +684,9 @@
     <string name="home_hero_details">Подробнее</string>
     <string name="search_everywhere_title">Поиск везде</string>
     <string name="library_favorites_tab_label">Избранное</string>
-    <string name="settings_account_sync_group">Аккаунт и синхр.</string>
-    <string name="settings_account_sync_desc">Синхронизация Quern, сервисы, код копии и импорт</string>
     <string name="settings_addons_catalogs_group">Аддоны и каталоги</string>
     <string name="settings_subtitles_group">Субтитры</string>
-    <string name="settings_subtitles_desc">Язык по умолчанию, размер, цвет, фон и смещение времени</string>
-    <string name="settings_profiles_group">Профили</string>
     <string name="settings_profiles_desc">Смена профилей, аватары, PIN-коды и история просмотров</string>
-    <string name="settings_home_appearance_group">Главная и вид</string>
     <string name="settings_seek_step">Шаг перемотки</string>
     <string name="settings_seconds">%1$d с</string>
     <string name="settings_show_rating_badges">Показывать рейтинги</string>
@@ -862,7 +831,6 @@
     <string name="player_line_sync_addon_only">Работает только с субтитрами из дополнений</string>
     <string name="player_watch_credits">Смотреть титры</string>
     <string name="player_up_next_in">Следующая серия (%1$d)</string>
-    <string name="player_up_next">Следующая серия</string>
     <string name="player_track_numbered">Дорожка %1$d</string>
     <string name="hero_view_details">Подробнее</string>
     <string name="addons_catalogs_count_badge">Каталоги: %1$d/%2$d</string>
@@ -942,4 +910,19 @@
     <string name="companion_confirm_sync_import">Импортировать код синхронизации</string>
     <string name="companion_confirm_sync_export">Показать код синхронизации</string>
     <string name="companion_confirm_server_remove">Удалить медиасервер</string>
+    <string name="source_order_title">Порядок источников</string>
+    <string name="source_order_help">Выберите, какой аддон или сервер показывать и запускать первым.</string>
+    <string name="source_order_note">Источники показываются и запускаются в этом порядке. Ваш порядок важнее качества.</string>
+    <string name="source_order_others_note">Плагины и всё, чего нет в списке, идут после.</string>
+    <string name="source_order_kind_addon">Аддон</string>
+    <string name="source_order_kind_server">Медиасервер</string>
+    <string name="source_order_automatic">Автоматически (сначала качество)</string>
+    <string name="source_order_reset_title">Вернуться к автоматическому?</string>
+    <string name="source_order_reset_body">Источники снова будут выбираться по качеству.</string>
+    <string name="source_order_reset_done">Порядок источников снова автоматический</string>
+    <string name="source_order_empty">Установите аддон с источниками или подключите медиасервер.</string>
+    <string name="stream_reason_your_order">Ваш порядок</string>
+    <string name="source_order_use">Использовать этот порядок</string>
+    <string name="source_order_on">Включено: используется ваш порядок.</string>
+    <string name="source_order_off">Выключено: источники выбираются по качеству. Переместите строку или нажмите Использовать этот порядок.</string>
 </resources>

@@ -211,8 +211,8 @@ fun UserProfile?.hasCustomBackground(): Boolean {
 @Composable
 fun ProfileBackgroundLayer(
     profile: UserProfile?,
-    palette: QuernPalette = LocalQuernPalette.current,
     modifier: Modifier = Modifier,
+    palette: QuernPalette = LocalQuernPalette.current,
     isTile: Boolean = false
 ) {
     if (palette.amoled) {
@@ -242,8 +242,8 @@ fun ProfileBackgroundLayer(
 fun ProfileBackgroundSurface(
     preset: ProfileBackgroundPreset,
     customUrl: String?,
-    palette: QuernPalette = LocalQuernPalette.current,
     modifier: Modifier = Modifier,
+    palette: QuernPalette = LocalQuernPalette.current,
     isTile: Boolean = false
 ) {
     val context = LocalContext.current

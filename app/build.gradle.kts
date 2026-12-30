@@ -80,6 +80,11 @@ android {
         jvmTarget = "17"
     }
 
+    // The in-app language picker must also work offline after installing a bundle.
+    bundle {
+        language { enableSplit = false }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

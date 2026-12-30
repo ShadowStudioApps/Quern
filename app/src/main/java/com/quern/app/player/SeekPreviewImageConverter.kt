@@ -5,6 +5,7 @@ import android.graphics.ImageFormat
 import android.media.Image
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
+import android.os.Build
 import java.nio.ByteBuffer
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -388,7 +389,7 @@ object SeekPreviewImageConverter {
         val cropH = crop.height().takeIf { it > 0 } ?: image.height
         if (cropW <= 0 || cropH <= 0) return null
 
-        val is10BitP010 = image.format == ImageFormat.YCBCR_P010 ||
+        val is10BitP010 = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && image.format == ImageFormat.YCBCR_P010) ||
             (planes[0].pixelStride >= 2 && image.format != ImageFormat.YUV_420_888)
 
         val (matrix, fullRange, transfer) = resolveColorParams(format, cropH)

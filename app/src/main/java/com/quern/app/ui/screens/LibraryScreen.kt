@@ -87,6 +87,7 @@ import com.quern.app.ui.theme.LocalQuernPalette
 import com.quern.app.ui.theme.LumaGreen
 import com.quern.app.ui.theme.LumaTextPrimary
 import com.quern.app.ui.theme.LumaTextSecondary
+import com.quern.app.ui.theme.qPlural
 import com.quern.app.ui.theme.qString
 
 @Composable
@@ -405,8 +406,8 @@ fun LibraryScreen(
                                             daysLeft == null -> "${acc.type.displayName} • ${acc.plan ?: "Active"}" to LumaGreen
                                             daysLeft < 0 -> "${acc.type.displayName} • ${qString(R.string.debrid_expired)}" to Color(0xFFEF4444)
                                             daysLeft == 0 -> "${acc.type.displayName} • ${qString(R.string.debrid_expires_today)}" to Color(0xFFF59E0B)
-                                            DebridStatusHelper.isExpiringSoon(daysLeft) -> "${acc.type.displayName} • ${qString(R.string.debrid_days_left, daysLeft)}" to Color(0xFFF59E0B)
-                                            else -> "${acc.type.displayName} • ${qString(R.string.debrid_days_left, daysLeft)}" to LumaGreen
+                                            DebridStatusHelper.isExpiringSoon(daysLeft) -> "${acc.type.displayName} • ${qPlural(R.plurals.debrid_days_left, daysLeft, daysLeft)}" to Color(0xFFF59E0B)
+                                            else -> "${acc.type.displayName} • ${qPlural(R.plurals.debrid_days_left, daysLeft, daysLeft)}" to LumaGreen
                                         }
                                         LumaBadgeChip(badgeText, badgeColor)
                                     }

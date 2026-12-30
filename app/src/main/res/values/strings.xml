@@ -1,5 +1,7 @@
 <resources>
     <string name="app_name">Quern</string>
+    <!-- Only the debug build supplies the local failover fixture. -->
+    <string name="debug_failover_url" translatable="false" />
 
     <!-- First-Run Empty Home State (Client-Only) -->
     <string name="first_run_title">Add an Addon to Get Started</string>
@@ -38,30 +40,21 @@
     <string name="common_ok">OK</string>
 
     <!-- 7 Top-Level Settings Groups -->
-    <string name="group_addons">Addons</string>
-    <string name="group_addons_desc">Install by URL or QR, health checks, order, and catalog visibility</string>
     <string name="group_addons_desc_phone">Install by URL, health checks, order, and catalog visibility</string>
-    <string name="group_appearance">Appearance</string>
-    <string name="group_appearance_desc">Theme, sidebar, accent color, background, layout, language, and app icon</string>
-    <string name="group_home">Home &amp; Layout</string>
-    <string name="group_home_desc">Hero spotlight, poster cards, labels, and Continue Watching</string>
     <string name="group_playback">Playback</string>
     <string name="group_playback_desc">Player engine, languages, subtitles, speed, aspect, skip markers, and buffer</string>
     <string name="group_services">Services</string>
-    <string name="group_accounts">Accounts &amp; Sync</string>
-    <string name="group_system">System</string>
-    <string name="group_system_desc">Storage &amp; cache, diagnostics, updates, licenses, and About</string>
 
     <!-- Section 1: Addons -->
     <string name="addons_install_btn">Add Addon URL</string>
-    <string name="addons_url_placeholder">Press OK to enter Addon Manifest URL (https://.../manifest.json)</string>
+    <string name="addons_url_placeholder">Press OK to enter Addon Manifest URL</string>
     <string name="addons_dialog_title">Add Stremio Addon URL</string>
     <string name="addons_dialog_tip">Paste a Stremio v3 manifest.json or stremio:// URL, or scan the QR code from your phone.</string>
     <string name="addons_check_all">Check All Health</string>
     <string name="addons_checking">Checking…</string>
     <string name="addons_refresh_btn">Refresh Addons</string>
     <string name="addons_refreshing">Refreshing…</string>
-    <string name="addons_refreshed_toast">Refreshed %1$d/%2$d addons</string>
+    <string name="addons_refreshed_toast">Addons refreshed: %1$d/%2$d</string>
     <string name="addons_refresh_empty_toast">No addons installed to refresh</string>
     <string name="addons_installed_count">Installed Addons (%1$d)</string>
     <string name="addons_empty_state">No addons installed. Add a manifest.json URL or scan the QR code from your phone.</string>
@@ -82,10 +75,6 @@
     <string name="appearance_sidebar_title">Sidebar</string>
     <string name="appearance_sidebar_always">Always shown</string>
     <string name="appearance_sidebar_auto_hide">Auto-hide</string>
-    <string name="appearance_accent_title">Accent Color</string>
-    <string name="appearance_accent_help">Override the highlight &amp; focus ring color independently of the theme.</string>
-    <string name="appearance_nav_title">Navigation Style</string>
-    <string name="appearance_nav_help">Choose between persistent sidebar, auto-hiding overlay rail, or top bar.</string>
     <string name="appearance_font_title">Font &amp; Text Scale</string>
     <string name="appearance_font_help">Adjust text family and readability scale across TV and phone screens.</string>
     <string name="appearance_lang_title">Language</string>
@@ -134,16 +123,11 @@
     <string name="playback_audio_boost_help">Raises quiet audio tracks by +6 dB using Android LoudnessEnhancer (volume boost, not dynamic range normalization). Off by default.</string>
 
     <!-- Section 5: Services -->
-    <string name="services_notice">Quern ships with zero preconfigured services, keys, or URLs. All credentials are encrypted in Android Keystore.</string>
     <string name="services_debrid_title">Debrid Services</string>
-    <string name="services_debrid_desc">TorBox, Real-Debrid, AllDebrid &amp; Premiumize (user-provided API keys)</string>
     <string name="services_media_servers_title">Personal Media Servers</string>
-    <string name="services_media_servers_desc">Jellyfin, Emby, Plex &amp; WebDAV (user-provided server addresses)</string>
 
     <!-- Section 6: Accounts & Sync -->
     <string name="accounts_tracking_title">Metadata &amp; Tracking (TMDB &amp; Trakt)</string>
-    <string name="accounts_cloud_title">Cloud Sync &amp; Portable Code</string>
-    <string name="accounts_profiles_title">User Profiles &amp; PIN Lock</string>
 
     <!-- Section 7: System -->
     <string name="system_storage_title">Storage &amp; Cache</string>
@@ -173,9 +157,9 @@
     <string name="servers_hub_eyebrow">CONNECTIONS HUB</string>
     <string name="servers_hub_title">Servers &amp; Cloud Services</string>
     <string name="servers_stat_debrid">Debrid</string>
-    <string name="servers_stat_active">%1$d Active</string>
+    <string name="servers_stat_active">Active: %1$d</string>
     <string name="servers_stat_servers">Servers</string>
-    <string name="servers_stat_linked">%1$d Linked</string>
+    <string name="servers_stat_linked">Linked: %1$d</string>
     <string name="servers_stat_sync">Sync</string>
     <string name="servers_tab_debrid">Debrid Cloud</string>
     <string name="servers_tab_media">Media Servers</string>
@@ -184,7 +168,7 @@
     <string name="servers_desc_emby">Sign in with your server address and Emby user.</string>
     <string name="servers_desc_plex">Sign in with your Plex server and X-Plex-Token.</string>
     <string name="servers_desc_webdav">Connect any WebDAV, NAS, or HTTP media directory.</string>
-    <string name="servers_connected_count">%1$d Connected</string>
+    <string name="servers_connected_count">Connected: %1$d</string>
     <string name="servers_connected_header">CONNECTED MEDIA SERVERS</string>
     <string name="servers_signed_in_as">Signed in as %1$s</string>
     <string name="servers_verify_save">Verify &amp; Save</string>
@@ -220,8 +204,6 @@
     <string name="servers_field_password">Password (optional)</string>
     <string name="servers_test_connect">Test &amp; Connect</string>
 
-    <string name="account_stremio_json_backup_title">Import from Backup or Stremio Account</string>
-    <string name="account_stremio_json_backup_desc">Import your addons, library, and watch progress from a Stremio account or JSON backup (JSON backups from other Stremio-compatible apps are accepted; also available at %1$s/#import).</string>
     <string name="account_sync_stremio_btn">Sync from Stremio</string>
     <string name="account_import_json_backup_btn">Import JSON Backup</string>
     <string name="account_stremio_dialog_title">Sync from Stremio Account</string>
@@ -255,12 +237,7 @@
     <string name="profile_avatar_custom_url_apply">Use link</string>
     <string name="profile_avatar_custom_url_clear">Clear link</string>
     <string name="profile_avatar_custom_url_invalid">Link must start with https:// and include a valid host</string>
-    <string name="profile_background_label">Background</string>
     <string name="profile_choose_background">Choose a background</string>
-    <string name="profile_bg_crystal_onyx">Onyx</string>
-    <string name="profile_bg_crystal_silver">Silver</string>
-    <string name="profile_bg_crystal_slate">Slate</string>
-    <string name="profile_bg_crystal_sapphire">Sapphire</string>
     <string name="profile_bg_crystal_aurora">Aurora</string>
     <string name="profile_bg_crystal_amber">Sunset</string>
     <string name="profile_bg_crystal_ruby">Ruby</string>
@@ -283,7 +260,6 @@
     <string name="profile_create_btn">Create</string>
     <string name="profile_pin_wrong">Incorrect PIN, try again</string>
     <string name="profile_pin_locked_out">Too many wrong PINs — wait %1$ds</string>
-    <string name="profile_delete_cd">Delete profile</string>
     <string name="a11y_main_profile">Main profile</string>
     <string name="profile_edit_name">Edit name</string>
     <string name="profile_lock_action">Lock</string>
@@ -296,8 +272,6 @@
     <string name="profile_add_new_row">Add new profile</string>
 
     <!-- Search Screen -->
-    <string name="search_title">Search Everywhere</string>
-    <string name="search_subtitle">Searches across Stremio Addons, TMDB, Jellyfin, Emby, Plex &amp; WebDAV</string>
     <string name="search_placeholder">Search movies &amp; series across your addons…</string>
     <string name="search_button">Search</string>
     <string name="search_no_results">No results found for \"%1$s\".</string>
@@ -312,7 +286,10 @@
     <string name="library_tab_webdav">WebDAV Files</string>
     <string name="library_empty_favorites">No favorites saved yet.</string>
     <string name="library_empty_cloud">No cloud files found. Connect TorBox, Real-Debrid, AllDebrid, or Premiumize in Settings → Services.</string>
-    <string name="debrid_days_left">%1$d days left</string>
+    <plurals name="debrid_days_left">
+        <item quantity="one">%1$d day left</item>
+        <item quantity="other">%1$d days left</item>
+    </plurals>
     <string name="debrid_expires_today">Expires today</string>
     <string name="debrid_expired">Expired</string>
     <string name="debrid_queue_section">Uncached / Downloading Queue (%1$d)</string>
@@ -326,7 +303,10 @@
     <string name="notif_released_today_channel">Released Today</string>
     <string name="notif_released_today_title">New in Quern today</string>
     <string name="notif_released_today_body_single">%1$s is out today.</string>
-    <string name="notif_released_today_body_multi">%1$s and %2$d more released today.</string>
+    <plurals name="notif_released_today_body_multi">
+        <item quantity="one">%1$s and %2$d more title released today.</item>
+        <item quantity="other">%1$s and %2$d more titles released today.</item>
+    </plurals>
     <string name="notif_released_today_episode_single">%1$s of %2$s is out today.</string>
     <string name="out_today_new_badge">New</string>
     <string name="cw_new_episode_badge">New · %1$s</string>
@@ -346,8 +326,8 @@
     <string name="detail_spoiler_hidden">Spoiler hidden</string>
     <string name="detail_previously_on_title">Previously on %1$s</string>
     <string name="player_paused_badge">Paused</string>
-    <string name="player_starting_stream">Starting stream...</string>
-    <string name="player_buffering">Buffering...</string>
+    <string name="player_starting_stream">Starting stream…</string>
+    <string name="player_buffering">Buffering…</string>
     <string name="player_segment_recap">Recap</string>
     <string name="player_segment_intro">Intro</string>
     <string name="player_segment_credits">Credits</string>
@@ -372,7 +352,6 @@
     <string name="detail_remove_favorite">Remove from favorites</string>
     <string name="detail_watch_trailer">Trailer</string>
     <string name="detail_play">Play</string>
-    <string name="detail_play_count">Play (%1$d)</string>
     <string name="detail_resume_time">Resume • %1$s</string>
     <string name="addons_phone_qr_btn">Phone QR Setup</string>
     <string name="detail_movie_origin">Movie • %1$s</string>
@@ -393,8 +372,6 @@
     <string name="detail_mark_series_unwatched">Mark series as unwatched</string>
     <string name="card_action_open_details">Open details</string>
     <string name="card_action_remove_cw">Remove from Continue Watching</string>
-    <string name="detail_trailer_chip">Trailer</string>
-    <string name="detail_official_trailer">OFFICIAL TRAILER</string>
     <string name="detail_series_details">Series Details</string>
     <string name="detail_movie_details">Movie Details</string>
     <string name="detail_release_info">Release Info</string>
@@ -403,13 +380,13 @@
     <string name="detail_director">Director</string>
     <string name="detail_available_sources">Available Sources</string>
     <string name="detail_resolving">Resolving…</string>
-    <string name="detail_streams_count">%1$d Streams</string>
     <string name="detail_subtitles">Subtitles</string>
-    <string name="detail_subtitles_languages">%1$d Languages</string>
+    <plurals name="detail_subtitles_languages">
+        <item quantity="one">%1$d Language</item>
+        <item quantity="other">%1$d Languages</item>
+    </plurals>
     <string name="detail_filter_all">All</string>
     <string name="detail_filter_cached">⚡ Cached</string>
-    <string name="detail_active_sources_count">Active sources • %1$d streams</string>
-    <string name="detail_filtered_sources_count">%1$s • %2$d streams</string>
     <string name="episode_short_tag">S%1$dE%2$d</string>
     <string name="season_short_tag">S%1$d</string>
     <string name="episode_only_tag">E%1$d</string>
@@ -425,7 +402,10 @@
         <item quantity="one">%1$s • %2$d source</item>
         <item quantity="other">%1$s • %2$d sources</item>
     </plurals>
-    <string name="detail_subtitles_ready">%1$d Subtitles ready</string>
+    <plurals name="detail_subtitles_ready">
+        <item quantity="one">%1$d Subtitle ready</item>
+        <item quantity="other">%1$d Subtitles ready</item>
+    </plurals>
     <string name="detail_fetching_streams">Fetching streams across Addons, Debrid &amp; Servers…</string>
     <string name="detail_no_matching_streams">No matching streams for this filter.</string>
     <string name="detail_resolve_via_debrid">Resolve via Debrid</string>
@@ -443,7 +423,7 @@
     <string name="playback_device_filter_title">Source Filter (This Device)</string>
     <string name="playback_device_filter_help">Demotes incompatible or oversized sources on this device while keeping them selectable if needed.</string>
     <string name="playback_device_filter_max_res">Max resolution</string>
-    <string name="playback_device_filter_hide_dv">Avoid Dolby Vision</string>
+    <string name="playback_device_filter_hide_dv">Avoid %1$s</string>
     <string name="playback_device_filter_hide_remux">Avoid REMUX (huge files)</string>
     <string name="playback_device_filter_cached_only">Prefer cached sources only</string>
     <!-- Quern account (Shadow Studio server) -->
@@ -478,7 +458,6 @@
     <string name="qa_delete_confirm_body">This permanently deletes your account and synced data, and clears account data from this device. This can\'t be undone.</string>
     <string name="qa_delete_confirm_btn">Delete Forever</string>
     <string name="qa_working">Working…</string>
-    <string name="qa_not_signed_in">Not signed in</string>
     <string name="qa_msg_signed_in">Signed in. This TV is now linked to your account.</string>
     <string name="qa_msg_signed_in_phone">Signed in. This device is now linked to your account.</string>
     <string name="qa_msg_signed_up">Account created and signed in.</string>
@@ -487,7 +466,7 @@
     <string name="qa_msg_signed_out">Signed out. Account data was cleared from this device.</string>
     <string name="qa_msg_deleted">Account deleted.</string>
     <string name="qa_err_invalid_email">That email address doesn\'t look right.</string>
-    <string name="qa_err_weak_password">The password needs at least %1$d characters.</string>
+    <string name="qa_err_weak_password">Minimum password length: %1$d</string>
     <string name="qa_err_wrong">Wrong email or password.</string>
     <string name="qa_err_not_confirmed">Confirm your email first (open the link we sent you), then sign in.</string>
     <string name="qa_err_rate">Too many attempts. Wait a few minutes and try again.</string>
@@ -586,7 +565,6 @@
     <string name="link_tv_scan_camera_error">Could not start the camera. Close this scanner to use Wi-Fi discovery or manual TV address.</string>
     <string name="addons_empty_state_phone">No addons installed. Paste a manifest.json or stremio:// URL above to get started.</string>
     <string name="addons_dialog_tip_phone">Paste a Stremio v3 manifest.json or stremio:// URL.</string>
-    <string name="account_stremio_json_backup_desc_phone">Import your installed addons directly from your Stremio account or a JSON backup.</string>
     <string name="account_json_backup_dialog_desc_phone">Paste your JSON backup below to import your addons, favorites, and watch progress.</string>
     <string name="home_qr_sign_in">Sign in or create an account</string>
     <string name="home_qr_sign_in_steps">Scan with your phone\'s camera. Your phone must be signed in to Quern.</string>
@@ -598,22 +576,14 @@
     <string name="player_still_watching_body">Playback will stop in %1$d s if there is no response.</string>
     <string name="player_still_watching_keep">Keep watching</string>
     <string name="player_still_watching_stop">Stop</string>
-    <string name="player_skip_timings_title">Skip Timings (Whole Series)</string>
-    <string name="player_skip_timings_subtitle">Set once for this series. Applied to all episodes. Current time: %1$s</string>
-    <string name="player_skip_recap_label">Recap</string>
-    <string name="player_skip_intro_label">Intro</string>
-    <string name="player_skip_outro_label">Credits start (next episode)</string>
-    <string name="player_skip_set_start">Set Start</string>
-    <string name="player_skip_set_end">Set End</string>
-    <string name="player_skip_outro_here">Starts Here</string>
-    <string name="player_skip_not_set">Not set</string>
-    <string name="player_skip_outro_last">Last %1$s</string>
     <string name="player_skip_recap_button">Skip Recap</string>
     <string name="player_skipped_recap">Skipped Recap</string>
-    <string name="a11y_skip_timings">Skip timings for this series</string>
     <string name="playback_still_watching_label">Ask if I\'m still watching</string>
     <string name="playback_still_watching_count_label">Ask after episodes in a row</string>
-    <string name="playback_still_watching_episodes">%1$d episodes</string>
+    <plurals name="playback_still_watching_episodes">
+        <item quantity="one">%1$d episode</item>
+        <item quantity="other">%1$d episodes</item>
+    </plurals>
     <string name="player_switching_source">Switching source…</string>
     <string name="player_switch_source">Switch Source</string>
     <string name="player_switch_source_title">Switch Source</string>
@@ -634,10 +604,6 @@
     <string name="player_info_buffer">Buffer · %1$s s  |  Dropped frames · %2$s</string>
     <string name="player_info_source">Source · %1$s</string>
     <string name="home_row_order_title">Home row order</string>
-    <string name="home_row_order_desc">Order every visible Home row individually, mixing rows from different addons, TMDB, and media servers.</string>
-    <string name="home_row_order_open_btn">Reorder rows</string>
-    <string name="home_row_order_summary_default">Default order • %1$d visible rows</string>
-    <string name="home_row_order_summary_custom">Custom order • %1$d visible rows</string>
     <string name="home_row_order_hide_note">To hide a row, use Settings &gt; Addons &gt; Home catalog visibility.</string>
     <string name="home_row_order_cw_fixed_note">Continue Watching always stays first.</string>
     <string name="home_row_order_tv_hint">Press OK on a row to pick it up, ↑/↓ to move, OK to drop, or Back to cancel.</string>
@@ -686,11 +652,11 @@
     <string name="toast_tmdb_auth_failed">TMDB authentication failed</string>
     <string name="toast_trakt_device_code">Go to %1$s and enter code: %2$s</string>
     <string name="toast_trakt_auth_failed">Trakt device auth failed</string>
-    <string name="toast_activation_pending">Activation pending...</string>
+    <string name="toast_activation_pending">Activation pending…</string>
     <string name="toast_trakt_disconnected">Trakt disconnected</string>
-    <string name="toast_stremio_syncing">Syncing from Stremio...</string>
+    <string name="toast_stremio_syncing">Syncing from Stremio…</string>
     <string name="toast_stremio_failed">Stremio sync failed</string>
-    <string name="toast_backup_importing">Importing backup...</string>
+    <string name="toast_backup_importing">Importing backup…</string>
     <string name="toast_backup_import_failed">Backup import failed</string>
     <string name="profile_pin_migration_pending">Updating profile PIN protection…</string>
     <string name="profile_pin_migration_retry">The profile PIN could not be updated. Try again.</string>
@@ -704,14 +670,9 @@
     <string name="home_hero_details">Details</string>
     <string name="search_everywhere_title">Search Everywhere</string>
     <string name="library_favorites_tab_label">Favorites</string>
-    <string name="settings_account_sync_group">Account &amp; Sync</string>
-    <string name="settings_account_sync_desc">Quern account sync, services, backup code, and imports</string>
     <string name="settings_addons_catalogs_group">Addons &amp; Catalogs</string>
     <string name="settings_subtitles_group">Subtitles</string>
-    <string name="settings_subtitles_desc">Default language, text size, color, background, and timing offset</string>
-    <string name="settings_profiles_group">Profiles</string>
     <string name="settings_profiles_desc">Switch profiles, avatars, PIN locks, and watch history</string>
-    <string name="settings_home_appearance_group">Home &amp; Appearance</string>
     <string name="settings_seek_step">Seek step</string>
     <string name="settings_seconds">%1$d s</string>
     <string name="settings_show_rating_badges">Show rating badges</string>
@@ -753,7 +714,7 @@
     <string name="settings_portable_code_help">Copy settings and enabled addon URLs using a portable code.</string>
     <string name="collections_title">Collections</string>
     <string name="collections_manage">Manage collections</string>
-    <string name="collections_summary">%1$d collections · %2$d folders</string>
+    <string name="collections_summary">Collections: %1$d · Folders: %2$d</string>
     <string name="collections_new">New collection</string>
     <string name="collections_folders">Folders</string>
     <string name="collections_new_folder">New folder</string>
@@ -856,10 +817,9 @@
     <string name="player_line_sync_addon_only">Works with addon subtitles only</string>
     <string name="player_watch_credits">Watch credits</string>
     <string name="player_up_next_in">Next episode (%1$d)</string>
-    <string name="player_up_next">Next episode</string>
     <string name="player_track_numbered">Track %1$d</string>
     <string name="hero_view_details">View Details</string>
-    <string name="addons_catalogs_count_badge">%1$d/%2$d Catalogs</string>
+    <string name="addons_catalogs_count_badge">Catalogs: %1$d/%2$d</string>
     <string name="plugins_err_load_repo">Failed to load repository</string>
     <string name="plugins_err_update_failed">Update failed</string>
     <string name="plugins_err_invalid_manifest">Invalid repository manifest</string>
@@ -937,4 +897,19 @@
     <string name="companion_confirm_sync_import">Import a sync code</string>
     <string name="companion_confirm_sync_export">Show the sync code</string>
     <string name="companion_confirm_server_remove">Remove a media server</string>
+    <string name="source_order_title">Source order</string>
+    <string name="source_order_help">Choose which addon or server is listed and played first.</string>
+    <string name="source_order_note">Sources are listed and played in this order. Your order comes before quality.</string>
+    <string name="source_order_others_note">Plugins and anything not listed here come after it.</string>
+    <string name="source_order_kind_addon">Addon</string>
+    <string name="source_order_kind_server">Media server</string>
+    <string name="source_order_automatic">Automatic (quality first)</string>
+    <string name="source_order_reset_title">Go back to automatic?</string>
+    <string name="source_order_reset_body">Sources will be chosen by quality again.</string>
+    <string name="source_order_reset_done">Source order is automatic again</string>
+    <string name="source_order_empty">Install an addon that provides sources, or connect a media server.</string>
+    <string name="stream_reason_your_order">Your order</string>
+    <string name="source_order_use">Use this order</string>
+    <string name="source_order_on">On: your order is being used.</string>
+    <string name="source_order_off">Off: sources are chosen by quality. Move a row, or press Use this order.</string>
 </resources>

@@ -38,30 +38,21 @@
     <string name="common_ok">Tamam</string>
 
     <!-- 7 Top-Level Settings Groups -->
-    <string name="group_addons">Eklentiler</string>
-    <string name="group_addons_desc">URL veya QR ile kurulum, durum kontrolleri, sıralama ve katalog görünürlüğü</string>
     <string name="group_addons_desc_phone">URL ile kurulum, durum kontrolleri, sıralama ve katalog görünürlüğü</string>
-    <string name="group_appearance">Görünüm</string>
-    <string name="group_appearance_desc">Tema, kenar çubuğu, vurgu rengi, arka plan, düzen, dil ve uygulama simgesi</string>
-    <string name="group_home">Ana Sayfa ve Düzen</string>
-    <string name="group_home_desc">Öne çıkan vitrin, afiş kartları, etiketler ve İzlemeye Devam Et</string>
     <string name="group_playback">Oynatma</string>
     <string name="group_playback_desc">Oynatıcı motoru, diller, altyazılar, hız, en-boy, atlama işaretleri ve ara bellek</string>
     <string name="group_services">Hizmetler</string>
-    <string name="group_accounts">Hesaplar ve Eşitleme</string>
-    <string name="group_system">Sistem</string>
-    <string name="group_system_desc">Depolama ve önbellek, tanılama, güncellemeler, lisanslar ve Hakkında</string>
 
     <!-- Section 1: Addons -->
     <string name="addons_install_btn">Eklenti URL Ekle</string>
-    <string name="addons_url_placeholder">Eklenti Manifest URL\'si girmek için Tamam\'a basın (https://.../manifest.json)</string>
+    <string name="addons_url_placeholder">Eklenti Manifest URL\'si girmek için Tamam\'a basın</string>
     <string name="addons_dialog_title">Stremio Eklenti URL\'si Ekle</string>
     <string name="addons_dialog_tip">Bir Stremio v3 manifest.json veya stremio:// URL\'si yapıştırın ya da telefonunuzdan QR kodu tarayın.</string>
     <string name="addons_check_all">Tümünü Kontrol Et</string>
     <string name="addons_checking">Kontrol ediliyor…</string>
     <string name="addons_refresh_btn">Eklentileri Yenile</string>
     <string name="addons_refreshing">Yenileniyor…</string>
-    <string name="addons_refreshed_toast">%1$d/%2$d eklenti yenilendi</string>
+    <string name="addons_refreshed_toast">Yenilenen eklentiler: %1$d/%2$d</string>
     <string name="addons_refresh_empty_toast">Yenilenecek yüklü eklenti yok</string>
     <string name="addons_installed_count">Yüklü Eklentiler (%1$d)</string>
     <string name="addons_empty_state">Yüklü eklenti yok. Bir manifest.json URL\'si ekleyin veya telefonunuzdan QR kodu tarayın.</string>
@@ -82,10 +73,6 @@
     <string name="appearance_sidebar_title">Kenar Çubuğu</string>
     <string name="appearance_sidebar_always">Her zaman göster</string>
     <string name="appearance_sidebar_auto_hide">Otomatik gizle</string>
-    <string name="appearance_accent_title">Vurgu Rengi</string>
-    <string name="appearance_accent_help">Vurgu ve odak halkası rengini temadan bağımsız olarak değiştirin.</string>
-    <string name="appearance_nav_title">Gezinme Stili</string>
-    <string name="appearance_nav_help">Sabit kenar çubuğu, otomatik gizlenen çubuk veya üst çubuk arasında seçim yapın.</string>
     <string name="appearance_font_title">Yazı Tipi ve Metin Ölçeği</string>
     <string name="appearance_font_help">TV ve telefon ekranlarında yazı tipini ve okunabilirlik ölçeğini ayarlayın.</string>
     <string name="appearance_lang_title">Dil</string>
@@ -134,16 +121,11 @@
     <string name="playback_audio_boost_help">Android LoudnessEnhancer kullanarak kısık ses parçalarını +6 dB yükseltir (ses artışı sağlar, dinamik aralık dengelemesi yapmaz). Varsayılan olarak kapalıdır.</string>
 
     <!-- Section 5: Services -->
-    <string name="services_notice">Quern önceden yapılandırılmış hiçbir hizmet, anahtar veya URL içermez. Tüm kimlik bilgileri Android Keystore içinde şifrelenir.</string>
     <string name="services_debrid_title">Debrid Hizmetleri</string>
-    <string name="services_debrid_desc">TorBox, Real-Debrid, AllDebrid ve Premiumize (kullanıcı API anahtarları)</string>
     <string name="services_media_servers_title">Kişisel Medya Sunucuları</string>
-    <string name="services_media_servers_desc">Jellyfin, Emby, Plex ve WebDAV (kullanıcı sunucu adresleri)</string>
 
     <!-- Section 6: Accounts & Sync -->
     <string name="accounts_tracking_title">Meta Veri ve Takip (TMDB ve Trakt)</string>
-    <string name="accounts_cloud_title">Bulut Eşitleme ve Taşınabilir Kod</string>
-    <string name="accounts_profiles_title">Kullanıcı Profilleri ve PIN Kilidi</string>
 
     <!-- Section 7: System -->
     <string name="system_storage_title">Depolama ve Önbellek</string>
@@ -173,9 +155,9 @@
     <string name="servers_hub_eyebrow">BAĞLANTI MERKEZİ</string>
     <string name="servers_hub_title">Sunucular ve Bulut Hizmetleri</string>
     <string name="servers_stat_debrid">Debrid</string>
-    <string name="servers_stat_active">%1$d Etkin</string>
+    <string name="servers_stat_active">Etkin: %1$d</string>
     <string name="servers_stat_servers">Sunucular</string>
-    <string name="servers_stat_linked">%1$d Bağlı</string>
+    <string name="servers_stat_linked">Bağlı: %1$d</string>
     <string name="servers_stat_sync">Eşitleme</string>
     <string name="servers_tab_debrid">Debrid Bulut</string>
     <string name="servers_tab_media">Medya Sunucuları</string>
@@ -184,7 +166,7 @@
     <string name="servers_desc_emby">Sunucu adresiniz ve Emby kullanıcınızla giriş yapın.</string>
     <string name="servers_desc_plex">Plex sunucunuz ve X-Plex-Token ile giriş yapın.</string>
     <string name="servers_desc_webdav">Herhangi bir WebDAV, NAS veya HTTP medya dizinine bağlanın.</string>
-    <string name="servers_connected_count">%1$d Bağlı</string>
+    <string name="servers_connected_count">Bağlı: %1$d</string>
     <string name="servers_connected_header">BAĞLI MEDYA SUNUCULARI</string>
     <string name="servers_signed_in_as">%1$s olarak giriş yapıldı</string>
     <string name="servers_verify_save">Doğrula ve Kaydet</string>
@@ -220,8 +202,6 @@
     <string name="servers_field_password">Parola (isteğe bağlı)</string>
     <string name="servers_test_connect">Test Et ve Bağlan</string>
 
-    <string name="account_stremio_json_backup_title">Yedekten veya Stremio Hesabından İçe Aktar</string>
-    <string name="account_stremio_json_backup_desc">Eklentilerinizi, kitaplığınızı ve izleme ilerlemenizi bir Stremio hesabından veya JSON yedeğinden içe aktarın (diğer Stremio uyumlu uygulamalardan alınan JSON yedekleri de kabul edilir; %1$s/#import adresinden de erişilebilir).</string>
     <string name="account_sync_stremio_btn">Stremio\'dan Eşitle</string>
     <string name="account_import_json_backup_btn">JSON Yedeği İçe Aktar</string>
     <string name="account_stremio_dialog_title">Stremio Hesabından Eşitle</string>
@@ -255,12 +235,7 @@
     <string name="profile_avatar_custom_url_apply">Bağlantıyı kullan</string>
     <string name="profile_avatar_custom_url_clear">Bağlantıyı temizle</string>
     <string name="profile_avatar_custom_url_invalid">Bağlantı https:// ile başlamalı ve geçerli bir sunucu içermelidir</string>
-    <string name="profile_background_label">Arka Plan</string>
     <string name="profile_choose_background">Arka plan seçin</string>
-    <string name="profile_bg_crystal_onyx">Onyx</string>
-    <string name="profile_bg_crystal_silver">Silver</string>
-    <string name="profile_bg_crystal_slate">Slate</string>
-    <string name="profile_bg_crystal_sapphire">Sapphire</string>
     <string name="profile_bg_crystal_aurora">Aurora</string>
     <string name="profile_bg_crystal_amber">Sunset</string>
     <string name="profile_bg_crystal_ruby">Ruby</string>
@@ -283,7 +258,6 @@
     <string name="profile_create_btn">Oluştur</string>
     <string name="profile_pin_wrong">Hatalı PIN, tekrar deneyin</string>
     <string name="profile_pin_locked_out">Çok fazla hatalı PIN — %1$dsn bekleyin</string>
-    <string name="profile_delete_cd">Profili sil</string>
     <string name="a11y_main_profile">Ana profil</string>
     <string name="profile_edit_name">Adı düzenle</string>
     <string name="profile_lock_action">Kilitle</string>
@@ -296,8 +270,6 @@
     <string name="profile_add_new_row">Yeni profil ekle</string>
 
     <!-- Search Screen -->
-    <string name="search_title">Her Yerde Ara</string>
-    <string name="search_subtitle">Stremio Eklentileri, TMDB, Jellyfin, Emby, Plex ve WebDAV genelinde arar</string>
     <string name="search_placeholder">Eklentilerinizde film ve dizi arayın…</string>
     <string name="search_button">Ara</string>
     <string name="search_no_results">\"%1$s\" için sonuç bulunamadı.</string>
@@ -312,7 +284,10 @@
     <string name="library_tab_webdav">WebDAV Dosyaları</string>
     <string name="library_empty_favorites">Henüz kaydedilmiş favori yok.</string>
     <string name="library_empty_cloud">Bulut dosyası bulunamadı. Ayarlar → Hizmetler bölümünden TorBox, Real-Debrid, AllDebrid veya Premiumize bağlayın.</string>
-    <string name="debrid_days_left">%1$d gün kaldı</string>
+    <plurals name="debrid_days_left">
+        <item quantity="one">%1$d gün kaldı</item>
+        <item quantity="other">%1$d gün kaldı</item>
+    </plurals>
     <string name="debrid_expires_today">Bugün sona eriyor</string>
     <string name="debrid_expired">Süresi doldu</string>
     <string name="debrid_queue_section">Önbelleksiz / İndirme Kuyruğu (%1$d)</string>
@@ -326,7 +301,10 @@
     <string name="notif_released_today_channel">Bugün Yayınlananlar</string>
     <string name="notif_released_today_title">Quern\'de bugün yeni</string>
     <string name="notif_released_today_body_single">%1$s bugün yayınlandı.</string>
-    <string name="notif_released_today_body_multi">%1$s ve %2$d içerik daha bugün yayınlandı.</string>
+    <plurals name="notif_released_today_body_multi">
+        <item quantity="one">%1$s ve %2$d içerik daha bugün yayınlandı.</item>
+        <item quantity="other">%1$s ve %2$d içerik daha bugün yayınlandı.</item>
+    </plurals>
     <string name="notif_released_today_episode_single">%2$s (%1$s) bugün yayında.</string>
     <string name="out_today_new_badge">Yeni</string>
     <string name="cw_new_episode_badge">Yeni · %1$s</string>
@@ -346,8 +324,8 @@
     <string name="detail_spoiler_hidden">Spoiler gizlendi</string>
     <string name="detail_previously_on_title">%1$s Önceki Bölümde</string>
     <string name="player_paused_badge">Duraklatıldı</string>
-    <string name="player_starting_stream">Akış başlatılıyor...</string>
-    <string name="player_buffering">Ara belleğe alınıyor...</string>
+    <string name="player_starting_stream">Akış başlatılıyor…</string>
+    <string name="player_buffering">Ara belleğe alınıyor…</string>
     <string name="player_segment_recap">Özet</string>
     <string name="player_segment_intro">Giriş</string>
     <string name="player_segment_credits">Jenerik</string>
@@ -372,7 +350,6 @@
     <string name="detail_remove_favorite">Favorilerden çıkar</string>
     <string name="detail_watch_trailer">Fragman</string>
     <string name="detail_play">Oynat</string>
-    <string name="detail_play_count">Oynat (%1$d)</string>
     <string name="detail_resume_time">Devam Et • %1$s</string>
     <string name="addons_phone_qr_btn">Telefon QR Kurulumu</string>
     <string name="detail_movie_origin">Film • %1$s</string>
@@ -393,8 +370,6 @@
     <string name="detail_mark_series_unwatched">Diziyi izlenmedi işaretle</string>
     <string name="card_action_open_details">Ayrıntıları aç</string>
     <string name="card_action_remove_cw">İzlemeye Devam Et\'ten kaldır</string>
-    <string name="detail_trailer_chip">Fragman</string>
-    <string name="detail_official_trailer">RESMİ FRAGMAN</string>
     <string name="detail_series_details">Dizi Ayrıntıları</string>
     <string name="detail_movie_details">Film Ayrıntıları</string>
     <string name="detail_release_info">Yayın Bilgisi</string>
@@ -403,13 +378,13 @@
     <string name="detail_director">Yönetmen</string>
     <string name="detail_available_sources">Mevcut Kaynaklar</string>
     <string name="detail_resolving">Çözümleniyor…</string>
-    <string name="detail_streams_count">%1$d Akış</string>
     <string name="detail_subtitles">Altyazılar</string>
-    <string name="detail_subtitles_languages">%1$d Dil</string>
+    <plurals name="detail_subtitles_languages">
+        <item quantity="one">%1$d dil</item>
+        <item quantity="other">%1$d dil</item>
+    </plurals>
     <string name="detail_filter_all">Tümü</string>
     <string name="detail_filter_cached">⚡ Önbellekli</string>
-    <string name="detail_active_sources_count">Etkin kaynaklar • %1$d akış</string>
-    <string name="detail_filtered_sources_count">%1$s • %2$d akış</string>
     <string name="episode_short_tag">S%1$dE%2$d</string>
     <string name="season_short_tag">S%1$d</string>
     <string name="episode_only_tag">E%1$d</string>
@@ -425,7 +400,10 @@
         <item quantity="one">%1$s • %2$d kaynak</item>
         <item quantity="other">%1$s • %2$d kaynak</item>
     </plurals>
-    <string name="detail_subtitles_ready">%1$d Altyazı hazır</string>
+    <plurals name="detail_subtitles_ready">
+        <item quantity="one">%1$d altyazı hazır</item>
+        <item quantity="other">%1$d altyazı hazır</item>
+    </plurals>
     <string name="detail_fetching_streams">Eklentiler, Debrid ve Sunuculardan akışlar alınıyor…</string>
     <string name="detail_no_matching_streams">Bu filtreye uyan akış yok.</string>
     <string name="detail_resolve_via_debrid">Debrid ile Çözümle</string>
@@ -443,7 +421,7 @@
     <string name="playback_device_filter_title">Kaynak Filtresi (Bu Cihaz)</string>
     <string name="playback_device_filter_help">Bu cihazda uyumsuz veya aşırı büyük kaynakları alta taşır ancak gerektiğinde seçilebilir bırakır.</string>
     <string name="playback_device_filter_max_res">Maksimum çözünürlük</string>
-    <string name="playback_device_filter_hide_dv">Dolby Vision\'dan kaçın</string>
+    <string name="playback_device_filter_hide_dv">%1$s\'dan kaçın</string>
     <string name="playback_device_filter_hide_remux">REMUX\'tan kaçın (dev dosyalar)</string>
     <string name="playback_device_filter_cached_only">Yalnızca önbellekli kaynaklar</string>
     <!-- Quern account (Shadow Studio server) -->
@@ -478,7 +456,6 @@
     <string name="qa_delete_confirm_body">Bu işlem hesabınızı ve eşitlenen verilerinizi kalıcı olarak siler ve bu cihazdaki hesap verilerini temizler. Bu işlem geri alınamaz.</string>
     <string name="qa_delete_confirm_btn">Kalıcı Olarak Sil</string>
     <string name="qa_working">İşleniyor…</string>
-    <string name="qa_not_signed_in">Giriş yapılmadı</string>
     <string name="qa_msg_signed_in">Giriş yapıldı. Bu TV artık hesabınıza bağlı.</string>
     <string name="qa_msg_signed_in_phone">Giriş yapıldı. Bu cihaz artık hesabınıza bağlı.</string>
     <string name="qa_msg_signed_up">Hesap oluşturuldu ve giriş yapıldı.</string>
@@ -487,7 +464,7 @@
     <string name="qa_msg_signed_out">Çıkış yapıldı. Hesap verileri bu cihazdan temizlendi.</string>
     <string name="qa_msg_deleted">Hesap silindi.</string>
     <string name="qa_err_invalid_email">Bu e-posta adresi geçerli görünmüyor.</string>
-    <string name="qa_err_weak_password">Parola en az %1$d karakter olmalıdır.</string>
+    <string name="qa_err_weak_password">En az parola uzunluğu: %1$d</string>
     <string name="qa_err_wrong">E-posta veya parola hatalı.</string>
     <string name="qa_err_not_confirmed">Önce e-postanızı onaylayın (gönderdiğimiz bağlantıyı açın), ardından giriş yapın.</string>
     <string name="qa_err_rate">Çok fazla deneme yapıldı. Birkaç dakika bekleyip tekrar deneyin.</string>
@@ -586,7 +563,6 @@
     <string name="link_tv_scan_camera_error">Kamera başlatılamadı. Wi-Fi araması veya manuel TV adresi kullanmak için bu tarayıcıyı kapatın.</string>
     <string name="addons_empty_state_phone">Yüklü eklenti yok. Başlamak için yukarıya bir manifest.json veya stremio:// URL\'si yapıştırın.</string>
     <string name="addons_dialog_tip_phone">Bir Stremio v3 manifest.json veya stremio:// URL\'si yapıştırın.</string>
-    <string name="account_stremio_json_backup_desc_phone">Yüklü eklentilerinizi doğrudan Stremio hesabınızdan veya bir JSON yedeğinden içe aktarın.</string>
     <string name="account_json_backup_dialog_desc_phone">Eklentilerinizi, favorilerinizi ve izleme ilerlemenizi içe aktarmak için JSON yedeğinizi aşağıya yapıştırın.</string>
     <string name="home_qr_sign_in">Giriş yapın veya hesap oluşturun</string>
     <string name="home_qr_sign_in_steps">Telefonunuzun kamerasıyla tarayın. Telefonunuzda Quern hesabına giriş yapılmış olmalıdır.</string>
@@ -598,22 +574,14 @@
     <string name="player_still_watching_body">Yanıt verilmezse oynatma %1$d sn içinde durdurulacak.</string>
     <string name="player_still_watching_keep">İzlemeye devam et</string>
     <string name="player_still_watching_stop">Durdur</string>
-    <string name="player_skip_timings_title">Atlama Zamanlamaları (Tüm Dizi)</string>
-    <string name="player_skip_timings_subtitle">Bu dizi için bir kez ayarlanır ve tüm bölümlere uygulanır. Geçerli zaman: %1$s</string>
-    <string name="player_skip_recap_label">Özet</string>
-    <string name="player_skip_intro_label">Giriş</string>
-    <string name="player_skip_outro_label">Jenerik başlangıcı (sonraki bölüm)</string>
-    <string name="player_skip_set_start">Başlangıç</string>
-    <string name="player_skip_set_end">Bitiş</string>
-    <string name="player_skip_outro_here">Burada Başlar</string>
-    <string name="player_skip_not_set">Ayarlanmadı</string>
-    <string name="player_skip_outro_last">Son %1$s</string>
     <string name="player_skip_recap_button">Özeti Atla</string>
     <string name="player_skipped_recap">Özet Atlandı</string>
-    <string name="a11y_skip_timings">Bu dizi için atlama zamanlamaları</string>
     <string name="playback_still_watching_label">Hâlâ izliyor muyum diye sor</string>
     <string name="playback_still_watching_count_label">Üst üste bölüm sayısından sonra sor</string>
-    <string name="playback_still_watching_episodes">%1$d bölüm</string>
+    <plurals name="playback_still_watching_episodes">
+        <item quantity="one">%1$d bölüm</item>
+        <item quantity="other">%1$d bölüm</item>
+    </plurals>
     <string name="player_switching_source">Kaynak değiştiriliyor…</string>
     <string name="player_switch_source">Kaynak Değiştir</string>
     <string name="player_switch_source_title">Kaynak Değiştir</string>
@@ -634,10 +602,6 @@
     <string name="player_info_buffer">Ara bellek · %1$s sn  |  Atlanan kare · %2$s</string>
     <string name="player_info_source">Kaynak · %1$s</string>
     <string name="home_row_order_title">Ana Sayfa satır sırası</string>
-    <string name="home_row_order_desc">Farklı eklentiler, TMDB ve medya sunucularından gelen tüm görünür Ana Sayfa satırlarını ayrı ayrı sıralayın.</string>
-    <string name="home_row_order_open_btn">Satırları sırala</string>
-    <string name="home_row_order_summary_default">Varsayılan sıra • %1$d görünür satır</string>
-    <string name="home_row_order_summary_custom">Özel sıra • %1$d görünür satır</string>
     <string name="home_row_order_hide_note">Bir satırı gizlemek için Ayarlar &gt; Eklentiler &gt; Ana Sayfa katalog görünürlüğü bölümünü kullanın.</string>
     <string name="home_row_order_cw_fixed_note">İzlemeye Devam Et her zaman ilk sırada kalır.</string>
     <string name="home_row_order_tv_hint">Bir satırı almak için Tamam\'a, taşımak için ↑/↓ tuşlarına, bırakmak için Tamam\'a veya iptal için Geri\'ye basın.</string>
@@ -686,11 +650,11 @@
     <string name="toast_tmdb_auth_failed">TMDB kimlik doğrulaması başarısız</string>
     <string name="toast_trakt_device_code">%1$s adresine gidin ve şu kodu girin: %2$s</string>
     <string name="toast_trakt_auth_failed">Trakt cihaz doğrulaması başarısız</string>
-    <string name="toast_activation_pending">Etkinleştirme bekleniyor...</string>
+    <string name="toast_activation_pending">Etkinleştirme bekleniyor…</string>
     <string name="toast_trakt_disconnected">Trakt bağlantısı kesildi</string>
-    <string name="toast_stremio_syncing">Stremio\'dan eşitleniyor...</string>
+    <string name="toast_stremio_syncing">Stremio\'dan eşitleniyor…</string>
     <string name="toast_stremio_failed">Stremio eşitlemesi başarısız</string>
-    <string name="toast_backup_importing">Yedek içe aktarılıyor...</string>
+    <string name="toast_backup_importing">Yedek içe aktarılıyor…</string>
     <string name="toast_backup_import_failed">Yedek içe aktarılamadı</string>
     <string name="profile_pin_migration_pending">Profil PIN koruması güncelleniyor…</string>
     <string name="profile_pin_migration_retry">Profil PIN\'i güncellenemedi. Tekrar deneyin.</string>
@@ -704,14 +668,9 @@
     <string name="home_hero_details">Ayrıntılar</string>
     <string name="search_everywhere_title">Her Yerde Ara</string>
     <string name="library_favorites_tab_label">Favoriler</string>
-    <string name="settings_account_sync_group">Hesap ve Eşitleme</string>
-    <string name="settings_account_sync_desc">Quern hesap eşitleme, hizmetler, yedek kodu ve içe aktarmalar</string>
     <string name="settings_addons_catalogs_group">Eklenti ve Kataloglar</string>
     <string name="settings_subtitles_group">Altyazılar</string>
-    <string name="settings_subtitles_desc">Varsayılan dil, metin boyutu, renk, arka plan ve zamanlama kayması</string>
-    <string name="settings_profiles_group">Profiller</string>
     <string name="settings_profiles_desc">Profil değiştirme, avatarlar, PIN kilitleri ve izleme geçmişi</string>
-    <string name="settings_home_appearance_group">Ana Sayfa ve Görünüm</string>
     <string name="settings_seek_step">Atlama adımı</string>
     <string name="settings_seconds">%1$d sn</string>
     <string name="settings_show_rating_badges">Puan rozetlerini göster</string>
@@ -753,7 +712,7 @@
     <string name="settings_portable_code_help">Taşınabilir bir kodla ayarları ve etkin eklenti URL\'lerini kopyalayın.</string>
     <string name="collections_title">Koleksiyonlar</string>
     <string name="collections_manage">Koleksiyonları yönet</string>
-    <string name="collections_summary">%1$d koleksiyon · %2$d klasör</string>
+    <string name="collections_summary">Koleksiyonlar: %1$d · Klasörler: %2$d</string>
     <string name="collections_new">Yeni koleksiyon</string>
     <string name="collections_folders">Klasörler</string>
     <string name="collections_new_folder">Yeni klasör</string>
@@ -856,10 +815,9 @@
     <string name="player_line_sync_addon_only">Yalnızca eklenti altyazılarıyla çalışır</string>
     <string name="player_watch_credits">Jeneriği izle</string>
     <string name="player_up_next_in">Sonraki bölüm (%1$d)</string>
-    <string name="player_up_next">Sonraki bölüm</string>
     <string name="player_track_numbered">Parça %1$d</string>
     <string name="hero_view_details">Ayrıntıları Gör</string>
-    <string name="addons_catalogs_count_badge">%1$d/%2$d Katalog</string>
+    <string name="addons_catalogs_count_badge">Kataloglar: %1$d/%2$d</string>
     <string name="plugins_err_load_repo">Depo yüklenemedi</string>
     <string name="plugins_err_update_failed">Güncelleme başarısız</string>
     <string name="plugins_err_invalid_manifest">Geçersiz depo manifesti</string>
@@ -936,4 +894,19 @@
     <string name="companion_confirm_sync_import">Eşitleme kodu içe aktar</string>
     <string name="companion_confirm_sync_export">Eşitleme kodunu göster</string>
     <string name="companion_confirm_server_remove">Medya sunucusunu kaldır</string>
+    <string name="source_order_title">Kaynak sırası</string>
+    <string name="source_order_help">Hangi eklenti veya sunucunun önce listeleneceğini ve oynatılacağını seçin.</string>
+    <string name="source_order_note">Kaynaklar bu sırayla listelenir ve oynatılır. Sıranız kaliteden önce gelir.</string>
+    <string name="source_order_others_note">Eklentiler (plugin) ve listede olmayanlar sonra gelir.</string>
+    <string name="source_order_kind_addon">Eklenti</string>
+    <string name="source_order_kind_server">Medya sunucusu</string>
+    <string name="source_order_automatic">Otomatik (önce kalite)</string>
+    <string name="source_order_reset_title">Otomatiğe dönülsün mü?</string>
+    <string name="source_order_reset_body">Kaynaklar yeniden kaliteye göre seçilecek.</string>
+    <string name="source_order_reset_done">Kaynak sırası yeniden otomatik</string>
+    <string name="source_order_empty">Kaynak sağlayan bir eklenti kurun veya bir medya sunucusu bağlayın.</string>
+    <string name="stream_reason_your_order">Sizin sıranız</string>
+    <string name="source_order_use">Bu sırayı kullan</string>
+    <string name="source_order_on">Açık: sıranız kullanılıyor.</string>
+    <string name="source_order_off">Kapalı: kaynaklar kaliteye göre seçiliyor. Bir satırı taşıyın veya Bu sırayı kullan düğmesine basın.</string>
 </resources>

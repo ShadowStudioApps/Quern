@@ -104,6 +104,7 @@ import com.quern.app.ui.theme.LumaSurfaceElevated
 import com.quern.app.ui.theme.LumaTextPrimary
 import com.quern.app.ui.theme.LumaTextSecondary
 import com.quern.app.ui.theme.QuernGlassBorderBrush
+import com.quern.app.ui.theme.qPlural
 import com.quern.app.ui.theme.qString
 
 @Composable
@@ -552,8 +553,8 @@ private fun DebridServiceCard(
                                 val (expiryLabel, expiryColor) = when {
                                     daysLeft < 0 -> qString(R.string.debrid_expired) to Color(0xFFEF4444)
                                     daysLeft == 0 -> qString(R.string.debrid_expires_today) to Color(0xFFF59E0B)
-                                    DebridStatusHelper.isExpiringSoon(daysLeft) -> qString(R.string.debrid_days_left, daysLeft) to Color(0xFFF59E0B)
-                                    else -> qString(R.string.debrid_days_left, daysLeft) to LumaGreen
+                                    DebridStatusHelper.isExpiringSoon(daysLeft) -> qPlural(R.plurals.debrid_days_left, daysLeft, daysLeft) to Color(0xFFF59E0B)
+                                    else -> qPlural(R.plurals.debrid_days_left, daysLeft, daysLeft) to LumaGreen
                                 }
                                 LumaBadgeChip(expiryLabel, expiryColor)
                             }

@@ -601,7 +601,7 @@ private fun AddonActionPill(
         color = bg,
         shape = RoundedCornerShape(999.dp),
         border = if (focused) BorderStroke(2.dp, palette.focusRing) else null,
-        modifier = modifier.then(compactTouchTarget())
+        modifier = modifier.compactTouchTarget()
             .clip(RoundedCornerShape(999.dp))
             .tvClickable(
                 enabled = enabled,
@@ -894,7 +894,7 @@ private fun AddonIconAction(
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
-            .then(compactTouchTarget()).size(34.dp)
+            .compactTouchTarget().size(34.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(
                 when {

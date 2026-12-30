@@ -1004,7 +1004,9 @@ class SeekPreviewThumbnailProvider(
         // Never copy csd-2 from a Dolby Vision track into an HEVC decoder (may hold DV RPU/EL config).
         val csdKeys = if (spec.isDolbyVision) listOf("csd-0", "csd-1") else listOf("csd-0", "csd-1", "csd-2")
 
-        val preferredColorFormat = if (spec.requiredBitDepth >= 10 && selection.supportsP010) {
+        val preferredColorFormat = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            spec.requiredBitDepth >= 10 && selection.supportsP010
+        ) {
             MediaCodecInfo.CodecCapabilities.COLOR_FormatYUVP010
         } else {
             MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible
@@ -1192,7 +1194,8 @@ class SeekPreviewThumbnailProvider(
             val profiles = caps.profileLevels?.map { it.profile }?.toSet().orEmpty()
             val maxInstances = runCatching { caps.maxSupportedInstances }.getOrDefault(1)
             val colorFormats = caps.colorFormats?.toSet().orEmpty()
-            val supportsP010 = MediaCodecInfo.CodecCapabilities.COLOR_FormatYUVP010 in colorFormats
+            val supportsP010 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatYUVP010 in colorFormats
             val supportsFlex = MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible in colorFormats
             out += DecoderCandidateInfo(
                 name = info.name,

@@ -131,7 +131,9 @@ data class StreamSource(
     val addonId: String? = null,
     /** File name and video hash the addon reported, used to match subtitles. */
     val fileName: String? = null,
-    val videoHash: String? = null
+    val videoHash: String? = null,
+    /** Stable installation identity carried through resolution, never a manifest URL. */
+    @kotlinx.serialization.Transient val sourceOrderKey: String? = null
 ) {
     val isDirectlyPlayable: Boolean
         get() = !url.isNullOrBlank()

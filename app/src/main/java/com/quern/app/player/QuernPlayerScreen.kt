@@ -3526,7 +3526,7 @@ private fun PlayerCircleIconButton(
             width = if (focused) 2.5.dp else 1.dp,
             color = if (focused) Color.White else Color.Transparent
         ),
-        modifier = modifier.then(compactTouchTarget())
+        modifier = modifier.compactTouchTarget()
             .size(size)
             .clip(CircleShape)
             .tvClickable(
@@ -3544,8 +3544,8 @@ private fun PlayerCircleIconButton(
 private fun PlayerMinimalIconButton(
     icon: ImageVector,
     contentDescription: String,
-    highlighted: Boolean = false,
     modifier: Modifier = Modifier,
+    highlighted: Boolean = false,
     onClick: () -> Unit
 ) {
     val palette = LocalQuernPalette.current
@@ -3567,7 +3567,7 @@ private fun PlayerMinimalIconButton(
             width = if (focused) 2.dp else 1.dp,
             color = if (focused) Color.White else Color.White.copy(alpha = 0.14f)
         ),
-        modifier = modifier.then(compactTouchTarget())
+        modifier = modifier.compactTouchTarget()
             .size(40.dp)
             .clip(CircleShape)
             .tvClickable(
@@ -3614,7 +3614,7 @@ private fun PlayerPillButton(
             width = if (focused) 2.5.dp else 1.dp,
             color = if (focused) palette.focusRing else Color.White.copy(alpha = 0.22f)
         ),
-        modifier = modifier.then(compactTouchTarget())
+        modifier = modifier.compactTouchTarget()
             .clip(RoundedCornerShape(999.dp))
             .tvClickable(
                 onFocusChangedState = { focused = it },
@@ -4433,12 +4433,12 @@ private fun PlayerSeekBar(
     seekPreview: SeekPreviewState,
     effectiveSegments: DetectedSkipSegments,
     effectiveChapters: List<MediaChapter>,
+    modifier: Modifier = Modifier,
     onBarWidthChanged: (Int) -> Unit = {},
     onSeekPreviewChanged: (SeekPreviewState) -> Unit,
     onCommitSeek: (Long) -> Unit,
     onSeekToast: (String) -> Unit,
     onTopRowUp: () -> Boolean,
-    modifier: Modifier = Modifier
 ) {
     val posMs = clock.positionMs
     val durMs = clock.durationMs

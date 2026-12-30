@@ -41,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -401,6 +402,8 @@ class SettingsStore(context: Context) {
             put("stillWatchingEnabled", s.stillWatchingEnabled)
             put("stillWatchingEpisodes", s.stillWatchingEpisodes)
             put("preferredQuality", s.preferredQuality.name)
+            // Left out until the user sets one, so the section does not change for everyone else.
+            s.sourceOrder?.let { order -> put("sourceOrder", JsonArray(order.map { JsonPrimitive(it) })) }
             put("maxResolutionCap", s.maxResolutionCap.name)
             put("hideDolbyVision", s.hideDolbyVision)
             put("hideRemux", s.hideRemux)
@@ -469,6 +472,10 @@ class SettingsStore(context: Context) {
                 preferredQuality = str("preferredQuality")
                     ?.let { runCatching { PreferredQuality.valueOf(it) }.getOrNull() }
                     ?: curr.preferredQuality,
+                sourceOrder = (values["sourceOrder"] as? JsonArray)
+                    ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) }
+                    ?.distinct()
+                    ?: curr.sourceOrder,
                 maxResolutionCap = str("maxResolutionCap")
                     ?.let { runCatching { MaxResolutionCap.valueOf(it) }.getOrNull() }
                     ?: curr.maxResolutionCap,
@@ -704,6 +711,8 @@ class SettingsStore(context: Context) {
             ?.filter { it.isNotBlank() }
             ?.distinct()
             ?: emptyList()
+        val sourceOrder = prefs.getString("source_order_json", null)
+            ?.let { runCatching { json.decodeFromString<List<String>>(it) }.getOrNull() }
         val updateChannel = prefs.getString("update_channel", defaults.updateChannel.name)
             ?.let { runCatching { UpdateChannel.valueOf(it) }.getOrNull() } ?: defaults.updateChannel
         val showWhatsNewAfter = prefs.getBoolean("show_whats_new_after_update", defaults.showWhatsNewAfterUpdate)
@@ -745,6 +754,7 @@ class SettingsStore(context: Context) {
             stillWatchingEnabled = stillWatchingEnabled,
             stillWatchingEpisodes = stillWatchingEpisodes,
             preferredQuality = preferredQuality,
+            sourceOrder = sourceOrder,
             maxResolutionCap = maxResolutionCap,
             hideDolbyVision = hideDolbyVision,
             hideRemux = hideRemux,
@@ -838,6 +848,7 @@ class SettingsStore(context: Context) {
             .putBoolean("match_frame_rate", s.matchFrameRate)
             .putStringSet("hidden_catalog_keys", s.hiddenCatalogKeys)
             .putString("home_row_order_json", homeRowOrderJson)
+            .putString("source_order_json", s.sourceOrder?.let { json.encodeToString(it) })
             .putString("update_channel", s.updateChannel.name)
             .putBoolean("show_whats_new_after_update", s.showWhatsNewAfterUpdate)
             .putBoolean("plugins_enabled", s.pluginsEnabled)
