@@ -69,6 +69,12 @@ const date = iso => new Date(iso).toLocaleDateString(getLang(),{year:"numeric",m
 
 let swept = false;
 export function landing(el) {
+  const first = !swept;
+  // A beta is a quiet link under its platform's button, so it never competes with the stable build.
+  const betaBlock = (label, build) => el("div",{class:"beta-wrap"},[
+    el("a",{class:"beta-link",href:build.url},[t(label)+" ",el("bdi",{text:build.version})]),
+    el("div",{class:"beta-note",text:t("betaNote")})
+  ]);
   const crystal = el("div",{class:swept ? "crystal" : "crystal sweep"},[
     el("picture",{},[
       el("source",{type:"image/webp",srcset:"/assets/hero-640.webp 640w, /assets/hero-1024.webp 1024w",
@@ -104,11 +110,7 @@ export function landing(el) {
     androidBtn.href = result.url;
     androidInfo.replaceChildren();
     if (result.version) androidInfo.append(el("bdi",{text:result.version}),el("time",{datetime:result.date,text:date(result.date)}));
-    if (result.beta) androidSlot.append(el("div",{class:"beta-wrap"},[
-      el("a",{class:"secondary",href:result.beta.url},[icon("download"),t("downloadBeta")]),
-      el("div",{class:"build-info"},[el("bdi",{text:result.beta.version}),el("time",{datetime:result.beta.date,text:date(result.beta.date)})]),
-      el("div",{class:"beta-note",text:t("betaNote")})
-    ]));
+    if (result.beta) androidSlot.append(betaBlock("downloadBeta",result.beta));
   });
   windowsReleases().then(items => {
     const result = windowsDownloadOptions(items);
@@ -126,11 +128,7 @@ export function landing(el) {
         if (result.prerelease) target.append(el("span",{class:"pill",text:t("beta")}));
       }
     }
-    if (result.beta) windowsSlot.append(el("div",{class:"beta-wrap"},[
-      el("a",{class:"secondary",href:result.beta.url},[icon("windows"),t("downloadWindowsBeta")]),
-      el("div",{class:"build-info"},[el("bdi",{text:result.beta.version})]),
-      el("div",{class:"beta-note",text:t("betaNote")})
-    ]));
+    if (result.beta) windowsSlot.append(betaBlock("downloadWindowsBeta",result.beta));
   });
   const links = el("div",{class:"release-info"},[
     el("a",{href:repo+"/releases",text:t("allReleases")}),
@@ -139,7 +137,7 @@ export function landing(el) {
   const title = key => el("h2",{text:t(key)});
   return el("div",{class:"landing"},[
     el("section",{class:"hero grid"},[
-      el("div",{class:"intro"},[
+      el("div",{class:first ? "intro enter" : "intro"},[
         el("h1",{},[t("heroFirst"),el("br"),t("heroLast")]),
         el("p",{text:t("heroBody")}),
         actions,links

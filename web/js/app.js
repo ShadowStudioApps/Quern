@@ -1,4 +1,6 @@
 import { shell, pageFor, overview, dangerPage, addonActions } from "./portal.js";
+import { editSection, loadLibrary, loadSectionView, sectionView, updateStats } from "./account-data.js";
+import { itemsPage, serversPage, settingsPage } from "./account-views.js";
 import { pluginsView, newPluginViewState } from "./plugin-view.js";
 import { landing, newsPage } from "./public.js";
 import { repo } from "./releases.js";
@@ -24,8 +26,10 @@ import {
   updateUserPassword,
 } from "./supabase.js";
 import {
+  ConflictError,
   UndecryptableError,
   changePasswordReencryptAll,
+  defaultSyncTransport,
   loadDashboardData,
   saveAddonsWithTransform,
   savePlugins,
@@ -52,6 +56,7 @@ const appState = {
   stats:null,
   pins: null,
   collections: null,
+  library: null,
   session: loadSession(),
   encKeyBytes: null,
   redirectParams: consumeAuthRedirectParams(),
@@ -183,6 +188,38 @@ async function commitCollection(edit) {
   }
 }
 
+async function commitSection(section, change) {
+  if (appState.busy || !appState.session || !appState.encKeyBytes) return;
+  const session = appState.session;
+  // A private copy: signing out clears the shared key in place.
+  const key = appState.encKeyBytes.slice();
+  appState.busy = true;
+  appState.statusBanner = {kind:"ok",text:t("saving")};
+  // Rendering replaces the control that was used; give keyboard users their place back.
+  const focused = document.activeElement?.id;
+  render();
+  let view, banner = {kind:"ok",text:t("saved")};
+  try {
+    view = sectionView(section, await editSection({userId:session.userId,section,key,change}));
+  } catch (err) {
+    banner = err instanceof ConflictError
+      ? {kind:"warn",text:t("conflictReloaded")}
+      : {kind:"error",text:mapApiError(err)};
+    try {
+      view = await loadSectionView(await defaultSyncTransport.fetchSectionRow(session.userId,section),section,key);
+    } catch { /* Offline: keep what is on screen. */ }
+  } finally {
+    key.fill(0);
+  }
+  if (appState.session !== session) return;
+  if (view && appState.library) appState.library[section] = view;
+  updateStats(appState.stats, section, view);
+  appState.busy = false;
+  appState.statusBanner = banner;
+  render();
+  if (focused) document.getElementById(focused)?.focus({preventScroll:true});
+}
+
 async function fetchDashboard() {
   if (location.pathname === "/account/signup") history.replaceState(null,"","/account");
   if (!appState.session || !appState.encKeyBytes) return;
@@ -191,7 +228,9 @@ async function fetchDashboard() {
   try {
     const session = appState.session;
     const data = await loadDashboardData(session.userId, appState.encKeyBytes);
+    const library = await loadLibrary(data.rows, appState.encKeyBytes);
     if (appState.session !== session) return;
+    appState.library = library;
     appState.addonsSection = data.addonsSection;
     appState.plugins = data.plugins;
     appState.pluginView = newPluginViewState();
@@ -248,7 +287,7 @@ function clearLocalCredentials() {
   appState.plugins = null;
   appState.pluginView = newPluginViewState();
   appState.profiles = [];
-  appState.pins = appState.collections = null;
+  appState.pins = appState.collections = appState.library = null;
   appState.devices = [];
   appState.manifestsByUrl = new Map();
   appState.loadingManifests = false;
@@ -327,11 +366,21 @@ function renderTopbar() {
   ]);
 }
 
+function xLink() {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+  const path = document.createElementNS(svg.namespaceURI,"path");
+  svg.setAttribute("viewBox","0 0 24 24");
+  svg.setAttribute("aria-hidden","true");
+  path.setAttribute("d","M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z");
+  svg.append(path);
+  return el("a",{class:"x-link",href:"https://x.com/QuernTV","aria-label":"X @QuernTV",title:"@QuernTV"},[svg]);
+}
+
 function renderFooter() {
   return el("footer",{class:"end"},[el("div",{class:"bound"},[
     el("span",{text:t("studio")}),el("a",{href:"/privacy",text:t("navPrivacy")}),
     el("a",{href:"/news",text:t("news")}),el("a",{href:repo,text:t("github")}),
-    el("a",{href:"https://x.com/QuernTV",dir:"ltr",text:"@QuernTV"}),switchLanguage()
+    xLink(),switchLanguage()
   ])]);
 }
 
@@ -970,8 +1019,13 @@ function renderDashboard() {
     container.appendChild(renderProfilesDevicesTab(true));
   } else if (appState.activeTab === "password") {
     container.appendChild(renderSecurityTab());
-  } else {
-    container.append(el("p",{class:"empty",text:t("laterPage")}));
+  } else if (appState.activeTab === "progress" || appState.activeTab === "saved") {
+    const section = appState.activeTab === "saved" ? "favorites" : "progress";
+    container.append(itemsPage(el,appState,section,id=>{appState.activeProfile=id;render();},commitSection));
+  } else if (appState.activeTab === "servers") {
+    container.append(serversPage(el,appState,commitSection));
+  } else if (appState.activeTab === "tv" || appState.activeTab === "phone") {
+    container.append(settingsPage(el,appState,appState.activeTab,commitSection));
   }
 
   return root;

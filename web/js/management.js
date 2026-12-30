@@ -61,12 +61,19 @@ export function profileRow(el, profile, pins, user, select) {
   return row;
 }
 
+// Pages are rebuilt after every edit; keeping fetched images avoids reloading them each time.
+const artworkCache = new Map();
+
 // Keep img-src restricted to local resources and data images.
-function artwork(el, image) {
+export function artwork(el, image) {
   const tile = el("span",{class:"art","aria-hidden":"true"});
   let url;
   try { url = new URL(image); } catch { return tile; }
   if (url.protocol !== "https:" || url.username || url.password || !globalThis.IntersectionObserver) return tile;
+  if (artworkCache.has(url.href)) {
+    tile.append(el("img",{alt:"",src:artworkCache.get(url.href)}));
+    return tile;
+  }
   const observer = new IntersectionObserver(async entries => {
     if (!entries.some(e => e.isIntersecting)) return;
     observer.disconnect();
@@ -76,7 +83,11 @@ function artwork(el, image) {
       const blob = await response.blob();
       if (!/^image\/(webp|png|jpeg|avif)$/.test(blob.type) || blob.size>2000000) return;
       const reader = new FileReader();
-      reader.onload = () => tile.append(el("img",{loading:"lazy",alt:"",src:reader.result}));
+      reader.onload = () => {
+        if (artworkCache.size >= 200) artworkCache.delete(artworkCache.keys().next().value);
+        artworkCache.set(url.href, reader.result);
+        tile.append(el("img",{loading:"lazy",alt:"",src:reader.result}));
+      };
       reader.readAsDataURL(blob);
     } catch { /* Keep placeholder when the image host disallows browser access. */ }
   });

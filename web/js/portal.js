@@ -51,8 +51,18 @@ export function shell(el,state,navigate,logout) {
   return {main,root:el("div",{class:"portal"},[aside,main])};
 }
 
+export function profileChips(el,state,select) {
+  const chips = el("ul",{class:"profile-chips"});
+  for (const p of state.profiles) {
+    const chip = profileRow(el,p,state.pins,state.session.userId,select);
+    if (p.id===state.activeProfile) chip.classList.add("current");
+    chips.append(chip);
+  }
+  return chips;
+}
+
 export function overview(el,state,select) {
-  const {session,profiles,pins,stats,plugins,collections,addonsSection} = state;
+  const {session,profiles,stats,plugins,collections,addonsSection} = state;
   const active = profiles.find(p=>p.id===state.activeProfile);
   const last = stats?.updated ? new Date(stats.updated).toLocaleString(getLang(),{dateStyle:"medium",timeStyle:"short"}) : "—";
   const metrics = [
@@ -61,12 +71,6 @@ export function overview(el,state,select) {
     ["progress",stats?.progress],["saved",stats?.saved],
     ["collections",collections?.data.collections.length],["completed",stats?.completed]
   ];
-  const chips = el("ul",{class:"profile-chips"});
-  for (const p of profiles) {
-    const chip = profileRow(el,p,pins,session.userId,select);
-    if (p===active) chip.classList.add("current");
-    chips.append(chip);
-  }
   return el("div",{},[
     el("section",{class:"identity"},[
       el("div",{},[el("bdi",{text:session.email}),el("p",{text:t("emailFixed")})]),
@@ -74,7 +78,7 @@ export function overview(el,state,select) {
     ]),
     el("section",{class:"portal-profiles"},[
       el("h2",{text:t("browserProfile")}),
-      el("p",{text:active?.name || t(profiles.length?"pickProfile":"emptyProfiles")}),chips
+      el("p",{text:active?.name || t(profiles.length?"pickProfile":"emptyProfiles")}),profileChips(el,state,select)
     ]),
     el("dl",{class:"portal-counts"},metrics.map(([id,value])=>el("div",{},[
       el("dt",{text:t(titles[id] || "completedTitle")}),

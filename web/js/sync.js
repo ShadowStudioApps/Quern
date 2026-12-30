@@ -443,7 +443,7 @@ export async function loadDashboardData(userId, encKeyBytes, transport = default
   const encryptedRows = rows.filter((r) => r.encrypted);
   const pins = await readPins(bySection.get("secrets"),encKeyBytes);
   const plugins = await readPluginSection(bySection.get("plugins"),encKeyBytes).catch(()=>null);
-  return { stats:await overviewStats(rows,encKeyBytes), addonsSection, plugins, profiles, pins, collectionsRow:bySection.get("collections"), devices, encryptedRowCount: encryptedRows.length };
+  return { rows, stats:await overviewStats(rows,encKeyBytes), addonsSection, plugins, profiles, pins, collectionsRow:bySection.get("collections"), devices, encryptedRowCount: encryptedRows.length };
 }
 
 /**
