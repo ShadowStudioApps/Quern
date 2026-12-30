@@ -935,7 +935,7 @@ function renderResetPage() {
         el("span", { text: t("forgotWarningBody") }),
         el("strong", { text: t("resetReuse") }),
       ]),
-      el("label", {}, [acknowledged, " ", t("resetAcknowledge")]),
+      el("label", { class: "reset-ack" }, [acknowledged, " ", t("resetAcknowledge")]),
       el("button", {
         type: "submit",
         class: "btn btn-primary btn-block",
