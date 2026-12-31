@@ -1,5 +1,7 @@
 package com.quern.app.player
 
+import com.quern.app.ui.components.dialogSoundKeys
+import com.quern.app.ui.components.rememberSoundInteractions
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -83,7 +85,7 @@ internal fun PlayerEpisodePanel(
         }
         val effectiveDensity = scaledDensity ?: LocalDensity.current
         CompositionLocalProvider(LocalDensity provides effectiveDensity) {
-            Box(Modifier.fillMaxSize(), contentAlignment = if (compact) Alignment.BottomCenter else Alignment.CenterEnd) {
+            Box(Modifier.fillMaxSize().dialogSoundKeys(), contentAlignment = if (compact) Alignment.BottomCenter else Alignment.CenterEnd) {
                 Box(Modifier.matchParentSize().focusProperties { canFocus = false }.clickable(onClick = onDismiss))
                 val bounds = if (compact) Modifier.fillMaxWidth().fillMaxHeight(.78f)
                     else Modifier.widthIn(max = 440.dp).fillMaxWidth(.95f).fillMaxHeight()
@@ -96,7 +98,7 @@ internal fun PlayerEpisodePanel(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(qString(R.string.detail_episodes), Modifier.weight(1f),
                             color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                        IconButton(onClick = onDismiss) {
+                        IconButton(interactionSource = rememberSoundInteractions(), onClick = onDismiss) {
                             Icon(Icons.Default.Close, qString(R.string.common_close), tint = Color.White)
                         }
                     }

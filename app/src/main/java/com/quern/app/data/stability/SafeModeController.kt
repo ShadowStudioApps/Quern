@@ -134,6 +134,8 @@ class SafeModeController(
 
     fun isInDetails(): Boolean = inDetailsNow
 
+    val hasPendingRecovery: Boolean get() = synchronized(lock) { pendingRecovery != null }
+
     /** Returns and clears the crash-recovery navigation snapshot once per launch. */
     fun consumeRecoverySnapshot(): CrashRecoverySnapshot? = synchronized(lock) {
         val snap = pendingRecovery

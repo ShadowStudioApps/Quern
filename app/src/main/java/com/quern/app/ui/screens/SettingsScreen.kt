@@ -1,5 +1,6 @@
 package com.quern.app.ui.screens
 
+import com.quern.app.ui.components.LocalUiSounds
 import com.quern.app.ui.components.GemIcon
 import com.quern.app.ui.components.vector
 import com.quern.app.ui.components.compactTouchTarget
@@ -158,6 +159,7 @@ import com.quern.app.BuildConfig
 import com.quern.app.R
 import com.quern.app.domain.model.MaxResolutionCap
 import com.quern.app.domain.model.PreferredQuality
+import com.quern.app.domain.model.SourceSelectionMode
 import com.quern.app.ui.components.QuernAlertDialog
 import com.quern.app.ui.components.TvMultilineOutlinedTextField
 import com.quern.app.ui.components.tvTextFieldFocusEscape
@@ -335,6 +337,7 @@ private fun isGroupModified(
             settings.nextEpisodeCountdownSec != d.nextEpisodeCountdownSec ||
             settings.stillWatchingEnabled != d.stillWatchingEnabled ||
             settings.stillWatchingEpisodes != d.stillWatchingEpisodes ||
+            settings.sourceSelectionMode != d.sourceSelectionMode ||
             settings.preferredQuality != d.preferredQuality ||
             !settings.sourceOrder.isNullOrEmpty() ||
             settings.maxResolutionCap != d.maxResolutionCap ||
@@ -860,6 +863,7 @@ fun SettingsScreen(
                                 nextEpisodeCountdownSec = d.nextEpisodeCountdownSec,
                                 stillWatchingEnabled = d.stillWatchingEnabled,
                                 stillWatchingEpisodes = d.stillWatchingEpisodes,
+                                sourceSelectionMode = d.sourceSelectionMode,
                                 preferredQuality = d.preferredQuality,
                                 sourceOrder = it.sourceOrder?.let { emptyList() },
                                 maxResolutionCap = d.maxResolutionCap,
@@ -1039,6 +1043,7 @@ fun SettingsScreen(
         val entryFocus = remember(selectedGroup) { FocusRequester() }
         val currentEntryFocus by rememberUpdatedState(entryFocus)
         val paneFocusManager = LocalFocusManager.current
+        val sounds = LocalUiSounds.current
         val enterPaneSafely: (SettingsGroup) -> Unit = { grp ->
             if (grp != selectedGroup) {
                 setSelectedGroup(grp)
@@ -1216,6 +1221,7 @@ fun SettingsScreen(
                                 if (!direction && !confirm) return@onPreviewKeyEvent false
                                 val trigger = if (direction) KeyEventType.KeyDown else KeyEventType.KeyUp
                                 if (event.type == trigger) {
+                                    if (confirm) sounds?.selected()
                                     enterPaneSafely(grp)
                                 }
                                 true
@@ -2434,6 +2440,30 @@ private fun PlaybackSectionPane(
             val dvToggleFocus = remember { FocusRequester() }
             val maxResFocus = remember { FocusRequester() }
             SettingSectionCard(title = qString(R.string.playback_device_filter_title)) {
+                Text(
+                    text = qString(R.string.playback_source_selection_title),
+                    color = LumaTextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                HelpTextLine(qString(R.string.playback_source_selection_help))
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SelectablePillOption(
+                        label = qString(R.string.playback_source_selection_choose),
+                        selected = settings.sourceSelectionMode == SourceSelectionMode.CHOOSE_SOURCE,
+                        onClick = { onUpdateSettings { it.copy(sourceSelectionMode = SourceSelectionMode.CHOOSE_SOURCE) } }
+                    )
+                    SelectablePillOption(
+                        label = qString(R.string.playback_source_selection_auto),
+                        selected = settings.sourceSelectionMode == SourceSelectionMode.AUTO_PLAY_BEST,
+                        onClick = { onUpdateSettings { it.copy(sourceSelectionMode = SourceSelectionMode.AUTO_PLAY_BEST) } }
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
                 SelectablePillOption(
                     label = qString(R.string.source_order_title),
                     selected = false,

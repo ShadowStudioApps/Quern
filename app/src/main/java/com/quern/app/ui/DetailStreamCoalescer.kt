@@ -89,5 +89,6 @@ internal data class DetailMergeResult(
     val ordered: List<StreamSource>,
     val topRecommended: StreamSource?,
     val topReason: com.quern.app.data.SourceSelectionReason?,
+    val matchedSourceId: String?,
     val allSubs: List<SubtitleTrack>
 )

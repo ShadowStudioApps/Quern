@@ -227,6 +227,7 @@ fun DeviceLinkApproveDialog(
             when {
                 succeeded -> {
                     Button(
+                        interactionSource = rememberSoundInteractions(),
                         onClick = onDismiss,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = palette.accent,
@@ -239,6 +240,7 @@ fun DeviceLinkApproveDialog(
                 }
                 !accountState.isSignedIn || !canApprove -> {
                     Button(
+                        interactionSource = rememberSoundInteractions(),
                         onClick = onOpenAccountSettings,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = palette.accent,
@@ -251,6 +253,7 @@ fun DeviceLinkApproveDialog(
                 }
                 else -> {
                     Button(
+                        interactionSource = rememberSoundInteractions(),
                         enabled = !busy && !sessionInactive,
                         onClick = {
                             if (busy || sessionInactive) return@Button
@@ -345,6 +348,7 @@ fun DeviceLinkApproveDialog(
         dismissButton = {
             if (!succeeded) {
                 TextButton(
+                    interactionSource = rememberSoundInteractions(),
                     enabled = !busy,
                     onClick = onDismiss,
                     modifier = Modifier.heightIn(min = 48.dp)

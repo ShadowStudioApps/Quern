@@ -1,5 +1,6 @@
 package com.quern.app.ui.screens
 
+import com.quern.app.ui.components.rememberSoundInteractions
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -427,7 +428,7 @@ fun ServersScreen(
                                     Spacer(Modifier.height(3.dp))
                                     Text(server.baseUrl, color = LumaTextSecondary, fontSize = 12.sp)
                                 }
-                                IconButton(onClick = { onDeleteMediaServer(server.id) }) {
+                                IconButton(interactionSource = rememberSoundInteractions(), onClick = { onDeleteMediaServer(server.id) }) {
                                     Icon(Icons.Default.Delete, contentDescription = qString(R.string.a11y_delete), tint = LumaRed)
                                 }
                             }
@@ -603,6 +604,7 @@ private fun DebridServiceCard(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
+                        interactionSource = rememberSoundInteractions(),
                         onClick = {
                             onSave(apiKey)
                             editing = false
@@ -750,10 +752,11 @@ private fun TmdbConfigCard(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("en-US" to "English", "ar-SA" to "العربية").forEach { (code, label) ->
-                        FilterChip(selected = language == code, onClick = { language = code }, label = { Text(label) })
+                        FilterChip(interactionSource = rememberSoundInteractions(), selected = language == code, onClick = { language = code }, label = { Text(label) })
                     }
                 }
                 Button(
+                    interactionSource = rememberSoundInteractions(),
                     onClick = {
                         onSave(apiKey, language)
                         editing = false
@@ -841,6 +844,7 @@ private fun TraktConfigCard(
                         Text(deviceCode.userCode, color = LumaCyan, fontSize = 28.sp, fontWeight = FontWeight.Black)
                         Spacer(Modifier.height(8.dp))
                         Button(
+                            interactionSource = rememberSoundInteractions(),
                             onClick = { onConfirmAuth(clientId, clientSecret) },
                             colors = ButtonDefaults.buttonColors(containerColor = LumaGreen),
                             shape = RoundedCornerShape(999.dp)
@@ -885,6 +889,7 @@ private fun TraktConfigCard(
                     modifier = Modifier.fillMaxWidth().tvTextFieldFocusEscape()
                 )
                 Button(
+                    interactionSource = rememberSoundInteractions(),
                     onClick = { onStartAuth(clientId, clientSecret) },
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                     shape = RoundedCornerShape(999.dp)
@@ -927,7 +932,7 @@ private fun TraktConfigCard(
                         )
                     }
                     if (state.isAuthenticated) {
-                        OutlinedButton(onClick = onDisconnect, shape = RoundedCornerShape(999.dp), border = BorderStroke(1.dp, LumaRed.copy(alpha = 0.5f))) {
+                        OutlinedButton(interactionSource = rememberSoundInteractions(), onClick = onDisconnect, shape = RoundedCornerShape(999.dp), border = BorderStroke(1.dp, LumaRed.copy(alpha = 0.5f))) {
                             Text(qString(R.string.servers_disconnect), color = LumaRed, fontSize = 12.sp)
                         }
                     }
@@ -977,6 +982,7 @@ private fun AddMediaServerDialog(
                 ) {
                     MediaServerType.entries.forEach { t ->
                         FilterChip(
+                            interactionSource = rememberSoundInteractions(),
                             selected = type == t,
                             onClick = { type = t },
                             label = { Text(t.displayName.substringBefore(" "), fontSize = 11.sp) }
@@ -1048,6 +1054,7 @@ private fun AddMediaServerDialog(
         },
         confirmButton = {
             Button(
+                interactionSource = rememberSoundInteractions(),
                 onClick = {
                     onSave(
                         MediaServerConfig(

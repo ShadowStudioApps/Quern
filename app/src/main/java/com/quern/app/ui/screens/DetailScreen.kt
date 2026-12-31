@@ -117,6 +117,9 @@ import com.quern.app.data.DiscoveryAndLanguageHelper
 import com.quern.app.data.DeviceSourceFilter
 import com.quern.app.data.HonestSourceInfo
 import com.quern.app.data.OutTodayPolicy
+import com.quern.app.data.SeriesSourceMatcher
+import com.quern.app.data.SourceDisplayParser
+import com.quern.app.data.SourceSecondaryChip
 import com.quern.app.data.SourceSelectionReason
 import com.quern.app.data.SourceStreamGuard
 import com.quern.app.data.WatchedPolicy
@@ -127,6 +130,7 @@ import com.quern.app.domain.model.Episode
 import com.quern.app.domain.model.MediaItem
 import com.quern.app.domain.model.MediaType
 import com.quern.app.domain.model.SourceOrigin
+import com.quern.app.domain.model.SourceSelectionMode
 import com.quern.app.domain.model.StreamSource
 import com.quern.app.ui.DetailUiState
 import com.quern.app.ui.DetailsBackStackEntry
@@ -204,10 +208,12 @@ fun DetailScreen(
     onSelectSeason: (Int) -> Unit,
     onSelectEpisode: (Episode) -> Unit,
     onRetryLoadDetail: () -> Unit = {},
-    onPlayStream: (StreamSource) -> Unit,
+    sourceSelectionMode: SourceSelectionMode = SourceSelectionMode.CHOOSE_SOURCE,
+    onPlayStream: (StreamSource, startOver: Boolean) -> Unit,
     onPlayBestSource: (startOver: Boolean, onNoPlayableSource: () -> Unit) -> Unit = { _, onNoPlayableSource ->
         onNoPlayableSource()
     },
+    onCancelBestSourceSearch: () -> Unit = {},
     onCastClick: (String, Int?, DetailsBackStackEntry) -> Unit = { _, _, _ -> },
     onDebugTestFailover: ((onNoPlayableSource: () -> Unit) -> Unit)? = null
 ) {
@@ -233,9 +239,46 @@ fun DetailScreen(
     }
     var showStreamsOverlay by remember(item.id) { mutableStateOf(false) }
     var streamFilter by remember(item.id) { mutableStateOf(FILTER_ALL) }
+    var pendingStartOver by remember(item.id) { mutableStateOf(false) }
+    var searchingEpisodeId by remember(item.id) { mutableStateOf<String?>(null) }
+    var streamsReturnTarget by remember(item.id) { mutableStateOf<StreamsReturnTarget?>(null) }
+    var pendingStreamsReturn by remember(item.id) { mutableStateOf(false) }
+
+    val closeStreamsOverlay: () -> Unit = {
+        pendingStartOver = false
+        showStreamsOverlay = false
+        if (streamsReturnTarget != null) {
+            pendingStreamsReturn = true
+        }
+    }
+
+    LaunchedEffect(state.isFindingBestSource) {
+        if (!state.isFindingBestSource) {
+            searchingEpisodeId = null
+        }
+    }
 
     BackHandler(enabled = showStreamsOverlay) {
-        showStreamsOverlay = false
+        closeStreamsOverlay()
+    }
+
+    BackHandler(enabled = !showStreamsOverlay && state.isFindingBestSource) {
+        searchingEpisodeId = null
+        onCancelBestSourceSearch()
+    }
+
+    val isEpisodicTitle = detail.isEpisodic
+    val shouldStartDirectlyForPlay =
+        sourceSelectionMode == SourceSelectionMode.AUTO_PLAY_BEST ||
+            (isEpisodicTitle && state.hasRememberedSeriesSource)
+    val shouldStartDirectlyForEpisode =
+        sourceSelectionMode == SourceSelectionMode.AUTO_PLAY_BEST ||
+            state.hasRememberedSeriesSource
+
+    val playFromOverlay: (StreamSource) -> Unit = { stream ->
+        val startOver = pendingStartOver
+        pendingStartOver = false
+        onPlayStream(stream, startOver)
     }
 
     val providerTabs = remember(state.streams) {
@@ -383,15 +426,21 @@ fun DetailScreen(
                 // =========================================================================
                 val firstStreamFocus = remember { FocusRequester() }
                 val allFilterFocus = remember { FocusRequester() }
+                // Not keyed on the filter: pressing a filter pill must leave focus on the pill.
+                val focusEpoch = "${item.id}|${state.selectedEpisode?.id.orEmpty()}"
+                var focusedFirstOnce by remember(focusEpoch) { mutableStateOf(false) }
+                var userMovedInStreams by remember(focusEpoch) { mutableStateOf(false) }
 
-                LaunchedEffect(filteredStreams.isNotEmpty()) {
-                    if (isTv) {
-                        withFrameNanos { }
-                        if (filteredStreams.isNotEmpty()) {
+                LaunchedEffect(focusEpoch, filteredStreams.isNotEmpty()) {
+                    if (!isTv) return@LaunchedEffect
+                    withFrameNanos { }
+                    if (filteredStreams.isNotEmpty()) {
+                        if (!focusedFirstOnce && !userMovedInStreams) {
+                            focusedFirstOnce = true
                             runCatching { firstStreamFocus.requestFocus() }
-                        } else {
-                            runCatching { allFilterFocus.requestFocus() }
                         }
+                    } else if (!userMovedInStreams) {
+                        runCatching { allFilterFocus.requestFocus() }
                     }
                 }
 
@@ -430,7 +479,7 @@ fun DetailScreen(
                                     DetailCircleButton(
                                         icon = Icons.AutoMirrored.Filled.ArrowBack,
                                         contentDescription = qString(R.string.detail_back),
-                                        onClick = { showStreamsOverlay = false }
+                                        onClick = closeStreamsOverlay
                                     )
                                     DetailCircleButton(
                                         icon = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
@@ -532,6 +581,7 @@ fun DetailScreen(
                                 filteredStreams = filteredStreams,
                                 suspectStreamIds = suspectStreamIds,
                                 bestSourceId = state.bestSourceId,
+                                matchedSourceId = state.matchedSourceId,
                                 bestSourceReason = state.bestSourceReason,
                                 deviceSourceFilter = state.deviceSourceFilter,
                                 isLoadingStreams = state.isLoadingStreams,
@@ -540,7 +590,8 @@ fun DetailScreen(
                                 statusMessage = state.statusMessage,
                                 allFilterFocus = allFilterFocus,
                                 firstStreamFocus = firstStreamFocus,
-                                onPlayStream = onPlayStream,
+                                onUserNavigated = { userMovedInStreams = true },
+                                onPlayStream = playFromOverlay,
                                 modifier = Modifier
                                     .weight(0.63f)
                                     .fillMaxHeight()
@@ -557,7 +608,7 @@ fun DetailScreen(
                                 .padding(horizontal = 14.dp, vertical = 14.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                DetailCircleButton(Icons.AutoMirrored.Filled.ArrowBack, qString(R.string.detail_back), onClick = { showStreamsOverlay = false })
+                                DetailCircleButton(Icons.AutoMirrored.Filled.ArrowBack, qString(R.string.detail_back), onClick = closeStreamsOverlay)
                                 Text(item.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Spacer(Modifier.height(10.dp))
@@ -568,6 +619,7 @@ fun DetailScreen(
                                 filteredStreams = filteredStreams,
                                 suspectStreamIds = suspectStreamIds,
                                 bestSourceId = state.bestSourceId,
+                                matchedSourceId = state.matchedSourceId,
                                 bestSourceReason = state.bestSourceReason,
                                 deviceSourceFilter = state.deviceSourceFilter,
                                 isLoadingStreams = state.isLoadingStreams,
@@ -576,7 +628,8 @@ fun DetailScreen(
                                 statusMessage = state.statusMessage,
                                 allFilterFocus = allFilterFocus,
                                 firstStreamFocus = firstStreamFocus,
-                                onPlayStream = onPlayStream,
+                                onUserNavigated = { userMovedInStreams = true },
+                                onPlayStream = playFromOverlay,
                                 modifier = Modifier.weight(1f).fillMaxWidth()
                             )
                         }
@@ -668,9 +721,57 @@ fun DetailScreen(
                     }
                 }
 
-                LaunchedEffect(sessionKey, playerReturnNonce) {
+                LaunchedEffect(sessionKey, playerReturnNonce, pendingStreamsReturn) {
                     if (!isTv) return@LaunchedEffect
-                    if (playerReturnNonce > 0) {
+                    if (pendingStreamsReturn) {
+                        initialFocusHandled = true
+                        val target = streamsReturnTarget
+                        var restored = false
+                        when (target) {
+                            is StreamsReturnTarget.EpisodeCard -> {
+                                val epIdx = seasonEpisodesForFocus.indexOfFirst { it.id == target.episodeId }
+                                if (epIdx >= 0) {
+                                    if (detailsListState.layoutInfo.visibleItemsInfo.none { it.key == "episodes_section" }) {
+                                        detailsListState.scrollToItem(2)
+                                        withFrameNanos { }
+                                    }
+                                    if (episodesListState.layoutInfo.visibleItemsInfo.none { it.index == epIdx }) {
+                                        episodesListState.scrollToItem(epIdx)
+                                        withFrameNanos { }
+                                    }
+                                    val epSafe = withTimeoutOrNull(1_000L) {
+                                        var req = episodeFocusRequesters[target.episodeId]
+                                        while (req == null || !req.isAttached) {
+                                            withFrameNanos { }
+                                            req = episodeFocusRequesters[target.episodeId]
+                                        }
+                                        req
+                                    }
+                                    if (epSafe != null) {
+                                        restored = epSafe.requestFocusWhenAttached(
+                                            hostView = hostView,
+                                            timeoutMs = 500L,
+                                            isFocusedNow = { detailHasFocus }
+                                        )
+                                    }
+                                }
+                            }
+                            StreamsReturnTarget.MoreButton -> {
+                                withFrameNanos { }
+                                restored = runCatching { moreBtnFocus.requestFocus() }.isSuccess
+                            }
+                            StreamsReturnTarget.PlayCta, null -> Unit
+                        }
+                        if (!restored) {
+                            playCtaFocus.requestFocusWhenAttached(
+                                hostView = hostView,
+                                timeoutMs = 1_000L,
+                                isFocusedNow = { detailHasFocus }
+                            )
+                        }
+                        pendingStreamsReturn = false
+                        streamsReturnTarget = null
+                    } else if (playerReturnNonce > 0) {
                         initialFocusHandled = true
                         val target = DetailPlayerReturnPolicy.resolveFocusTarget(
                             playbackOriginEpisodeId = playerReturnEpisodeId,
@@ -1184,7 +1285,19 @@ fun DetailScreen(
                                                     onFocusChangedState = { playFocused = it },
                                                     onClick = {
                                                         onRememberPlaybackOrigin(null)
-                                                        onPlayBestSource(false) { showStreamsOverlay = true }
+                                                        if (shouldStartDirectlyForPlay) {
+                                                            searchingEpisodeId = null
+                                                            pendingStartOver = false
+                                                            onPlayBestSource(false) {
+                                                                pendingStartOver = false
+                                                                streamsReturnTarget = StreamsReturnTarget.PlayCta
+                                                                showStreamsOverlay = true
+                                                            }
+                                                        } else {
+                                                            pendingStartOver = false
+                                                            streamsReturnTarget = StreamsReturnTarget.PlayCta
+                                                            showStreamsOverlay = true
+                                                        }
                                                     }
                                                 )
                                         ) {
@@ -1194,7 +1307,7 @@ fun DetailScreen(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.Center
                                                 ) {
-                                                    if (state.isFindingBestSource) {
+                                                    if (state.isFindingBestSource && searchingEpisodeId == null) {
                                                         CircularProgressIndicator(
                                                             color = Color.Black,
                                                             strokeWidth = 2.dp,
@@ -1447,7 +1560,20 @@ fun DetailScreen(
                                                         onClick = {
                                                             onRememberPlaybackOrigin(ep.id)
                                                             onSelectEpisode(ep)
-                                                            showStreamsOverlay = true
+                                                            if (shouldStartDirectlyForEpisode) {
+                                                                searchingEpisodeId = ep.id
+                                                                pendingStartOver = false
+                                                                onPlayBestSource(false) {
+                                                                    searchingEpisodeId = null
+                                                                    pendingStartOver = false
+                                                                    streamsReturnTarget = StreamsReturnTarget.EpisodeCard(ep.id)
+                                                                    showStreamsOverlay = true
+                                                                }
+                                                            } else {
+                                                                pendingStartOver = false
+                                                                streamsReturnTarget = StreamsReturnTarget.EpisodeCard(ep.id)
+                                                                showStreamsOverlay = true
+                                                            }
                                                         }
                                                     )
                                             ) {
@@ -1510,6 +1636,20 @@ fun DetailScreen(
                                                             contentScale = ContentScale.Crop,
                                                             modifier = Modifier.fillMaxSize()
                                                         )
+                                                    }
+                                                    if (state.isFindingBestSource && searchingEpisodeId == ep.id) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxSize()
+                                                                .background(Color.Black.copy(alpha = 0.56f)),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            CircularProgressIndicator(
+                                                                color = Color.White,
+                                                                strokeWidth = 2.5.dp,
+                                                                modifier = Modifier.size(24.dp)
+                                                            )
+                                                        }
                                                     }
                                                     Surface(
                                                         color = Color.Black.copy(alpha = 0.72f),
@@ -2092,13 +2232,27 @@ fun DetailScreen(
                                 pendingMoreFocusReturn = false
                                 showMoreMenu = false
                                 onRememberPlaybackOrigin(null)
+                                pendingStartOver = false
+                                streamsReturnTarget = StreamsReturnTarget.MoreButton
                                 showStreamsOverlay = true
                             },
                             onStartOver = {
                                 pendingMoreFocusReturn = false
                                 showMoreMenu = false
                                 onRememberPlaybackOrigin(null)
-                                onPlayBestSource(true) { showStreamsOverlay = true }
+                                if (shouldStartDirectlyForPlay) {
+                                    searchingEpisodeId = null
+                                    pendingStartOver = false
+                                    onPlayBestSource(true) {
+                                        pendingStartOver = true
+                                        streamsReturnTarget = StreamsReturnTarget.MoreButton
+                                        showStreamsOverlay = true
+                                    }
+                                } else {
+                                    pendingStartOver = true
+                                    streamsReturnTarget = StreamsReturnTarget.MoreButton
+                                    showStreamsOverlay = true
+                                }
                             },
                             onToggleFavorite = {
                                 showMoreMenu = false
@@ -2153,7 +2307,10 @@ fun DetailScreen(
                             isWatched = epWatched,
                             onOpenSources = {
                                 episodeMenuTarget = null
+                                onRememberPlaybackOrigin(targetEp.id)
                                 onSelectEpisode(targetEp)
+                                pendingStartOver = false
+                                streamsReturnTarget = StreamsReturnTarget.EpisodeCard(targetEp.id)
                                 showStreamsOverlay = true
                             },
                             onToggleWatched = {
@@ -2196,6 +2353,19 @@ private fun ImdbInlineBadge(rating: String) {
     }
 }
 
+private sealed interface StreamsReturnTarget {
+    data object PlayCta : StreamsReturnTarget
+    data object MoreButton : StreamsReturnTarget
+    data class EpisodeCard(val episodeId: String) : StreamsReturnTarget
+}
+
+private fun isolateLatinIfRtl(text: String, isRtl: Boolean): String =
+    if (isRtl && text.any { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }) {
+        "\u2066$text\u2069"
+    } else {
+        text
+    }
+
 @Composable
 private fun StreamsPanelCard(
     providerTabs: List<String>,
@@ -2204,6 +2374,7 @@ private fun StreamsPanelCard(
     filteredStreams: List<StreamSource>,
     suspectStreamIds: Set<String>,
     bestSourceId: String?,
+    matchedSourceId: String?,
     bestSourceReason: SourceSelectionReason?,
     deviceSourceFilter: DeviceSourceFilter,
     isLoadingStreams: Boolean,
@@ -2212,6 +2383,7 @@ private fun StreamsPanelCard(
     statusMessage: String?,
     allFilterFocus: FocusRequester,
     firstStreamFocus: FocusRequester,
+    onUserNavigated: () -> Unit,
     onPlayStream: (StreamSource) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -2312,18 +2484,36 @@ private fun StreamsPanelCard(
                     )
                 }
             } else {
+                val streamKeys = remember(filteredStreams) {
+                    SeriesSourceMatcher.stableStreamKeys(filteredStreams)
+                }
                 LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.type == KeyEventType.KeyDown &&
+                                (ev.key == Key.DirectionUp || ev.key == Key.DirectionDown ||
+                                    ev.key == Key.DirectionLeft || ev.key == Key.DirectionRight)
+                            ) {
+                                onUserNavigated()
+                            }
+                            false
+                        },
                     contentPadding = PaddingValues(bottom = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    itemsIndexed(filteredStreams, key = { idx, s -> "${s.id}_$idx" }) { index, stream ->
+                    itemsIndexed(filteredStreams, key = { idx, _ -> streamKeys[idx] }) { index, stream ->
                         val isSuspect = stream.id in suspectStreamIds
+                        val isSameAsLast = !isSuspect && matchedSourceId != null && stream.id == matchedSourceId
+                        val isRecommended = !isSuspect && !isSameAsLast &&
+                            stream.id == bestSourceId && bestSourceReason != null
                         StreamSourceCard(
                             stream = stream,
                             isResolving = resolvingStreamId == stream.id,
                             isSuspect = isSuspect,
-                            recommendedReason = if (!isSuspect && stream.id == bestSourceId) bestSourceReason else null,
+                            isSameAsLastEpisode = isSameAsLast,
+                            isRecommended = isRecommended,
                             outsideDeviceFilter = deviceSourceFilter.isActive &&
                                 !HonestSourceInfo.matchesDeviceFilter(stream, deviceSourceFilter),
                             modifier = if (index == 0) Modifier.focusRequester(firstStreamFocus) else Modifier,
@@ -2694,33 +2884,62 @@ private fun StreamSourceCard(
     isResolving: Boolean,
     modifier: Modifier = Modifier,
     isSuspect: Boolean = false,
-    recommendedReason: SourceSelectionReason? = null,
+    isSameAsLastEpisode: Boolean = false,
+    isRecommended: Boolean = false,
     outsideDeviceFilter: Boolean = false,
     onClick: () -> Unit
 ) {
     val palette = LocalQuernPalette.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val isCompact = LocalQuernLayout.current == QuernLayoutClass.COMPACT
     var focused by remember { mutableStateOf(false) }
-    val honestBadges = remember(stream.id, stream.qualityBadges, stream.sizeBytes, stream.title, stream.subtitle, stream.isCached) {
-        HonestSourceInfo.extractBadges(stream)
+
+    val info = remember(stream, isSuspect) {
+        SourceDisplayParser.parse(stream, isSuspect = isSuspect)
     }
-    val reasonLabel = recommendedReason?.let { reason ->
-        when (reason) {
-            SourceSelectionReason.WORKED_BEFORE -> qString(R.string.stream_reason_worked_before)
-            SourceSelectionReason.PREFERRED_CACHED -> qString(R.string.stream_reason_preferred_cached)
-            SourceSelectionReason.DEVICE_COMPATIBLE -> qString(R.string.stream_reason_device_compatible)
-            SourceSelectionReason.CACHED_BEST_QUALITY -> qString(R.string.stream_reason_cached_best)
-            SourceSelectionReason.YOUR_ORDER -> qString(R.string.stream_reason_your_order)
-            SourceSelectionReason.BEST_AVAILABLE -> qString(R.string.stream_reason_best_available)
-        }
+    val showReady = remember(stream, isSuspect) {
+        SourceDisplayParser.showReadyChip(stream, isSuspect)
     }
+    val showPlugin = remember(stream.origin) {
+        SourceDisplayParser.showPluginChip(stream)
+    }
+    val secondaryChip = remember(isSuspect, outsideDeviceFilter, isSameAsLastEpisode, isRecommended, stream.needsDebridResolution) {
+        SourceDisplayParser.pickSecondaryChip(
+            isSuspect = isSuspect,
+            matchesDeviceFilter = !outsideDeviceFilter,
+            isSameAsLastEpisode = isSameAsLastEpisode,
+            isRecommended = isRecommended,
+            needsDebridResolution = stream.needsDebridResolution && !stream.isCached
+        )
+    }
+
+    val line2Text = remember(info, isRtl) {
+        buildList {
+            info.sourceType?.let { add(it) }
+            info.codec?.let { add(it) }
+            if (info.languageTokens.isNotEmpty()) {
+                add(info.languageTokens.joinToString(" · "))
+            }
+        }.joinToString(" · ").takeIf { it.isNotEmpty() }?.let { isolateLatinIfRtl(it, isRtl) }
+    }
+
+    val line3Text = remember(info, isRtl) {
+        listOfNotNull(info.providerName, info.fileName)
+            .joinToString(" · ")
+            .takeIf { it.isNotEmpty() }
+            ?.let { isolateLatinIfRtl(it, isRtl) }
+    }
+
+    val hasAnyChip = showReady || showPlugin || secondaryChip != SourceSecondaryChip.NONE
 
     Surface(
         color = if (focused) Color(0xFF1C2330) else Color(0xFF13151B),
-        shape = RoundedCornerShape(14.dp),
-        border = if (focused) BorderStroke(2.dp, palette.focusRing) else null,
+        shape = RoundedCornerShape(12.dp),
+        border = if (focused) BorderStroke(2.dp, palette.focusRing) else BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .then(if (isCompact) Modifier.heightIn(min = 48.dp) else Modifier)
+            .clip(RoundedCornerShape(12.dp))
             .tvClickable(
                 enabled = !isResolving,
                 onFocusChangedState = { focused = it },
@@ -2730,87 +2949,115 @@ private fun StreamSourceCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 13.dp),
+                .padding(horizontal = 14.dp, vertical = if (isCompact) 10.dp else 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stream.title,
-                    color = if (focused) palette.focusRing else Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                if (!stream.subtitle.isNullOrBlank()) {
-                    Spacer(Modifier.height(4.dp))
+                if (info.useFallback) {
                     Text(
-                        text = stream.subtitle,
-                        color = Color(0xFFB8C0CC),
-                        fontSize = 11.5.sp,
-                        lineHeight = 16.sp,
-                        maxLines = 6,
+                        text = isolateLatinIfRtl(info.fallbackTitle.ifBlank { stream.providerName }, isRtl),
+                        color = if (focused) palette.focusRing else Color.White,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (!info.fallbackLine.isNullOrBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = isolateLatinIfRtl(info.fallbackLine, isRtl),
+                            color = Color(0xFF9AA5B4),
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    // Line 1: resolution (prominent), then HDR · audio with channels · size
+                    val line1MetaText = info.line1Meta
+                        .joinToString(" · ")
+                        .takeIf { it.isNotEmpty() }
+                        ?.let { isolateLatinIfRtl(it, isRtl) }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (info.resolution != null) {
+                            Text(
+                                text = isolateLatinIfRtl(info.resolution, isRtl),
+                                color = if (focused) palette.focusRing else Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1
+                            )
+                        }
+                        if (line1MetaText != null) {
+                            Text(
+                                text = line1MetaText,
+                                color = if (info.resolution == null) {
+                                    if (focused) palette.focusRing else Color.White
+                                } else {
+                                    Color(0xFFD1D9E6)
+                                },
+                                fontSize = 12.5.sp,
+                                fontWeight = if (info.resolution == null) FontWeight.Bold else FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        }
+                    }
+
+                    // Line 2: source type · codec · explicit languages (up to 3 +N)
+                    if (line2Text != null) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = line2Text,
+                            color = Color(0xFFB3BDCC),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // Line 3: provider name · original file name (one line, faint)
+                    if (line3Text != null) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = line3Text,
+                            color = Color(0xFF7D8899),
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
-                val structuredSpecs = listOfNotNull(
-                    honestBadges.resolution,
-                    honestBadges.hdr,
-                    honestBadges.audio,
-                    honestBadges.codec,
-                    honestBadges.sizeLabel?.let { "\u2066$it\u2069" }
-                )
-                if (reasonLabel != null ||
-                    isSuspect ||
-                    outsideDeviceFilter ||
-                    honestBadges.isCached ||
-                    stream.origin == SourceOrigin.PLUGIN ||
-                    structuredSpecs.isNotEmpty() ||
-                    stream.needsDebridResolution
-                ) {
-                    Spacer(Modifier.height(8.dp))
+                if (hasAnyChip) {
+                    Spacer(Modifier.height(6.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        if (reasonLabel != null) {
-                            LumaBadgeChip(reasonLabel, LumaGreen)
-                        }
-                        if (isSuspect) {
-                            LumaBadgeChip(qString(R.string.stream_badge_may_not_play), LumaAmber)
-                        }
-                        if (outsideDeviceFilter) {
-                            LumaBadgeChip(qString(R.string.stream_badge_filtered_device), LumaAmber)
-                        }
-                        if (honestBadges.isCached && !isSuspect) {
+                        if (showReady) {
                             LumaBadgeChip("⚡ ${qString(R.string.stream_badge_cached)}", LumaGreen)
                         }
-                        if (stream.origin == SourceOrigin.PLUGIN) {
+                        when (secondaryChip) {
+                            SourceSecondaryChip.MAY_NOT_PLAY ->
+                                LumaBadgeChip(qString(R.string.stream_badge_may_not_play), LumaAmber)
+                            SourceSecondaryChip.FILTERED_OUT ->
+                                LumaBadgeChip(qString(R.string.stream_badge_filtered_device), LumaAmber)
+                            SourceSecondaryChip.SAME_AS_LAST_EPISODE ->
+                                LumaBadgeChip(qString(R.string.stream_badge_same_as_last), LumaGreen)
+                            SourceSecondaryChip.RECOMMENDED ->
+                                LumaBadgeChip(qString(R.string.stream_badge_recommended), LumaGreen)
+                            SourceSecondaryChip.RESOLVE_VIA_DEBRID ->
+                                LumaBadgeChip(qString(R.string.detail_resolve_via_debrid), LumaAmber)
+                            SourceSecondaryChip.NONE -> Unit
+                        }
+                        if (showPlugin) {
                             LumaBadgeChip(SourceOrigin.PLUGIN.displayName, palette.accent)
-                        }
-                        structuredSpecs.forEach { badge ->
-                            val isHdrBadge = badge == "Dolby Vision" || badge == "HDR10+" || badge == "HDR"
-                            Surface(
-                                color = if (isHdrBadge) palette.accent.copy(alpha = 0.16f) else Color(0xFF0B0E14),
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isHdrBadge) palette.accent.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.14f)
-                                )
-                            ) {
-                                Text(
-                                    text = badge,
-                                    color = if (isHdrBadge) palette.focusRing else Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                        if (stream.needsDebridResolution && !stream.isCached) {
-                            LumaBadgeChip(qString(R.string.detail_resolve_via_debrid), LumaAmber)
                         }
                     }
                 }
@@ -2818,39 +3065,27 @@ private fun StreamSourceCard(
 
             Spacer(Modifier.width(12.dp))
 
-            Column(
-                modifier = Modifier.width(78.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                if (isResolving) {
-                    CircularProgressIndicator(color = palette.focusRing, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(if (focused) palette.accent else Color.White.copy(alpha = 0.10f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (stream.isCached) Icons.Default.Bolt else Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            tint = if (focused) palette.onAccent else Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-                Spacer(Modifier.height(5.dp))
-                Text(
-                    text = stream.providerName,
-                    color = Color(0xFF94A3B8),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+            if (isResolving) {
+                CircularProgressIndicator(
+                    color = palette.focusRing,
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.dp
                 )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(if (focused) palette.accent else Color.White.copy(alpha = 0.10f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (stream.isCached) Icons.Default.Bolt else Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        tint = if (focused) palette.onAccent else Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
     }

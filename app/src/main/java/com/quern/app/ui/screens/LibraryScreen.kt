@@ -1,5 +1,6 @@
 package com.quern.app.ui.screens
 
+import com.quern.app.ui.components.rememberSoundInteractions
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -259,7 +260,7 @@ fun LibraryScreen(
                 fontWeight = FontWeight.Bold
             )
             if (selectedTab == 1) {
-                IconButton(onClick = onRefreshCloud) {
+                IconButton(interactionSource = rememberSoundInteractions(), onClick = onRefreshCloud) {
                     Icon(Icons.Default.Refresh, contentDescription = qString(R.string.library_refresh_cloud), tint = palette.focusRing)
                 }
             }

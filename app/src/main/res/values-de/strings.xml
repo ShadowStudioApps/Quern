@@ -912,4 +912,11 @@
     <string name="source_order_use">Diese Reihenfolge verwenden</string>
     <string name="source_order_on">Aktiv: Deine Reihenfolge wird verwendet.</string>
     <string name="source_order_off">Aus: Quellen werden nach Qualität gewählt. Verschiebe eine Zeile oder wähle Diese Reihenfolge verwenden.</string>
+    <string name="playback_source_selection_title">Quellenauswahl</string>
+    <string name="playback_source_selection_help">Wähle vor der Wiedergabe eine Quelle aus oder starte automatisch die beste. Weitere Folgen einer Serie starten direkt mit der zuletzt gespielten Quelle.</string>
+    <string name="playback_source_selection_choose">Quelle wählen</string>
+    <string name="playback_source_selection_auto">Beste automatisch abspielen</string>
+    <string name="stream_badge_same_as_last">Wie letzte Folge</string>
+    <string name="stream_badge_recommended">Empfohlen</string>
+    <string name="stream_reason_same_as_last">Wie letzte Folge</string>
 </resources>

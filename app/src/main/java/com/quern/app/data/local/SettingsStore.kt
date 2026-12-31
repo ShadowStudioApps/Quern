@@ -22,6 +22,7 @@ import com.quern.app.domain.model.DefaultAspectMode
 import com.quern.app.domain.model.FontScalePreset
 import com.quern.app.domain.model.MaxResolutionCap
 import com.quern.app.domain.model.PreferredQuality
+import com.quern.app.domain.model.SourceSelectionMode
 import com.quern.app.domain.model.NavigationStyle
 import com.quern.app.domain.model.PlayerEngine
 import com.quern.app.domain.model.QuernDevicePreset
@@ -102,6 +103,7 @@ internal data class NonSecretSettingsSnapshot(
     val nextEpisodeCountdownSec: Int = 10,
     val stillWatchingEnabled: Boolean = true,
     val stillWatchingEpisodes: Int = 3,
+    val sourceSelectionMode: String? = null,
     val hiddenCatalogKeys: List<String> = emptyList(),
     val homeRowOrder: List<String> = emptyList(),
     val updateChannel: String = UpdateChannel.STABLE.name,
@@ -402,6 +404,7 @@ class SettingsStore(context: Context) {
             put("stillWatchingEnabled", s.stillWatchingEnabled)
             put("stillWatchingEpisodes", s.stillWatchingEpisodes)
             put("preferredQuality", s.preferredQuality.name)
+            put("sourceSelectionMode", s.sourceSelectionMode.name)
             // Left out until the user sets one, so the section does not change for everyone else.
             s.sourceOrder?.let { order -> put("sourceOrder", JsonArray(order.map { JsonPrimitive(it) })) }
             put("maxResolutionCap", s.maxResolutionCap.name)
@@ -472,6 +475,9 @@ class SettingsStore(context: Context) {
                 preferredQuality = str("preferredQuality")
                     ?.let { runCatching { PreferredQuality.valueOf(it) }.getOrNull() }
                     ?: curr.preferredQuality,
+                sourceSelectionMode = str("sourceSelectionMode")
+                    ?.let { runCatching { SourceSelectionMode.valueOf(it) }.getOrNull() }
+                    ?: curr.sourceSelectionMode,
                 sourceOrder = (values["sourceOrder"] as? JsonArray)
                     ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) }
                     ?.distinct()
@@ -537,6 +543,7 @@ class SettingsStore(context: Context) {
             nextEpisodeCountdownSec = s.nextEpisodeCountdownSec,
             stillWatchingEnabled = s.stillWatchingEnabled,
             stillWatchingEpisodes = s.stillWatchingEpisodes,
+            sourceSelectionMode = s.sourceSelectionMode.name,
             hiddenCatalogKeys = s.hiddenCatalogKeys.toList(),
             homeRowOrder = s.homeRowOrder,
             updateChannel = s.updateChannel.name,
@@ -610,6 +617,9 @@ class SettingsStore(context: Context) {
                 nextEpisodeCountdownSec = snap.nextEpisodeCountdownSec.coerceIn(3, 30),
                 stillWatchingEnabled = snap.stillWatchingEnabled,
                 stillWatchingEpisodes = snap.stillWatchingEpisodes.takeIf { it in listOf(2, 3, 4) } ?: 3,
+                sourceSelectionMode = snap.sourceSelectionMode
+                    ?.let { runCatching { SourceSelectionMode.valueOf(it) }.getOrNull() }
+                    ?: curr.sourceSelectionMode,
                 hiddenCatalogKeys = snap.hiddenCatalogKeys.toSet(),
                 homeRowOrder = snap.homeRowOrder.filter { it.isNotBlank() }.distinct(),
                 updateChannel = runCatching { UpdateChannel.valueOf(snap.updateChannel) }.getOrDefault(curr.updateChannel),
@@ -662,6 +672,8 @@ class SettingsStore(context: Context) {
         val stillWatchingEnabled = prefs.getBoolean("still_watching_enabled", defaults.stillWatchingEnabled)
         val stillWatchingEpisodes = prefs.getInt("still_watching_episodes", defaults.stillWatchingEpisodes)
             .takeIf { it in listOf(2, 3, 4) } ?: defaults.stillWatchingEpisodes
+        val sourceSelectionMode = prefs.getString("source_selection_mode", defaults.sourceSelectionMode.name)
+            ?.let { runCatching { SourceSelectionMode.valueOf(it) }.getOrNull() } ?: defaults.sourceSelectionMode
         val preferredQuality = prefs.getString("preferred_quality", defaults.preferredQuality.name)
             ?.let { runCatching { PreferredQuality.valueOf(it) }.getOrNull() } ?: defaults.preferredQuality
         val maxResolutionCap = prefs.getString("max_resolution_cap", defaults.maxResolutionCap.name)
@@ -753,6 +765,7 @@ class SettingsStore(context: Context) {
             nextEpisodeCountdownSec = countdown,
             stillWatchingEnabled = stillWatchingEnabled,
             stillWatchingEpisodes = stillWatchingEpisodes,
+            sourceSelectionMode = sourceSelectionMode,
             preferredQuality = preferredQuality,
             sourceOrder = sourceOrder,
             maxResolutionCap = maxResolutionCap,
@@ -821,6 +834,7 @@ class SettingsStore(context: Context) {
             .putInt("next_countdown", s.nextEpisodeCountdownSec)
             .putBoolean("still_watching_enabled", s.stillWatchingEnabled)
             .putInt("still_watching_episodes", s.stillWatchingEpisodes)
+            .putString("source_selection_mode", s.sourceSelectionMode.name)
             .putString("preferred_quality", s.preferredQuality.name)
             .putString("max_resolution_cap", s.maxResolutionCap.name)
             .putBoolean("hide_dolby_vision", s.hideDolbyVision)
@@ -876,6 +890,7 @@ class SettingsStore(context: Context) {
             "introDbLookupEnabled",
             "stillWatchingEnabled",
             "stillWatchingEpisodes",
+            "sourceSelectionMode",
             "pluginsEnabled",
             "amoledPureBlack"
         )

@@ -1,5 +1,6 @@
 package com.quern.app.player
 
+import com.quern.app.ui.components.dialogSoundKeys
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
@@ -213,7 +214,7 @@ internal fun LineSyncPicker(
     val scaledDensity = LocalQuernScaledDensity.current
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         CompositionLocalProvider(LocalDensity provides (scaledDensity ?: LocalDensity.current)) {
-            Box(Modifier.fillMaxSize(), contentAlignment = if (compact) Alignment.BottomCenter else Alignment.CenterEnd) {
+            Box(Modifier.fillMaxSize().dialogSoundKeys(), contentAlignment = if (compact) Alignment.BottomCenter else Alignment.CenterEnd) {
                 Box(Modifier.matchParentSize().focusProperties { canFocus = false }.clickable(onClick = onDismiss))
                 val bounds = if (compact) Modifier.fillMaxWidth().fillMaxHeight(.7f)
                     else Modifier.widthIn(max = 460.dp).fillMaxWidth(.95f).fillMaxHeight()

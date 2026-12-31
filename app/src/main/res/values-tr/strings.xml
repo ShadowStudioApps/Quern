@@ -912,4 +912,11 @@
     <string name="source_order_use">Bu sırayı kullan</string>
     <string name="source_order_on">Açık: sıranız kullanılıyor.</string>
     <string name="source_order_off">Kapalı: kaynaklar kaliteye göre seçiliyor. Bir satırı taşıyın veya Bu sırayı kullan düğmesine basın.</string>
+    <string name="playback_source_selection_title">Kaynak seçimi</string>
+    <string name="playback_source_selection_help">Oynatmadan önce bir kaynak seçin veya en iyi kaynağı otomatik başlatın. Bir dizinin sonraki bölümleri doğrudan son oynatılan kaynakla başlar.</string>
+    <string name="playback_source_selection_choose">Kaynak seç</string>
+    <string name="playback_source_selection_auto">En iyiyi otomatik oynat</string>
+    <string name="stream_badge_same_as_last">Önceki bölümle aynı</string>
+    <string name="stream_badge_recommended">Önerilen</string>
+    <string name="stream_reason_same_as_last">Önceki bölümle aynı</string>
 </resources>

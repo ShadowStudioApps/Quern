@@ -920,4 +920,11 @@
     <string name="source_order_use">Utiliser cet ordre</string>
     <string name="source_order_on">Activé : votre ordre est utilisé.</string>
     <string name="source_order_off">Désactivé : les sources sont choisies selon la qualité. Déplacez une ligne ou appuyez sur Utiliser cet ordre.</string>
+    <string name="playback_source_selection_title">Sélection de la source</string>
+    <string name="playback_source_selection_help">Choisissez une source avant la lecture ou lancez la meilleure automatiquement. Les épisodes suivants d\'une série démarrent directement avec la dernière source lue.</string>
+    <string name="playback_source_selection_choose">Choisir la source</string>
+    <string name="playback_source_selection_auto">Lire la meilleure automatiquement</string>
+    <string name="stream_badge_same_as_last">Même que l\'épisode précédent</string>
+    <string name="stream_badge_recommended">Recommandée</string>
+    <string name="stream_reason_same_as_last">Même que l\'épisode précédent</string>
 </resources>

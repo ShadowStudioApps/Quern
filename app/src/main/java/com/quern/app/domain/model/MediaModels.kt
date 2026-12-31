@@ -132,6 +132,8 @@ data class StreamSource(
     /** File name and video hash the addon reported, used to match subtitles. */
     val fileName: String? = null,
     val videoHash: String? = null,
+    /** Addon-declared group used to pick the same release across episodes of a series. */
+    val bingeGroup: String? = null,
     /** Stable installation identity carried through resolution, never a manifest URL. */
     @kotlinx.serialization.Transient val sourceOrderKey: String? = null
 ) {

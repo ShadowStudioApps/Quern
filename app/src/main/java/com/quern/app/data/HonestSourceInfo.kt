@@ -35,6 +35,7 @@ data class DeviceSourceFilter(
 }
 
 enum class SourceSelectionReason {
+    SAME_AS_LAST_EPISODE,
     WORKED_BEFORE,
     PREFERRED_CACHED,
     DEVICE_COMPATIBLE,
@@ -83,6 +84,10 @@ object HonestSourceInfo {
         if (!source.subtitle.isNullOrBlank()) {
             append(' ')
             append(source.subtitle)
+        }
+        if (!source.fileName.isNullOrBlank()) {
+            append(' ')
+            append(source.fileName)
         }
     }
 
@@ -193,8 +198,10 @@ object HonestSourceInfo {
         codecStats: Map<String, CodecStat>,
         preferredService: SourceOrigin?,
         deviceFilter: DeviceSourceFilter,
-        orderDecided: Boolean = false
+        orderDecided: Boolean = false,
+        sameAsLastEpisode: Boolean = false
     ): SourceSelectionReason {
+        if (sameAsLastEpisode) return SourceSelectionReason.SAME_AS_LAST_EPISODE
         if (orderDecided) return SourceSelectionReason.YOUR_ORDER
         if (titleMemoryScore > 0.05) return SourceSelectionReason.WORKED_BEFORE
         val hadIncompatibleAlternative = allSources.any { other ->

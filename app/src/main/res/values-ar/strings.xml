@@ -944,4 +944,11 @@
     <string name="source_order_use">استخدم هذا الترتيب</string>
     <string name="source_order_on">مفعّل: يُستخدم ترتيبك الآن.</string>
     <string name="source_order_off">غير مفعّل: تُختار المصادر حسب الجودة. حرّك صفاً، أو اضغط استخدم هذا الترتيب.</string>
+    <string name="playback_source_selection_title">اختيار المصدر</string>
+    <string name="playback_source_selection_help">اختر المصدر قبل التشغيل، أو ابدأ أفضل مصدر تلقائيًا. الحلقات التالية من المسلسل تبدأ مباشرة بآخر مصدر شغّلته.</string>
+    <string name="playback_source_selection_choose">اختر المصدر</string>
+    <string name="playback_source_selection_auto">تشغيل الأفضل تلقائيًا</string>
+    <string name="stream_badge_same_as_last">نفس الحلقة السابقة</string>
+    <string name="stream_badge_recommended">مُوصى به</string>
+    <string name="stream_reason_same_as_last">نفس الحلقة السابقة</string>
 </resources>

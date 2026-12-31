@@ -2,6 +2,8 @@
 
 package com.quern.app.ui
 
+import com.quern.app.ui.components.rememberSoundInteractions
+import androidx.compose.foundation.LocalIndication
 import com.quern.app.domain.model.CollectionFolder
 import com.quern.app.ui.screens.CollectionsUi
 import com.quern.app.ui.screens.LocalCollections
@@ -327,6 +329,7 @@ fun QuernApp(
         var profilePickerOpen by rememberSaveable { mutableStateOf(settings.profiles.size > 1) }
         var profilePickerIsLaunchGate by rememberSaveable { mutableStateOf(settings.profiles.size > 1) }
         var profilePickerShownThisLaunch by rememberSaveable { mutableStateOf(profilePickerOpen) }
+        var profilePickerAtLaunch by rememberSaveable { mutableStateOf(profilePickerOpen) }
         val profilesAppliedCount by viewModel.profilesAppliedCount.collectAsState()
         val singleProfilePinRequired = !profilePickerOpen && activePlayback == null &&
             ProfileLaunchGatePolicy.requiresSingleProfileLaunchPin(
@@ -402,6 +405,7 @@ fun QuernApp(
         LaunchedEffect(profilesAppliedCount, settings.profiles.size, activePlayback) {
             if (profilesAppliedCount > 0 && settings.profiles.size > 1 && !profilePickerShownThisLaunch && activePlayback == null) {
                 profilePickerIsLaunchGate = unlockedProfileId == null
+                profilePickerAtLaunch = false
                 profilePickerOpen = true
                 profilePickerShownThisLaunch = true
             }
@@ -637,6 +641,7 @@ fun QuernApp(
                 activeProfileId = settings.activeProfileId,
                 isAr = settings.effectiveLanguage == AppLanguage.ARABIC,
                 isLaunchGate = profilePickerIsLaunchGate,
+                openedAtLaunch = profilePickerAtLaunch,
                 unlockedProfileId = unlockedProfileId,
                 onProfileChosen = { id ->
                     // Keeping the same profile keeps the current tab and Details, so crash
@@ -1357,10 +1362,12 @@ fun QuernApp(
                         onSelectSeason = { viewModel.selectSeason(it) },
                         onSelectEpisode = { viewModel.selectEpisode(it) },
                         onRetryLoadDetail = { viewModel.retryLoadDetail() },
-                        onPlayStream = { viewModel.playStream(it) },
+                        sourceSelectionMode = settings.sourceSelectionMode,
+                        onPlayStream = { stream, startOver -> viewModel.playStream(stream, startOver) },
                         onPlayBestSource = { startOver, onNoPlayable ->
                             viewModel.playBestSource(startOver = startOver, onNoPlayableSource = onNoPlayable)
                         },
+                        onCancelBestSourceSearch = { viewModel.cancelBestSourceSearch() },
                         onCastClick = { personName, personId, castSnapshot ->
                             pendingCastReturn = CastReturnSnapshot(
                                 detailEntry = castSnapshot,
@@ -1513,6 +1520,7 @@ fun QuernApp(
                             activeProfile = settings.activeProfile,
                             onOpenProfiles = {
                                 profilePickerIsLaunchGate = false
+                                profilePickerAtLaunch = false
                                 profilePickerOpen = true
                                 profilePickerShownThisLaunch = true
                             },
@@ -1992,7 +2000,7 @@ fun QuernFloatingPhoneDock(
                             if (selected) Modifier.border(1.dp, palette.accent.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
                             else Modifier
                         )
-                        .clickable { onSelectTab(tab) }
+                        .clickable(interactionSource = rememberSoundInteractions(), indication = LocalIndication.current) { onSelectTab(tab) }
                         .padding(horizontal = if (selected) 8.dp else 4.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {

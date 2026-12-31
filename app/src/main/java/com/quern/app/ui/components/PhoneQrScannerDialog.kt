@@ -225,7 +225,7 @@ internal object PhoneQrScannerHost {
             },
             confirmButton = {},
             dismissButton = {
-                TextButton(onClick = onDismiss) {
+                TextButton(interactionSource = rememberSoundInteractions(), onClick = onDismiss) {
                     Text(qString(R.string.common_cancel), color = LumaTextSecondary)
                 }
             }

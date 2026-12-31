@@ -47,7 +47,9 @@ import com.quern.app.data.DiscoverSelection
 import com.quern.app.data.SavedDiscoverChoice
 import com.quern.app.data.local.DiscoverChoiceStore
 import com.quern.app.data.PlayStartPolicy
+import com.quern.app.data.SeriesSourceMatcher
 import com.quern.app.data.SourceOrder
+import com.quern.app.data.local.RememberedSeriesSource
 import com.quern.app.player.episodePluginStreams
 import com.quern.app.player.resolveEpisodeSources
 import com.quern.app.player.withEpisodePlugins
@@ -162,6 +164,8 @@ data class DetailUiState(
     val savedPositionMs: Long = 0L,
     val savedDurationMs: Long = 0L,
     val bestSourceId: String? = null,
+    val matchedSourceId: String? = null,
+    val hasRememberedSeriesSource: Boolean = false,
     val subtitlesSettled: Boolean = false,
     val bestSourceReason: SourceSelectionReason? = null,
     val deviceSourceFilter: DeviceSourceFilter = DeviceSourceFilter(),
@@ -1157,7 +1161,27 @@ class QuernViewModel(
     }
 
     private fun preferredAddonIdFor(item: MediaItem): String? =
-        seriesPreferenceFor(item.type, item.imdbId, item.id, item.id)?.preferredAddonId
+        rememberedSourceFor(item)?.addonId
+            ?: seriesPreferenceFor(item.type, item.imdbId, item.id, item.id)?.preferredAddonId
+
+    private fun rememberedSourceFor(item: MediaItem, hasEpisodes: Boolean = false): RememberedSeriesSource? {
+        val key = seriesSourceKeyFor(item.type, hasEpisodes, item.imdbId, item.id, item.id) ?: return null
+        return seriesPreferenceStore?.get(activeProfileId(), key)?.rememberedSource
+    }
+
+    private fun seriesSourceKeyFor(
+        mediaType: MediaType,
+        hasEpisodes: Boolean,
+        imdbId: String?,
+        titleId: String?,
+        contentId: String
+    ): String? {
+        if (mediaType != MediaType.SERIES && !hasEpisodes) return null
+        val raw = imdbId?.takeIf { it.isNotBlank() }
+            ?: titleId?.takeIf { it.isNotBlank() }
+            ?: contentId
+        return SeriesPlaybackPolicy.titleProgressKey(raw).takeIf { it.isNotEmpty() }
+    }
 
     fun saveSeriesAudioPreference(language: String?, label: String?) {
         val current = _activePlayback.value ?: return
@@ -1185,16 +1209,33 @@ class QuernViewModel(
         _activePlayback.value = current.copy(seriesPreference = seriesPreferenceStore?.get(profileId, key))
     }
 
-    private fun rememberSeriesPreferredAddon(
+    private fun rememberSeriesSource(
         mediaType: MediaType,
+        episodeId: String?,
         imdbId: String?,
         titleId: String?,
         contentId: String,
-        addonId: String?
+        stream: StreamSource
     ) {
-        if (addonId.isNullOrBlank()) return
-        val key = seriesSkipKeyFor(mediaType, imdbId, titleId, contentId) ?: return
-        seriesPreferenceStore?.savePreferredAddon(activeProfileId(), key, addonId)
+        val key = seriesSourceKeyFor(mediaType, !episodeId.isNullOrBlank(), imdbId, titleId, contentId) ?: return
+        val snapshot = SeriesSourceMatcher.snapshotFrom(stream) ?: return
+        val profileId = activeProfileId()
+        seriesPreferenceStore?.saveRememberedSource(profileId, key, snapshot)
+        // Update live DetailUiState if this series is currently open so the next press knows immediately.
+        val cur = _detailState.value
+        val curItem = cur.detail?.item
+        if (curItem != null) {
+            val curKey = seriesSourceKeyFor(
+                curItem.type,
+                cur.detail.isEpisodic,
+                curItem.imdbId,
+                curItem.id,
+                curItem.id
+            )
+            if (curKey == key) {
+                _detailState.value = cur.copy(hasRememberedSeriesSource = true)
+            }
+        }
     }
 
     private fun seriesSkipKeyFor(mediaType: MediaType, imdbId: String?, titleId: String?, contentId: String): String? {
@@ -1290,12 +1331,14 @@ class QuernViewModel(
         if (streams.isEmpty()) return null
 
         val ranked = runSuspendCatching {
+            val remembered = rememberedSourceFor(detail.item, hasEpisodes = detail.isEpisodic)
             repository.rankPlaybackSources(
                 title = detail.item,
                 sources = streams,
                 preferredService = preferredConnectedDebridOrigin(),
                 deviceFilter = currentDeviceSourceFilter(),
-                preferredAddonId = preferredAddonIdFor(detail.item)
+                preferredAddonId = remembered?.addonId ?: preferredAddonIdFor(detail.item),
+                rememberedSource = remembered
             )
         }.getOrDefault(streams)
         val suspectIds = SourceStreamGuard.findSuspectSourceIds(streams)
@@ -1752,6 +1795,7 @@ class QuernViewModel(
             isLoading = true,
             detail = MediaDetail(item),
             isLoadingStreams = true,
+            hasRememberedSeriesSource = rememberedSourceFor(item, hasEpisodes = item.type == MediaType.SERIES) != null,
             savedPositionMs = cachedProgress?.positionMs ?: 0L,
             savedDurationMs = cachedProgress?.durationMs ?: 0L,
             recommendationsLoaded = false,
@@ -2035,15 +2079,17 @@ class QuernViewModel(
             }
             val deviceFilter = currentDeviceSourceFilter()
             val prefService = preferredConnectedDebridOrigin()
-            val prefAddon = preferredAddonIdFor(detail.item)
-            val (ordered, topRecommended, topReason, allSubs) = kotlinx.coroutines.withContext(Dispatchers.Default) {
+            val remembered = rememberedSourceFor(detail.item, hasEpisodes = detail.isEpisodic)
+            val prefAddon = remembered?.addonId ?: preferredAddonIdFor(detail.item)
+            val (ordered, topRecommended, topReason, matchedId, allSubs) = kotlinx.coroutines.withContext(Dispatchers.Default) {
                 val ranking = runSuspendCatching {
                     repository.playbackRanking(
                         title = detail.item,
                         sources = combined,
                         preferredService = prefService,
                         deviceFilter = deviceFilter,
-                        preferredAddonId = prefAddon
+                        preferredAddonId = prefAddon,
+                        rememberedSource = remembered
                     )
                 }.getOrNull()
                 val ranked = ranking?.sources ?: combined
@@ -2058,7 +2104,7 @@ class QuernViewModel(
                 val reason = ranking?.reason
                 val embeddedSubs = ord.flatMap { it.subtitles }
                 val mergedSubs = (subsSnapshot + embeddedSubs).distinctBy { it.url }
-                DetailMergeResult(ord, topRec, reason, mergedSubs)
+                DetailMergeResult(ord, topRec, reason, ranking?.matchedSourceId, mergedSubs)
             }
             publishMutex.withLock {
                 val cur = _detailState.value
@@ -2080,6 +2126,8 @@ class QuernViewModel(
                     streams = ordered,
                     subtitles = allSubs,
                     bestSourceId = topRecommended?.id,
+                    matchedSourceId = matchedId,
+                    hasRememberedSeriesSource = remembered != null,
                     bestSourceReason = topReason,
                     deviceSourceFilter = deviceFilter,
                     statusMessage = if (ordered.isNotEmpty()) null else cur.statusMessage
@@ -2275,7 +2323,7 @@ class QuernViewModel(
         )
     }
 
-    fun playStream(stream: StreamSource) {
+    fun playStream(stream: StreamSource, startOver: Boolean = false) {
         val state = _detailState.value
         val detail = state.detail ?: return
         val ep = state.selectedEpisode
@@ -2298,23 +2346,18 @@ class QuernViewModel(
                     resolved
                 }
 
+                val remembered = rememberedSourceFor(detail.item, hasEpisodes = detail.isEpisodic)
                 val ranked = repository.rankPlaybackSources(
                     title = detail.item,
                     sources = state.streams,
                     preferredService = preferredConnectedDebridOrigin(),
                     deviceFilter = currentDeviceSourceFilter(),
-                    preferredAddonId = preferredAddonIdFor(detail.item)
+                    preferredAddonId = remembered?.addonId ?: preferredAddonIdFor(detail.item),
+                    rememberedSource = remembered
                 )
                 val failoverQueue = PlayStartPolicy.alternatives(ranked, stream.id, playable.url)
                 val contentKey = ep?.id ?: detail.item.id
-                val savedPos = repository.getSavedPositionMs(contentKey)
-                rememberSeriesPreferredAddon(
-                    mediaType = detail.item.type,
-                    imdbId = detail.item.imdbId,
-                    titleId = detail.item.id,
-                    contentId = contentKey,
-                    addonId = stream.addonId
-                )
+                val startPos = if (startOver) 0L else repository.getSavedPositionMs(contentKey)
 
                 _detailState.value = _detailState.value.copy(resolvingStreamId = stream.id)
                 val request = withMatchedSubtitles(
@@ -2325,7 +2368,7 @@ class QuernViewModel(
                         availableSources = state.streams,
                         failoverQueue = failoverQueue,
                         externalSubtitles = state.subtitles,
-                        startPositionMs = savedPos
+                        startPositionMs = startPos
                     )
                 )
                 _detailState.value = _detailState.value.copy(resolvingStreamId = null)
@@ -2349,6 +2392,8 @@ class QuernViewModel(
         bestSourceJob?.cancel()
         cancelNextEpisodePreload()
         consecutiveAutoPlayedEpisodes = 0
+        val targetSession = _detailState.value.sessionId
+        val targetEpisodeId = _detailState.value.selectedEpisode?.id
         bestSourceJob = viewModelScope.launch {
             _detailState.value = _detailState.value.copy(isFindingBestSource = true)
             try {
@@ -2357,20 +2402,23 @@ class QuernViewModel(
                 PlayStartPolicy.await(
                     finished = {
                         val cur = _detailState.value
-                        (detailJob?.isActive != true || (cur.detail != null && !cur.isLoading)) &&
-                            streamsJob?.isActive != true
+                        !DetailSessionGuard.isEpisodeTargetCurrent(cur.sessionId, targetSession, cur.selectedEpisode?.id, targetEpisodeId) ||
+                            ((detailJob?.isActive != true || (cur.detail != null && !cur.isLoading)) &&
+                                streamsJob?.isActive != true)
                     },
                     readyEarly = {
                         val cur = _detailState.value
                         val item = cur.detail?.item
+                        val remembered = item?.let { rememberedSourceFor(it, hasEpisodes = cur.detail.isEpisodic) }
+                        val waitAddon = remembered?.addonId ?: item?.let { preferredAddonIdFor(it) }
                         item != null && !cur.isLoading && cur.subtitlesSettled &&
                             PlayStartPolicy.canStartEarly(
                                 best = cur.streams.firstOrNull { it.id == cur.bestSourceId },
                                 preferredAddonId = PlayStartPolicy.pendingAddon(
-                                    preferredAddonIdFor(item),
+                                    waitAddon,
                                     cur.streams
                                 ),
-                                requiredSourceKey = ordered?.firstForTitle(item, cur.selectedEpisode?.id)
+                                requiredSourceKey = if (remembered != null) null else ordered?.firstForTitle(item, cur.selectedEpisode?.id)
                             )
                     },
                     atPreferredQuality = {
@@ -2383,14 +2431,19 @@ class QuernViewModel(
                 activeStreamFlush?.invoke()
 
                 var state = _detailState.value
+                if (!DetailSessionGuard.isEpisodeTargetCurrent(state.sessionId, targetSession, state.selectedEpisode?.id, targetEpisodeId)) {
+                    return@launch
+                }
                 val detail = state.detail ?: return@launch
+                val remembered = rememberedSourceFor(detail.item, hasEpisodes = detail.isEpisodic)
                 var ranked = kotlinx.coroutines.withContext(Dispatchers.Default) {
                     repository.rankPlaybackSources(
                         title = detail.item,
                         sources = state.streams,
                         preferredService = preferredConnectedDebridOrigin(),
                         deviceFilter = currentDeviceSourceFilter(),
-                        preferredAddonId = preferredAddonIdFor(detail.item)
+                        preferredAddonId = remembered?.addonId ?: preferredAddonIdFor(detail.item),
+                        rememberedSource = remembered
                     )
                 }
                 var suspectIds = SourceStreamGuard.findSuspectSourceIds(state.streams)
@@ -2398,13 +2451,17 @@ class QuernViewModel(
                     pluginStreamsJob?.join()
                     activeStreamFlush?.invoke()
                     state = _detailState.value
+                    if (!DetailSessionGuard.isEpisodeTargetCurrent(state.sessionId, targetSession, state.selectedEpisode?.id, targetEpisodeId)) {
+                        return@launch
+                    }
                     ranked = kotlinx.coroutines.withContext(Dispatchers.Default) {
                         repository.rankPlaybackSources(
                             title = detail.item,
                             sources = state.streams,
                             preferredService = preferredConnectedDebridOrigin(),
                             deviceFilter = currentDeviceSourceFilter(),
-                            preferredAddonId = preferredAddonIdFor(detail.item)
+                            preferredAddonId = remembered?.addonId ?: preferredAddonIdFor(detail.item),
+                            rememberedSource = remembered
                         )
                     }
                     suspectIds = SourceStreamGuard.findSuspectSourceIds(state.streams)
@@ -2441,6 +2498,10 @@ class QuernViewModel(
                     }
                 }
 
+                val latestForLaunch = _detailState.value
+                if (!DetailSessionGuard.isEpisodeTargetCurrent(latestForLaunch.sessionId, targetSession, latestForLaunch.selectedEpisode?.id, targetEpisodeId)) {
+                    return@launch
+                }
                 if (playable == null || chosenOriginal == null) {
                     onNoPlayableSource()
                     return@launch
@@ -2569,12 +2630,14 @@ class QuernViewModel(
             val state = _detailState.value
             if (state.sessionId != detailSession || streamsJob !== loading) return@launch
             val ranked = runSuspendCatching {
+                val remembered = rememberedSourceFor(detail.item, hasEpisodes = detail.isEpisodic)
                 repository.rankPlaybackSources(
                     title = detail.item,
                     sources = state.streams,
                     preferredService = preferredConnectedDebridOrigin(),
                     deviceFilter = currentDeviceSourceFilter(),
-                    preferredAddonId = preferredAddonIdFor(detail.item)
+                    preferredAddonId = remembered?.addonId ?: preferredAddonIdFor(detail.item),
+                    rememberedSource = remembered
                 )
             }.getOrDefault(state.streams)
             val active = _activePlayback.value?.takeIf { it.sessionId == playbackSession } ?: return@launch
@@ -2767,22 +2830,26 @@ class QuernViewModel(
 
     fun onPlayerActiveStreamChanged(stream: StreamSource) {
         val current = _activePlayback.value ?: return
-        rememberSeriesPreferredAddon(
-            mediaType = current.mediaType,
-            imdbId = current.imdbId,
-            titleId = current.sourceMemoryTitle?.id,
-            contentId = current.contentId,
-            addonId = stream.addonId
-        )
         _activePlayback.value = current.copy(stream = stream)
         attachMatchedSubtitlesLate()
     }
 
     fun recordPlaybackSourceResult(stream: StreamSource, succeeded: Boolean) {
+        val current = _activePlayback.value
         if (succeeded) {
             repository.recordDeviceCodecResult(stream, succeeded = true)
+            if (current != null) {
+                rememberSeriesSource(
+                    mediaType = current.mediaType,
+                    episodeId = current.episodeId,
+                    imdbId = current.imdbId,
+                    titleId = current.sourceMemoryTitle?.id,
+                    contentId = current.contentId,
+                    stream = stream
+                )
+            }
         }
-        val title = _activePlayback.value?.sourceMemoryTitle ?: return
+        val title = current?.sourceMemoryTitle ?: return
         if (stream.addonId.isNullOrBlank()) return
         viewModelScope.launch {
             runSuspendCatching { repository.recordPlaybackSourceResult(title, stream, succeeded) }

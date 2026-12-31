@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Quern" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#08090D</item>
+        <item name="android:statusBarColor">#08090D</item>
+        <item name="android:navigationBarColor">#08090D</item>
+        <!-- Without this the system splash can be white, right before the dark intro video. -->
+        <!-- No icon before the intro: the video brings the logo in itself. -->
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+        <item name="android:windowSplashScreenBackground">#05030D</item>
+    </style>
+</resources>

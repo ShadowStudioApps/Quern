@@ -1,5 +1,6 @@
 package com.quern.app.ui.screens
 
+import com.quern.app.ui.components.rememberSoundInteractions
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -140,9 +141,9 @@ internal fun PhoneBackupCard() {
                     if (status.isNotEmpty()) Text(status)
                 }
             },
-            dismissButton = { TextButton(enabled = !busy, onClick = { dismiss() }) { Text(qString(R.string.common_cancel)) } },
+            dismissButton = { TextButton(interactionSource = rememberSoundInteractions(), enabled = !busy, onClick = { dismiss() }) { Text(qString(R.string.common_cancel)) } },
             confirmButton = {
-                Button(enabled = !busy && password.isNotBlank(), onClick = {
+                Button(interactionSource = rememberSoundInteractions(), enabled = !busy && password.isNotBlank(), onClick = {
                     val entered = password
                     password = ""
                     runTask { preview = engine.unlockBackup(plan, entered) }
@@ -161,7 +162,7 @@ internal fun PhoneBackupCard() {
                     Text(qString(R.string.backup_hint))
                     if (!keys) Text(qString(R.string.backup_link_warning))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(keys, { keys = it })
+                        Checkbox(keys, { keys = it }, interactionSource = rememberSoundInteractions())
                         Text(qString(R.string.backup_keys))
                     }
                 } else {
@@ -174,11 +175,11 @@ internal fun PhoneBackupCard() {
                     }))
                     if (plan.bad.isNotEmpty()) Text(skipped + " " + plan.bad.joinToString())
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(!replace, { replace = false })
+                        RadioButton(!replace, { replace = false }, interactionSource = rememberSoundInteractions())
                         Text(qString(R.string.backup_merge))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(replace, { replace = true })
+                        RadioButton(replace, { replace = true }, interactionSource = rememberSoundInteractions())
                         Text(qString(R.string.backup_replace))
                     }
                     if (replace) {
@@ -193,16 +194,16 @@ internal fun PhoneBackupCard() {
                         singleLine = true, label = { Text(qString(R.string.backup_repeat)) })
                 }
                 if (plan == null) {
-                    OutlinedButton(onClick = { save(true) }, enabled = valid) { Text(qString(R.string.backup_share)) }
+                    OutlinedButton(interactionSource = rememberSoundInteractions(), onClick = { save(true) }, enabled = valid) { Text(qString(R.string.backup_share)) }
                 }
             }
         },
-        dismissButton = { TextButton(onClick = { dismiss() }) { Text(qString(R.string.common_cancel)) } },
+        dismissButton = { TextButton(interactionSource = rememberSoundInteractions(), onClick = { dismiss() }) { Text(qString(R.string.common_cancel)) } },
         confirmButton = {
             if (plan == null) {
-                Button(onClick = { save(false) }, enabled = valid) { Text(qString(R.string.backup_export)) }
+                Button(interactionSource = rememberSoundInteractions(), onClick = { save(false) }, enabled = valid) { Text(qString(R.string.backup_export)) }
             } else {
-                Button(enabled = (!replace || (word == "Replace" && plan.count("profiles") > 0)) &&
+                Button(interactionSource = rememberSoundInteractions(), enabled = (!replace || (word == "Replace" && plan.count("profiles") > 0)) &&
                     (!plan.legacySecrets || password.isNotBlank()), onClick = {
                     dismiss()
                     runTask {

@@ -915,4 +915,11 @@
     <string name="source_order_use">Use this order</string>
     <string name="source_order_on">On: your order is being used.</string>
     <string name="source_order_off">Off: sources are chosen by quality. Move a row, or press Use this order.</string>
+    <string name="playback_source_selection_title">Source selection</string>
+    <string name="playback_source_selection_help">Choose a source before playback, or start the best source automatically. Later episodes of a series start directly with your last played source.</string>
+    <string name="playback_source_selection_choose">Choose source</string>
+    <string name="playback_source_selection_auto">Play best automatically</string>
+    <string name="stream_badge_same_as_last">Same as last episode</string>
+    <string name="stream_badge_recommended">Recommended</string>
+    <string name="stream_reason_same_as_last">Same as last episode</string>
 </resources>

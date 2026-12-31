@@ -7,8 +7,22 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /**
+ * Metadata fingerprint of the last source that actually played for a series.
+ * Intentionally stores no URLs or credentials.
+ */
+@Serializable
+data class RememberedSeriesSource(
+    val addonId: String,
+    val bingeGroup: String? = null,
+    val resolution: String? = null,
+    val hdr: String? = null,
+    val releaseGroup: String? = null,
+    val updatedAt: Long = 0L
+)
+
+/**
  * Per-profile, per-series remembered playback preferences so users do not have to
- * re-pick audio language, subtitle language, or preferred addon on every episode.
+ * re-pick audio language, subtitle language, or preferred source on every episode.
  */
 @Serializable
 data class SeriesPreference(
@@ -18,6 +32,7 @@ data class SeriesPreference(
     val subtitleLabel: String? = null,
     val subtitlesDisabled: Boolean? = null,
     val preferredAddonId: String? = null,
+    val rememberedSource: RememberedSeriesSource? = null,
     val updatedAt: Long = 0L
 ) {
     val isEmpty: Boolean
@@ -26,7 +41,8 @@ data class SeriesPreference(
             subtitleLanguage.isNullOrBlank() &&
             subtitleLabel.isNullOrBlank() &&
             subtitlesDisabled == null &&
-            preferredAddonId.isNullOrBlank()
+            preferredAddonId.isNullOrBlank() &&
+            rememberedSource == null
 }
 
 object SeriesPreferencePolicy {
@@ -90,6 +106,28 @@ object SeriesPreferencePolicy {
             updatedAt = nowMs
         )
     }
+
+    fun mergeRememberedSource(
+        existing: SeriesPreference?,
+        source: RememberedSeriesSource?,
+        nowMs: Long = System.currentTimeMillis()
+    ): SeriesPreference {
+        val base = existing ?: SeriesPreference()
+        val cleanAddon = source?.addonId?.trim()?.takeIf { it.isNotBlank() } ?: return base
+        val clean = RememberedSeriesSource(
+            addonId = cleanAddon,
+            bingeGroup = source.bingeGroup?.trim()?.takeIf { it.isNotEmpty() },
+            resolution = source.resolution?.trim()?.takeIf { it.isNotEmpty() },
+            hdr = source.hdr?.trim()?.takeIf { it.isNotEmpty() },
+            releaseGroup = source.releaseGroup?.trim()?.takeIf { it.isNotEmpty() },
+            updatedAt = if (source.updatedAt > 0L) source.updatedAt else nowMs
+        )
+        return base.copy(
+            preferredAddonId = cleanAddon,
+            rememberedSource = clean,
+            updatedAt = nowMs
+        )
+    }
 }
 
 class SeriesPreferenceStore(context: Context) {
@@ -130,6 +168,13 @@ class SeriesPreferenceStore(context: Context) {
         val cleanAddon = addonId?.trim()?.takeIf { it.isNotBlank() } ?: return
         if (key.isEmpty()) return
         val updated = SeriesPreferencePolicy.mergePreferredAddon(get(profileId, key), cleanAddon)
+        persist(profileId, key, updated)
+    }
+
+    fun saveRememberedSource(profileId: String, seriesKey: String, source: RememberedSeriesSource?) {
+        val key = seriesKey.trim()
+        if (key.isEmpty() || source == null || source.addonId.isBlank()) return
+        val updated = SeriesPreferencePolicy.mergeRememberedSource(get(profileId, key), source)
         persist(profileId, key, updated)
     }
 

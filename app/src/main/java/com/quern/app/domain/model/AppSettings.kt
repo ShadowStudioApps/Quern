@@ -362,6 +362,13 @@ enum class PreferredQuality(val height: Int) {
     P480(480)
 }
 
+/** Whether Play/episode press opens the source picker or starts the best source automatically. */
+@Serializable
+enum class SourceSelectionMode {
+    CHOOSE_SOURCE,
+    AUTO_PLAY_BEST
+}
+
 data class AppSettings(
     val language: AppLanguage = AppLanguage.SYSTEM,
     val theme: AppThemePreset = AppThemePreset.RUBY,
@@ -388,6 +395,7 @@ data class AppSettings(
     val nextEpisodeCountdownSec: Int = 10,
     val stillWatchingEnabled: Boolean = true,
     val stillWatchingEpisodes: Int = 3,
+    val sourceSelectionMode: SourceSelectionMode = SourceSelectionMode.CHOOSE_SOURCE,
     val preferredQuality: PreferredQuality = PreferredQuality.HIGHEST,
     /**
      * The user's own order of playback sources. Null was never set; empty was set back to

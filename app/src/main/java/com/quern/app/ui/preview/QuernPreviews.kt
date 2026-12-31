@@ -205,7 +205,7 @@ fun QuernDetailStreamsPreview() {
             onToggleFavorite = {},
             onSelectSeason = {},
             onSelectEpisode = {},
-            onPlayStream = {}
+            onPlayStream = { _, _ -> }
         )
     }
 }

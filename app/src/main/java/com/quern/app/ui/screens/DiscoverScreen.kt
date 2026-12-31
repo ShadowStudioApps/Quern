@@ -1,5 +1,6 @@
 package com.quern.app.ui.screens
 
+import com.quern.app.ui.components.dialogSoundKeys
 import android.view.KeyEvent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -1112,6 +1113,7 @@ private fun DiscoverFilterPickerDialog(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.62f))
+                    .dialogSoundKeys()
                     .onPreviewKeyEvent { keyEvent ->
                         val code = keyEvent.nativeKeyEvent.keyCode
                         if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) {

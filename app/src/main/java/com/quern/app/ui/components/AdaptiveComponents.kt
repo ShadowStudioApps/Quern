@@ -229,6 +229,7 @@ fun Modifier.tvClickable(
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ): Modifier {
+    val sounds = LocalUiSounds.current
     val memory = LocalContentFocusMemory.current
     val rememberRequester = if (memory != null) remember { FocusRequester() } else null
     if (memory != null && rememberRequester != null) {
@@ -243,21 +244,22 @@ fun Modifier.tvClickable(
             if (focused && memory != null && rememberRequester != null) {
                 memory.record(rememberRequester)
             }
+            if (focused) sounds?.focused()
             onFocusChangedState(focused)
             if (focused) onFocused()
         }
     return if (onLongClick != null) {
         focusModifier.tvLongClickable(
             enabled = enabled,
-            onLongClick = onLongClick,
-            onClick = onClick
+            onLongClick = { sounds?.selected(); onLongClick() },
+            onClick = { sounds?.selected(); onClick() }
         )
     } else {
         focusModifier.clickable(
             interactionSource = null,
             indication = null,
             enabled = enabled,
-            onClick = onClick
+            onClick = { sounds?.selected(); onClick() }
         )
     }
 }
@@ -315,7 +317,8 @@ private fun Modifier.tvLongClickable(
 @Composable
 fun Modifier.tvTextFieldFocusEscape(): Modifier {
     val focusManager = LocalFocusManager.current
-    return this.onPreviewKeyEvent { event ->
+    val sounds = LocalUiSounds.current
+    return this.onFocusChanged { if (it.isFocused) sounds?.focused() }.onPreviewKeyEvent { event ->
         if (event.type == KeyEventType.KeyDown) {
             when (event.key) {
                 Key.DirectionDown -> {
@@ -586,6 +589,7 @@ internal fun QuernFocusTextButton(
     val palette = LocalQuernPalette.current
     var focused by remember { mutableStateOf(false) }
     TextButton(
+        interactionSource = rememberSoundInteractions(),
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.then(
@@ -666,7 +670,7 @@ fun QuernAlertDialog(
                 color = containerColor,
                 shape = AlertDialogDefaults.shape,
                 tonalElevation = AlertDialogDefaults.TonalElevation,
-                modifier = defaultWidthMod.then(modifier).onPreviewKeyEvent { event ->
+                modifier = defaultWidthMod.then(modifier).dialogSoundKeys().onPreviewKeyEvent { event ->
                     if (confirmKeyArmed) return@onPreviewKeyEvent false
                     val decision = HeldConfirmKeyGate.decide(
                         isConfirmKey = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter,
@@ -736,10 +740,10 @@ private fun loadXxxhdpiBrandMark(context: Context, resId: Int): ImageBitmap? {
 @Composable
 fun QuernBrandMark(
     size: Dp = 28.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    resId: Int = themeBrandMarkRes(LocalQuernPalette.current.themePreset)
 ) {
     val context = LocalContext.current
-    val resId = themeBrandMarkRes(LocalQuernPalette.current.themePreset)
     val bitmap = remember(context, resId) { loadXxxhdpiBrandMark(context, resId) }
     val painter = remember(bitmap) {
         bitmap?.let { BitmapPainter(it, filterQuality = FilterQuality.High) }

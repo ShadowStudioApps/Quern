@@ -285,7 +285,8 @@ class StremioAddonClient(
                             subtitles = subs,
                             addonId = addon.manifest.id,
                             fileName = dto.behaviorHints?.filename,
-                            videoHash = dto.behaviorHints?.videoHash
+                            videoHash = dto.behaviorHints?.videoHash,
+                            bingeGroup = dto.behaviorHints?.bingeGroup?.trim()?.takeIf { it.isNotEmpty() }
                         )
                     }
                 }.orEmpty()

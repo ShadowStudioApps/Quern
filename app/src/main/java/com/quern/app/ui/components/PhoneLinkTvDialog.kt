@@ -1,5 +1,6 @@
 package com.quern.app.ui.components
 
+import androidx.compose.foundation.LocalIndication
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -238,6 +239,7 @@ fun PhoneLinkTvDialog(
 
                     if (hasCameraHardware) {
                         OutlinedButton(
+                            interactionSource = rememberSoundInteractions(),
                             onClick = {
                                 val granted = ContextCompat.checkSelfPermission(
                                     context,
@@ -306,7 +308,7 @@ fun PhoneLinkTvDialog(
                                         .fillMaxWidth()
                                         .heightIn(min = 52.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .clickable { selectedTv = tv }
+                                        .clickable(interactionSource = rememberSoundInteractions(), indication = LocalIndication.current) { selectedTv = tv }
                                 ) {
                                     Row(
                                         modifier = Modifier
@@ -379,6 +381,7 @@ fun PhoneLinkTvDialog(
                         )
                     } else if (!showManualAddress) {
                         TextButton(
+                            interactionSource = rememberSoundInteractions(),
                             onClick = { showManualAddress = true },
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) {
@@ -419,6 +422,7 @@ fun PhoneLinkTvDialog(
                         )
 
                         Button(
+                            interactionSource = rememberSoundInteractions(),
                             onClick = connectManual,
                             enabled = !resolvingManual && manualAddressInput.isNotBlank(),
                             shape = RoundedCornerShape(12.dp),
@@ -455,7 +459,7 @@ fun PhoneLinkTvDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(enabled = !resolvingManual, onClick = onDismiss) {
+            TextButton(interactionSource = rememberSoundInteractions(), enabled = !resolvingManual, onClick = onDismiss) {
                 Text(qString(R.string.common_cancel), color = LumaTextSecondary)
             }
         }

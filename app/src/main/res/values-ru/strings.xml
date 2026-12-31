@@ -928,4 +928,11 @@
     <string name="source_order_use">Использовать этот порядок</string>
     <string name="source_order_on">Включено: используется ваш порядок.</string>
     <string name="source_order_off">Выключено: источники выбираются по качеству. Переместите строку или нажмите Использовать этот порядок.</string>
+    <string name="playback_source_selection_title">Выбор источника</string>
+    <string name="playback_source_selection_help">Выбирайте источник перед воспроизведением или запускайте лучший автоматически. Следующие серии будут запускаться сразу с последнего использованного источника.</string>
+    <string name="playback_source_selection_choose">Выбрать источник</string>
+    <string name="playback_source_selection_auto">Лучший автоматически</string>
+    <string name="stream_badge_same_as_last">Как в прошлой серии</string>
+    <string name="stream_badge_recommended">Рекомендуемый</string>
+    <string name="stream_reason_same_as_last">Как в прошлой серии</string>
 </resources>

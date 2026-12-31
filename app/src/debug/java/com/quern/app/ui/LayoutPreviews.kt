@@ -289,7 +289,7 @@ fun CompactDetailsPreview() {
             onToggleFavorite = {},
             onSelectSeason = {},
             onSelectEpisode = {},
-            onPlayStream = {}
+            onPlayStream = { _, _ -> }
         )
     }
 }
@@ -312,7 +312,7 @@ fun WideTabletDetailsPreview() {
             onToggleFavorite = {},
             onSelectSeason = {},
             onSelectEpisode = {},
-            onPlayStream = {}
+            onPlayStream = { _, _ -> }
         )
     }
 }
