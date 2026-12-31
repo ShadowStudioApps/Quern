@@ -148,6 +148,7 @@ import com.quern.app.ui.components.safeFocusRequester
 import kotlinx.coroutines.withTimeoutOrNull
 import com.quern.app.ui.components.tvClickable
 import com.quern.app.ui.theme.LocalQuernPalette
+import com.quern.app.ui.theme.LocalQuernResources
 import com.quern.app.ui.theme.LumaAmber
 import com.quern.app.ui.theme.LumaGlassBorder
 import com.quern.app.ui.theme.LumaGlassFillStrong
@@ -156,6 +157,7 @@ import com.quern.app.ui.theme.LumaRose
 import com.quern.app.ui.theme.LumaTextSecondary
 import com.quern.app.ui.theme.qPlural
 import com.quern.app.ui.theme.qString
+import com.quern.app.ui.theme.toWesternDigits
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.input.key.Key
@@ -1365,6 +1367,28 @@ fun DetailScreen(
                                             }
                                         }
                                     } else {
+                                        val appResources = LocalQuernResources.current ?: LocalContext.current.resources
+                                        val appLocale = appResources.configuration.locales[0] ?: java.util.Locale.getDefault()
+                                        val episodeDateFormatter = remember(appLocale) {
+                                            val pattern = android.text.format.DateFormat.getBestDateTimePattern(appLocale, "yMMMd")
+                                            createEpisodeDateFormatter(pattern, appLocale)
+                                        }
+                                        val episodeRuntimeFormat = qString(R.string.detail_episode_runtime_min)
+                                        val episodeMetaLines = remember(seasonEpisodes, episodeDateFormatter, episodeRuntimeFormat, appLocale) {
+                                            seasonEpisodes.map { ep ->
+                                                formatEpisodeMetaLine(
+                                                    airDate = ep.airDate,
+                                                    runtimeMinutes = ep.runtimeMinutes,
+                                                    dateFormatter = episodeDateFormatter,
+                                                    formatRuntime = { mins ->
+                                                        toWesternDigits(String.format(appLocale, episodeRuntimeFormat, mins))
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        val showEpisodeMetaLine = remember(episodeMetaLines) {
+                                            episodeMetaLines.any { it != null }
+                                        }
                                         LazyRow(
                                             state = episodesListState,
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1398,7 +1422,7 @@ fun DetailScreen(
                                             itemsIndexed(
                                                 seasonEpisodes,
                                                 key = { idx, ep -> "${ep.id}_$idx" }
-                                            ) { _, ep ->
+                                            ) { idx, ep ->
                                             val selected = ep.id == state.selectedEpisode?.id
                                             val isEpWatched = ep.id in watchedEpisodeIds
                                             val epProgress = episodeProgressMap[ep.id] ?: 0f
@@ -1566,8 +1590,27 @@ fun DetailScreen(
                                                     fontWeight = FontWeight.SemiBold,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.padding(9.dp)
+                                                    modifier = Modifier.padding(
+                                                        start = 9.dp,
+                                                        end = 9.dp,
+                                                        top = 9.dp,
+                                                        bottom = if (showEpisodeMetaLine) 2.dp else 9.dp
+                                                    )
                                                 )
+                                                if (showEpisodeMetaLine) {
+                                                    Text(
+                                                        text = episodeMetaLines[idx].orEmpty(),
+                                                        color = if (focused) {
+                                                            palette.onAccent.copy(alpha = 0.72f)
+                                                        } else {
+                                                            Color.White.copy(alpha = 0.65f)
+                                                        },
+                                                        fontSize = 10.5.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.padding(start = 9.dp, end = 9.dp, bottom = 9.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }

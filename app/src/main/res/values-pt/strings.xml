@@ -378,6 +378,7 @@
     <string name="detail_movie_details">Detalhes do Filme</string>
     <string name="detail_release_info">Lançamento</string>
     <string name="detail_runtime">Duração</string>
+    <string name="detail_episode_runtime_min">%d min</string>
     <string name="detail_genres">Gêneros</string>
     <string name="detail_director">Diretor</string>
     <string name="detail_available_sources">Fontes Disponíveis</string>

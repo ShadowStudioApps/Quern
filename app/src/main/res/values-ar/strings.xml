@@ -384,6 +384,7 @@
     <string name="detail_movie_details">تفاصيل الفيلم</string>
     <string name="detail_release_info">الإصدار</string>
     <string name="detail_runtime">المدة</string>
+    <string name="detail_episode_runtime_min">%d د</string>
     <string name="detail_genres">التصنيفات</string>
     <string name="detail_director">الإخراج</string>
     <string name="detail_available_sources">المصادر المتاحة</string>

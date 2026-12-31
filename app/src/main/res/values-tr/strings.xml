@@ -376,6 +376,7 @@
     <string name="detail_movie_details">Film Ayrıntıları</string>
     <string name="detail_release_info">Yayın Bilgisi</string>
     <string name="detail_runtime">Süre</string>
+    <string name="detail_episode_runtime_min">%d dk</string>
     <string name="detail_genres">Türler</string>
     <string name="detail_director">Yönetmen</string>
     <string name="detail_available_sources">Mevcut Kaynaklar</string>

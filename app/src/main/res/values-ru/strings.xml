@@ -380,6 +380,7 @@
     <string name="detail_movie_details">О фильме</string>
     <string name="detail_release_info">О релизе</string>
     <string name="detail_runtime">Длительность</string>
+    <string name="detail_episode_runtime_min">%d мин</string>
     <string name="detail_genres">Жанры</string>
     <string name="detail_director">Режиссёр</string>
     <string name="detail_available_sources">Доступные источники</string>
